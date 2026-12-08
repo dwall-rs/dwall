@@ -1,4 +1,4 @@
-//! Which release an update check looks at.
+//! Which release an update check looks at, and where its bytes come from.
 //!
 //! A stable build asks for `releases/latest`, an endpoint GitHub keeps free of
 //! pre-releases, so it can only ever be offered a stable version. A pre-release build
@@ -8,6 +8,16 @@
 //! back onto the stable channel as soon as one exists; only when no stable release is
 //! newer does a newer pre-release get offered. Nothing is ever selected that is not
 //! strictly newer, so a build can never be pushed backwards.
+//!
+//! Which version exists is always answered by GitHub, for every region and every
+//! channel. Only the download follows the machine: a `Asia/Shanghai` build that has
+//! no SOCKS5 proxy and no mirror template fetches the signed manifest and the
+//! installer from the GitCode mirror instead, because GitHub's release assets are
+//! throttled or unreachable there. A configured proxy or mirror is the user's own
+//! answer to the same problem, so it wins over the time zone.
+//!
+//! The mirror is only ever a *host*, never a source of truth: it carries the same
+//! signed installer, and the signature is what decides whether an update is installed.
 
 use semver::Version;
 use serde::Deserialize;
@@ -19,15 +29,50 @@ use crate::network::HttpClient;
 /// installed by the updater, so it is not a candidate.
 const UPDATER_MANIFEST: &str = "latest.json";
 
-/// Newest stable release, as the updater sees it.
-///
-/// GitHub excludes pre-releases and drafts from this endpoint, which is exactly the
-/// guarantee a stable build wants.
-pub const LATEST_ENDPOINT: &str =
-    "https://github.com/dwall-rs/dwall/releases/latest/download/latest.json";
-
 /// Release list used by pre-release builds.
 const RELEASES_API: &str = "https://api.github.com/repos/dwall-rs/dwall/releases?per_page=30";
+
+/// The time zone whose machines download from the GitCode mirror.
+pub const GITCODE_TIMEZONE: &str = "Asia/Shanghai";
+
+/// GitCode's copy of this repository's release assets, addressed by tag.
+///
+/// A repository of its own, not the source mirror: GitCode refuses releases on an image
+/// mirror, and keeping published assets apart from the code is worth doing anyway. Every
+/// asset of a release is published here, including a `latest.json` whose installer URLs
+/// name this host, so a download that starts here stays here.
+pub const GITCODE_MANIFEST_BASE: &str =
+    "https://gitcode.com/dwall-rs/dwall-release/releases/download";
+
+/// Where the installer of an update is downloaded from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateSource {
+    Github,
+    Gitcode,
+}
+
+/// Which host a machine downloads from, given its time zone and network settings.
+///
+/// A SOCKS5 proxy and a mirror template are both configured to reach GitHub, so
+/// either one keeps the download on GitHub: routing it through GitCode would ignore
+/// the very setting that made GitHub usable. Only a machine with neither, in
+/// `Asia/Shanghai`, is moved.
+///
+/// The time zone is matched case-insensitively and ignoring surrounding whitespace,
+/// because it arrives as a string from the webview's `Intl` implementation.
+pub fn update_source(
+    timezone: Option<&str>,
+    network: Option<&dwall::config::Network>,
+) -> UpdateSource {
+    if network.is_some() {
+        return UpdateSource::Github;
+    }
+
+    match timezone.map(str::trim) {
+        Some(timezone) if timezone.eq_ignore_ascii_case(GITCODE_TIMEZONE) => UpdateSource::Gitcode,
+        _ => UpdateSource::Github,
+    }
+}
 
 /// Upper bound for the release list.
 ///
@@ -81,6 +126,28 @@ impl Release {
 /// `None` means "nothing newer": every entry is a draft, not a version, missing its
 /// updater manifest, or not newer than `current` by semver precedence.
 pub fn select_release<'a>(current: &Version, releases: &'a [Release]) -> Option<&'a Release> {
+    select_from(current, releases, false)
+}
+
+/// Picks the release a stable build should update to.
+///
+/// A stable build is never offered a pre-release, whichever release happens to carry a
+/// newer version: the stable channel means stable, and moving someone onto a test build
+/// is not an update.
+pub fn select_stable_release<'a>(
+    current: &Version,
+    releases: &'a [Release],
+) -> Option<&'a Release> {
+    select_from(current, releases, true)
+}
+
+/// The shared body of both selections: the newest stable release, or else the newest
+/// pre-release when `stable_only` is off.
+fn select_from<'a>(
+    current: &Version,
+    releases: &'a [Release],
+    stable_only: bool,
+) -> Option<&'a Release> {
     let mut stable: Option<(Version, &Release)> = None;
     let mut prerelease: Option<(Version, &Release)> = None;
 
@@ -111,6 +178,10 @@ pub fn select_release<'a>(current: &Version, releases: &'a [Release]) -> Option<
             );
         }
 
+        if is_prerelease && stable_only {
+            continue;
+        }
+
         let slot = if is_prerelease {
             &mut prerelease
         } else {
@@ -124,39 +195,50 @@ pub fn select_release<'a>(current: &Version, releases: &'a [Release]) -> Option<
         }
     }
 
+    if stable_only {
+        return stable.map(|(_, release)| release);
+    }
+
     stable.or(prerelease).map(|(_, release)| release)
 }
 
-/// Where a pre-release build should update from.
+/// The release a build should update to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PrereleaseSource {
-    /// The chosen release's updater manifest.
-    pub endpoint: String,
-    /// Its tag, which the manifest's asset URLs have to be pointed back at.
+pub struct ReleaseSource {
+    /// Its tag, which addresses its assets on either host.
     pub tag: String,
+    /// Its updater manifest, as GitHub publishes it.
+    pub github_manifest: String,
 }
 
-/// Updater manifest URL of the release a pre-release build should move to.
+/// Chooses the release `current` should move to.
+///
+/// The release list is always GitHub's, for both channels and every region: it is the
+/// only thing that knows which version exists, and `api.github.com` answers that
+/// question inside mainland China even when the release assets do not. Only the
+/// download is moved to a mirror, afterwards.
 ///
 /// `Ok(None)` means the build is up to date; an error is reported to the caller rather
 /// than being turned into "up to date", because a rate-limited or unreachable API is
 /// not evidence that no update exists.
-pub async fn prerelease_endpoint(
+pub async fn release_source(
     http_client: &HttpClient,
     current: &Version,
-) -> DwallSettingsResult<Option<PrereleaseSource>> {
-    prerelease_endpoint_from(RELEASES_API, http_client, current).await
+    stable: bool,
+) -> DwallSettingsResult<Option<ReleaseSource>> {
+    release_source_from(RELEASES_API, http_client, current, stable).await
 }
 
-/// [`prerelease_endpoint`] against an arbitrary releases endpoint.
+/// [`release_source`] against an arbitrary releases endpoint.
 ///
 /// Split out so a test can point the check at a local server: `api.github.com`
 /// needs the network and a rate limit to exercise the error paths.
-async fn prerelease_endpoint_from(
+async fn release_source_from(
     endpoint: &str,
     http_client: &HttpClient,
     current: &Version,
-) -> DwallSettingsResult<Option<PrereleaseSource>> {
+    stable: bool,
+) -> DwallSettingsResult<Option<ReleaseSource>> {
     let body = http_client
         .get_text(endpoint, RELEASES_API_MAX_BYTES)
         .await?;
@@ -166,9 +248,15 @@ async fn prerelease_endpoint_from(
         DwallSettingsError::Other(format!("release list is not valid JSON: {e}"))
     })?;
 
-    let source = select_release(current, &releases).and_then(|release| {
-        Some(PrereleaseSource {
-            endpoint: release.updater_manifest()?.to_owned(),
+    let selected = if stable {
+        select_stable_release(current, &releases)
+    } else {
+        select_release(current, &releases)
+    };
+
+    let source = selected.and_then(|release| {
+        Some(ReleaseSource {
+            github_manifest: release.updater_manifest()?.to_owned(),
             tag: release.tag_name.clone(),
         })
     });
@@ -176,13 +264,52 @@ async fn prerelease_endpoint_from(
     match &source {
         Some(source) => info!(
             version = %current,
-            endpoint = %source.endpoint,
-            "Newer release found for this pre-release"
+            tag = %source.tag,
+            stable = stable,
+            "Newer release found"
         ),
-        None => info!(version = %current, "No newer release for this pre-release"),
+        None => info!(version = %current, stable = stable, "No newer release"),
     }
 
     Ok(source)
+}
+
+/// Where the updater manifest of a release is fetched from.
+///
+/// The mirror publishes the same signed file under the same tag, so the choice is a URL
+/// rewrite, and the check never asks GitCode which release exists: GitCode's release API
+/// answers 429 under its shared anonymous quota, and nothing here needs it.
+///
+/// The tag is the one `release_source` selected from GitHub's list, so both hosts are
+/// asked for the release that was actually chosen rather than for whatever either of
+/// them considers newest.
+pub fn manifest_endpoint(source: UpdateSource, tag: &str, github_manifest: &str) -> String {
+    match source {
+        UpdateSource::Gitcode => format!("{GITCODE_MANIFEST_BASE}/{tag}/{UPDATER_MANIFEST}"),
+        UpdateSource::Github => retag_manifest_url(github_manifest, tag),
+    }
+}
+
+/// Where the installer named by an updater manifest is fetched from.
+///
+/// The manifest's signature covers the file, never its URL, so the URL can be rebuilt
+/// against whichever host was chosen: the same bytes are fetched and the same signature
+/// is checked against them afterwards.
+///
+/// `tauri-action` writes every manifest with the `releases/latest/download/<asset>`
+/// route, which only resolves for the newest *stable* release: a pre-release's manifest
+/// would ask that release for an asset it does not have. The release's own tag addresses
+/// the same file on both hosts, so it is rebuilt here for either of them.
+pub fn installer_endpoint(source: UpdateSource, tag: &str, url: &str) -> String {
+    match source {
+        UpdateSource::Gitcode => match url.rsplit('/').next() {
+            Some(asset) if !asset.is_empty() => format!("{GITCODE_MANIFEST_BASE}/{tag}/{asset}"),
+            // A manifest naming no file cannot be moved to another host; the URL it
+            // carried is reported as it is, and the download fails where it points.
+            _ => url.to_owned(),
+        },
+        UpdateSource::Github => retag_manifest_url(url, tag),
+    }
 }
 
 /// Points an updater manifest's asset URL at the release the manifest came from.
@@ -357,6 +484,139 @@ mod tests {
         );
     }
 
+    fn socks5() -> dwall::config::Network {
+        dwall::config::Network::Socks5 {
+            host: "127.0.0.1".to_string(),
+            port: 1080,
+        }
+    }
+
+    fn mirror() -> dwall::config::Network {
+        dwall::config::Network::GitHubMirrorTemplate(
+            "https://ghproxy.example/<owner>/<repo>/releases/download/<version>/<asset>"
+                .to_string(),
+        )
+    }
+
+    /// The time zone selects the mirror only when nothing else was configured to reach
+    /// GitHub: a proxy and a mirror template are the user's own answer to the same
+    /// problem, so either one keeps the download on GitHub.
+    #[test]
+    fn a_shanghai_machine_without_a_proxy_or_mirror_downloads_from_gitcode() {
+        assert_eq!(
+            update_source(Some(GITCODE_TIMEZONE), None),
+            UpdateSource::Gitcode
+        );
+        // The zone arrives as a string from the webview and may be padded.
+        assert_eq!(
+            update_source(Some(" asia/shanghai "), None),
+            UpdateSource::Gitcode
+        );
+        assert_eq!(
+            update_source(Some(GITCODE_TIMEZONE), Some(&socks5())),
+            UpdateSource::Github,
+            "a SOCKS5 proxy is the user's own route to GitHub"
+        );
+        assert_eq!(
+            update_source(Some(GITCODE_TIMEZONE), Some(&mirror())),
+            UpdateSource::Github,
+            "a mirror template is the user's own route to GitHub"
+        );
+    }
+
+    /// Every other machine, and a webview that could not report a zone, keeps GitHub.
+    #[test]
+    fn every_other_zone_downloads_from_github() {
+        for timezone in [None, Some("Europe/Berlin"), Some("UTC"), Some("Asia/Tokyo")] {
+            assert_eq!(update_source(timezone, None), UpdateSource::Github);
+        }
+    }
+
+    /// The release repository publishes each release under its tag, so no release list
+    /// is asked of it: GitCode's API answers 429 under its shared anonymous quota.
+    #[test]
+    fn the_gitcode_manifest_is_addressed_by_tag() {
+        assert_eq!(
+            manifest_endpoint(
+                UpdateSource::Gitcode,
+                "v0.3.0-alpha.2",
+                "https://github.com/dwall-rs/dwall/releases/download/v0.3.0-alpha.2/latest.json",
+            ),
+            "https://gitcode.com/dwall-rs/dwall-release/releases/download/v0.3.0-alpha.2/latest.json"
+        );
+    }
+
+    /// A GitHub manifest is addressed by the tag that was selected, not by the
+    /// `latest` alias: the release list already decided which release is offered, and
+    /// the alias would answer for whatever GitHub calls newest at download time.
+    #[test]
+    fn a_github_manifest_is_addressed_by_the_selected_tag() {
+        assert_eq!(
+            manifest_endpoint(
+                UpdateSource::Github,
+                "v0.3.0",
+                "https://github.com/dwall-rs/dwall/releases/latest/download/latest.json",
+            ),
+            "https://github.com/dwall-rs/dwall/releases/download/v0.3.0/latest.json"
+        );
+        assert_eq!(
+            manifest_endpoint(
+                UpdateSource::Github,
+                "v0.3.0-alpha.2",
+                "https://github.com/dwall-rs/dwall/releases/latest/download/latest.json",
+            ),
+            "https://github.com/dwall-rs/dwall/releases/download/v0.3.0-alpha.2/latest.json"
+        );
+    }
+
+    /// The installer is rebuilt on whichever host was chosen, for either channel: the
+    /// signature covers the file, so moving the URL to the mirror installs the same bytes.
+    #[test]
+    fn the_installer_follows_the_chosen_host() {
+        let prerelease = "https://github.com/dwall-rs/dwall/releases/download/v0.3.0-alpha.2/Dwall.Settings_0.3.0-alpha.2_x64-setup.exe";
+
+        assert_eq!(
+            installer_endpoint(UpdateSource::Gitcode, "v0.3.0-alpha.2", prerelease),
+            "https://gitcode.com/dwall-rs/dwall-release/releases/download/v0.3.0-alpha.2/Dwall.Settings_0.3.0-alpha.2_x64-setup.exe"
+        );
+        assert_eq!(
+            installer_endpoint(UpdateSource::Github, "v0.3.0-alpha.2", prerelease),
+            prerelease
+        );
+
+        // A stable manifest names the asset under `latest`, which only resolves for the
+        // newest stable release: the tag the release list gave has to replace it.
+        let stable = "https://github.com/dwall-rs/dwall/releases/latest/download/Dwall.Settings_0.3.0_x64-setup.exe";
+        assert_eq!(
+            installer_endpoint(UpdateSource::Github, "v0.3.0", stable),
+            "https://github.com/dwall-rs/dwall/releases/download/v0.3.0/Dwall.Settings_0.3.0_x64-setup.exe"
+        );
+        assert_eq!(
+            installer_endpoint(UpdateSource::Gitcode, "v0.3.0", stable),
+            "https://gitcode.com/dwall-rs/dwall-release/releases/download/v0.3.0/Dwall.Settings_0.3.0_x64-setup.exe"
+        );
+    }
+
+    /// A stable build is only ever offered a stable release, whatever else the list holds.
+    #[test]
+    fn a_stable_build_is_not_offered_a_prerelease() {
+        let releases = [
+            release("v0.4.0-alpha.0", true),
+            release("v0.3.1", false),
+            release("v0.3.0", false),
+        ];
+
+        let stable = select_stable_release(&version("0.3.0"), &releases).expect("a stable update");
+        assert_eq!(stable.version(), Some(version("0.3.1")));
+
+        // With no newer stable release, a newer pre-release is not a candidate.
+        let only_prerelease = [release("v0.4.0-alpha.0", true), release("0.3.0", false)];
+        assert!(
+            select_stable_release(&version("0.3.0"), &only_prerelease).is_none(),
+            "a stable build is never moved onto a test build"
+        );
+    }
+
     #[test]
     fn a_url_that_already_names_a_release_is_left_alone() {
         let url = "https://github.com/dwall-rs/dwall/releases/download/v0.3.0/latest.json";
@@ -448,7 +708,7 @@ mod tests {
         let server = TestServer::new(response("200 OK", b"<html>not a release list</html>"));
         let http = HttpClient::new(None).unwrap();
 
-        let error = prerelease_endpoint_from(&server.url, &http, &version("0.3.0-alpha.0"))
+        let error = release_source_from(&server.url, &http, &version("0.3.0-alpha.0"), false)
             .await
             .expect_err("an HTML body is not a release list");
 
@@ -456,5 +716,32 @@ mod tests {
             error.to_string().contains("not valid JSON"),
             "the error has to name what was wrong: {error}"
         );
+    }
+
+    /// Both channels are answered from the same list, and the chosen release carries the
+    /// tag its assets are addressed by on either host.
+    #[tokio::test]
+    async fn the_release_source_carries_the_tag_and_manifest_of_each_channel() {
+        let server = TestServer::scripted(vec![
+            response("200 OK", REAL_RELEASE_LIST.as_bytes()),
+            response("200 OK", REAL_RELEASE_LIST.as_bytes()),
+        ]);
+        let http = HttpClient::new(None).unwrap();
+
+        let stable = release_source_from(&server.url, &http, &version("0.2.4"), true)
+            .await
+            .unwrap()
+            .expect("the newest stable release");
+        assert_eq!(stable.tag, "v0.2.5");
+        assert_eq!(
+            stable.github_manifest,
+            "https://github.com/dwall-rs/dwall/releases/download/v0.2.5/latest.json"
+        );
+
+        let prerelease = release_source_from(&server.url, &http, &version("0.3.0-alpha.0"), false)
+            .await
+            .unwrap()
+            .expect("the newest release of either channel");
+        assert_eq!(prerelease.tag, "v0.3.0-alpha.2");
     }
 }

@@ -109,10 +109,13 @@ for a prefixing proxy, or `https://kkgithub.com/<owner>/<repo>/...` for a mirror
 replaces the host. Thumbnails come from the same host and need the same setting.
 
 **The window used the network when I opened it.** It checks for a new version once per
-start — through the mirror and proxy configured in the settings — and tells you if there
-is one. A check that cannot reach GitHub stays silent rather than showing a failure you
-did not ask for, and nothing is downloaded or installed until you press the button in the
-About section.
+start — the release list on `api.github.com`, which names the version — and tells you if
+there is one. The installer comes from the host your settings choose: a configured mirror
+or SOCKS5 proxy is used as it is, and a machine in the `Asia/Shanghai` time zone without
+either one downloads from the [GitCode mirror](https://gitcode.com/dwall-rs/dwall-release)
+instead of GitHub. A check that cannot reach GitHub stays silent rather than showing a
+failure you did not ask for, and nothing is downloaded or installed until you press the
+button in the About section.
 
 **Can I use my own wallpapers?** Yes — a custom theme is a directory containing a
 `theme.toml` manifest (schema 1) plus its images. See

@@ -1,0 +1,150 @@
+name: "Mirror release to GitCode"
+
+# Kept apart from the release so a failed mirror can be dispatched again on its own:
+# the GitHub release is complete and installable without it, while re-running the
+# whole release for one HTTP 400 costs an hour of rebuilding.
+#
+# The mirror exists because GitHub's release assets are throttled or unreachable in
+# mainland China. The client only reads its release *assets* - never its API, which
+# answers 429 under a shared anonymous quota - and verifies the installer against the
+# same signing key either way, so a mirror cannot substitute a package.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag to mirror, for example v0.3.0"
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to mirror, for example v0.3.0"
+        type: string
+        required: true
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check the token
+        id: token
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+        run: |
+          if [ -z "$GITCODE_TOKEN" ]; then
+            echo '::warning::GITCODE_TOKEN is not set; skipping the GitCode mirror'
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the release assets
+        if: steps.token.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p gitcode-assets
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --dir gitcode-assets --clobber
+          ls -lh gitcode-assets
+
+      - name: Create the GitCode release and upload
+        if: steps.token.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -uo pipefail
+          # A plain repository, not the source mirror: GitCode refuses releases on an
+          # image repository ("this operation is not allowed because the repository is
+          # an image repository"), so the published assets live beside the code.
+          API='https://api.gitcode.com/api/v5/repos/dwall-rs/dwall-release'
+          MIRROR="https://gitcode.com/dwall-rs/dwall-release/releases/download/$TAG"
+          case "$TAG" in *-*) STATUS=pre ;; *) STATUS=latest ;; esac
+          failures=0
+
+          # Reuse the GitHub body so both pages read the same.
+          BODY=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body)
+
+          # GitCode addresses releases by tag and does not report an id.
+          code=$(curl -sS -o lookup.json -w '%{http_code}' -G "$API/releases/tags/$TAG" -H 'Accept: application/json' --data-urlencode "access_token=$GITCODE_TOKEN")
+          echo "lookup: HTTP $code"
+          if [ "$code" = 404 ]; then
+            jq -n --arg tag "$TAG" --arg name "Dwall $TAG" --arg body "$BODY" --arg status "$STATUS" \
+              '{tag_name: $tag, name: $name, body: $body, release_status: $status}' > payload.json
+            code=$(curl -sS -o create.json -w '%{http_code}' -X POST "$API/releases?access_token=$GITCODE_TOKEN" \
+              -H 'Content-Type: application/json' -H 'Accept: application/json' --data-binary @payload.json)
+            echo "create: HTTP $code"
+            cat create.json; echo
+            if [ "$code" != 200 ] && [ "$code" != 201 ]; then
+              echo '::error::GitCode refused the release; nothing to upload into'
+              exit 1
+            fi
+          elif [ "$code" != 200 ]; then
+            echo "::error::GitCode release lookup returned $code"
+            cat lookup.json; echo
+            exit 1
+          fi
+
+          # Listed only now, after the lookup: a re-run has to see what the previous
+          # one uploaded, and the file it reads did not exist before.
+          existing=''
+          if jq -e '.assets' lookup.json > /dev/null 2>&1; then
+            existing=$(jq -r '.assets[]?.name' lookup.json)
+          fi
+          already_there() { grep -qxF "$1" <<<"$existing"; }
+
+          # Two steps per asset: ask for a pre-signed URL, then PUT. The signature
+          # covers the headers, so they have to be sent unchanged.
+          upload() {
+            local file="$1" name="$2" info url code
+            info=$(curl -sS -G "$API/releases/$TAG/upload_url" -H 'Accept: application/json' --data-urlencode "access_token=$GITCODE_TOKEN" --data-urlencode "file_name=$name")
+            url=$(jq -r '.url // empty' <<<"$info")
+            if [ -z "$url" ]; then
+              echo "::error::no upload url for $name: $info"
+              return 1
+            fi
+            local -a headers=()
+            while IFS= read -r kv; do headers+=(-H "$kv"); done < <(jq -r '.headers | to_entries[] | "\(.key): \(.value)"' <<<"$info")
+            code=$(curl -sS -o put.json -w '%{http_code}' -X PUT "${headers[@]}" --upload-file "$file" "$url")
+            # 203 is how GitCode answers a file that is already there.
+            if [ "$code" != 200 ] && [ "$code" != 201 ] && [ "$code" != 203 ] && [ "$code" != 204 ]; then
+              echo "::error::upload of $name returned HTTP $code"
+              head -c 400 put.json; echo
+              return 1
+            fi
+            echo "uploaded $name"
+          }
+
+          for file in gitcode-assets/*; do
+            name=$(basename "$file")
+            # The manifest is uploaded last, pointing at the mirror.
+            if [ "$name" = "latest.json" ]; then
+              continue
+            fi
+            if already_there "$name"; then
+              echo "already mirrored: $name"
+              continue
+            fi
+            if ! upload "$file" "$name"; then
+              failures=$((failures + 1))
+            fi
+          done
+
+          # The client takes the manifest from this mirror and rewrites the installer
+          # URL itself, but publishing URLs that already name GitCode keeps the mirror
+          # usable on its own - and keeps a hand download from landing on GitHub.
+          jq --arg base "$MIRROR" '.platforms |= with_entries(.value.url = ($base + "/" + (.value.url | split("/") | last)))' \
+            gitcode-assets/latest.json > latest-gitcode.json
+          cat latest-gitcode.json
+          if ! upload latest-gitcode.json latest.json; then
+            failures=$((failures + 1))
+          fi
+
+          if [ "$failures" -gt 0 ]; then
+            echo "::error::$failures asset(s) could not be mirrored"
+            exit 1
+          fi

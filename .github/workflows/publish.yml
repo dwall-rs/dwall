@@ -323,6 +323,29 @@ jobs:
           updaterJsonPreferNsis: true
           args: --features log-max-level-info
 
+      # `tauri-action` writes every updater manifest with the
+      # `releases/latest/download/<asset>` route, which only resolves while that
+      # release is the newest *stable* one: a pre-release manifest asks the newest
+      # stable release for an asset it does not have. The updater now selects a
+      # release from the list on `api.github.com` and downloads from that release,
+      # so the manifest it reads has to name its own tag. The signature covers the
+      # installer, never the URL. Stable releases are re-pointed too: they describe
+      # the same bytes and stop the manifest from silently following a later release.
+      - name: Point the updater manifest at its own release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.create-release.outputs.package_version }}
+        run: |
+          TAG="v${VERSION}"
+          work=$(mktemp -d)
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --pattern latest.json --dir "$work" --clobber
+          jq --arg base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            '.platforms |= with_entries(.value.url = ($base + "/" + (.value.url | split("/") | last)))' \
+            "$work/latest.json" > "$work/latest-retagged.json"
+          cat "$work/latest-retagged.json"
+          gh release upload "$TAG" "$work/latest-retagged.json#latest.json" --clobber -R "$GITHUB_REPOSITORY"
+
       # The same daemon the installer bundles, published on its own for portable
       # and headless installs; the GUI and its WebView2 requirement stay out.
       - name: Package the standalone daemon
@@ -343,6 +366,20 @@ jobs:
       - name: Render the winget and Scoop manifests
         if: ${{ github.event.inputs.release_channel == 'stable' }}
         run: ./.scripts/render-package-manifests.ps1 -Version "${{ needs.create-release.outputs.package_version }}"
+
+  publish-gitcode:
+    name: "Mirror to GitCode"
+    # The assets have to exist before they can be mirrored, and they do once the build
+    # job has uploaded them; the release itself does not have to be public yet, because
+    # GitCode is given the same body and serves the same signed files.
+    needs: [create-release, build-tauri]
+    if: success()
+    # A separate workflow so a mirror failure can be dispatched again on its own
+    # without rebuilding every bundle.
+    uses: ./.github/workflows/mirror-gitcode.yml
+    with:
+      tag: v${{ needs.create-release.outputs.package_version }}
+    secrets: inherit
 
   publish-release:
     permissions:
