@@ -287,20 +287,29 @@ automation ignores is not a rule.
   `incremental = false`. Change it deliberately, not incidentally.
 - The version source of truth is `package.json`; the release workflow syncs it
   into `Cargo.toml`.
-- The update check has two paths, both in `check_for_updates_cmd`: a stable build
-  reads `releases/latest/download/latest.json`, which GitHub keeps free of
-  pre-releases; a pre-release build lists the releases through `api.github.com`
-  and compares them with `semver` (a stable release beats a pre-release, and
-  nothing older is ever offered), then reads that release's `latest.json`. Every
-  release — pre-release included — therefore has to carry a `latest.json` asset,
-  and the GitHub API rejects requests without a `User-Agent`, which `HttpClient`
-  now always sends.
+- The update check always asks `api.github.com` which release exists
+  (`update::release_source`): a stable build takes the newest stable release from
+  that list, a pre-release build the newest release that is genuinely newer, with a
+  stable release beating a pre-release of the same or a newer base. Only the download
+  host is regional (`update::update_source`): a `Asia/Shanghai` webview with no
+  SOCKS5 proxy and no mirror template reads the manifest and the installer from the
+  GitCode mirror at `dwall-rs/dwall-release`, and every other machine — and every
+  machine that configured a proxy or mirror — downloads from GitHub. Every release,
+  pre-release included, has to carry a `latest.json` asset, and the GitHub API
+  rejects requests without a `User-Agent`, which `HttpClient` always sends.
 - `tauri-action` writes every updater manifest with the
   `releases/latest/download/<asset>` route, which only resolves while that release is the
-  newest *stable* one. A pre-release's manifest therefore has to be re-pointed at its own
-  tag before the download (`update::retag_manifest_url`), or the install asks the newest
-  stable release for an asset it does not have and fails with 404 — while the check, which
-  only reads the version, still looks fine.
+  newest *stable* one. `publish.yml` and `nightly.yml` therefore re-point the published
+  manifest at its own tag, and the client rebuilds the installer URL from the selected
+  tag anyway (`update::installer_endpoint`); without that, a pre-release install asks the
+  newest stable release for an asset it does not have and fails with 404 — while the
+  check, which only reads the version, still looks fine.
+- The GitCode mirror is a separate repository (`dwall-rs/dwall-release`), published by
+  `mirror-gitcode.yml`. Its release API answers 429 under a shared anonymous quota, so
+  the client never lists releases there: it addresses each release by tag and verifies
+  the installer against the same signing key as GitHub. Its manifest is rewritten to
+  mirror URLs before upload, which is cosmetic for the client and correct for a hand
+  download.
 - Only the newest pre-release is kept: `publish.yml` drops the older ones as soon as a new
   pre-release is published (the tags stay, so the source is still reproducible), because
   the updater never offers an older one and a stale installer left on the releases page is
