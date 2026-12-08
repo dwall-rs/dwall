@@ -360,11 +360,16 @@ jobs:
 
           # The installer name is the last segment the manifest already carries: for a
           # nightly the version in it is the build's, not the tag's.
+          #
+          # Written as a file *named* latest.json: `file#label` sets a display label,
+          # not the asset name, so a differently-named file would be uploaded beside
+          # the real manifest and the release would keep serving the old one.
+          out=$(mktemp -d)/latest.json
           jq --arg base "$BASE" \
             '.platforms |= with_entries(.value.url = ($base + "/" + (.value.url | split("/") | last)))' \
-            "$manifest" > "$manifest.retagged"
-          cat "$manifest.retagged"
-          gh release upload nightly "$manifest.retagged#latest.json" --clobber -R "$GITHUB_REPOSITORY"
+            "$manifest" > "$out"
+          cat "$out"
+          gh release upload nightly "$out" --clobber -R "$GITHUB_REPOSITORY"
 
       # The nightly daemon keeps the verbose logging of the debug build, which is
       # what a headless user tracking nightly fixes wants.

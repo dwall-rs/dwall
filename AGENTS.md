@@ -297,19 +297,27 @@ automation ignores is not a rule.
   machine that configured a proxy or mirror — downloads from GitHub. Every release,
   pre-release included, has to carry a `latest.json` asset, and the GitHub API
   rejects requests without a `User-Agent`, which `HttpClient` always sends.
-- `tauri-action` writes every updater manifest with the
-  `releases/latest/download/<asset>` route, which only resolves while that release is the
-  newest *stable* one. `publish.yml` and `nightly.yml` therefore re-point the published
-  manifest at its own tag, and the client rebuilds the installer URL from the selected
-  tag anyway (`update::installer_endpoint`); without that, a pre-release install asks the
-  newest stable release for an asset it does not have and fails with 404 — while the
-  check, which only reads the version, still looks fine.
+- `tauri-action` writes one of two shapes into an updater manifest, and which one is
+  not a property of the action: the newest *stable* release gets
+  `releases/latest/download/<asset>`, which stops resolving as soon as a newer stable
+  release exists, while every other release — each pre-release, every nightly — gets
+  `https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>`, an id that names
+  no file and changes on re-upload. Neither can be trusted to address a download:
+  `publish.yml` and `nightly.yml` re-point the manifest at its own tag, and the client
+  rebuilds the installer URL from the selected tag plus the asset name the release list
+  reported (`update::installer_endpoint`).
 - The GitCode mirror is a separate repository (`dwall-rs/dwall-release`), published by
   `mirror-gitcode.yml`. Its release API answers 429 under a shared anonymous quota, so
   the client never lists releases there: it addresses each release by tag and verifies
   the installer against the same signing key as GitHub. Its manifest is rewritten to
   mirror URLs before upload, which is cosmetic for the client and correct for a hand
-  download.
+  download. The job runs after `publish-release`: a draft release is invisible to its
+  read-only token, and the first run failed with "release not found" for that reason.
+- Replacing an asset means giving the file the asset's **name**. `gh release upload`
+  takes `file#label`, where the label is only a display name: uploading
+  `latest.json.retagged#latest.json` adds a second asset and leaves the real manifest
+  in place, reporting success either way. Write the rewritten file into a directory of
+  its own, named `latest.json`, and upload that.
 - Only the newest pre-release is kept: `publish.yml` drops the older ones as soon as a new
   pre-release is published (the tags stay, so the source is still reproducible), because
   the updater never offers an older one and a stale installer left on the releases page is
