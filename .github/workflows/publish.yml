@@ -367,11 +367,18 @@ jobs:
 
           # Every platform entry keeps its signature and points at the installer by
           # name: the signature covers the file, never the URL.
+          #
+          # The rewritten file has to be *named* latest.json, in a directory of its
+          # own. `file#label` sets a display label, not the asset name, so uploading
+          # `latest.json.retagged#latest.json` left the real manifest untouched while
+          # adding a second asset beside it — the release reported success and served
+          # the old file.
+          out=$(mktemp -d)/latest.json
           jq --arg base "$BASE" --arg asset "$ASSET" \
             '.platforms |= with_entries(.value.url = ($base + "/" + $asset))' \
-            "$manifest" > "$manifest.retagged"
-          cat "$manifest.retagged"
-          gh release upload "$TAG" "$manifest.retagged#latest.json" --clobber -R "$GITHUB_REPOSITORY"
+            "$manifest" > "$out"
+          cat "$out"
+          gh release upload "$TAG" "$out" --clobber -R "$GITHUB_REPOSITORY"
 
       # The same daemon the installer bundles, published on its own for portable
       # and headless installs; the GUI and its WebView2 requirement stay out.
@@ -397,9 +404,11 @@ jobs:
   publish-gitcode:
     name: "Mirror to GitCode"
     # The assets have to exist before they can be mirrored, and they do once the build
-    # job has uploaded them; the release itself does not have to be public yet, because
-    # GitCode is given the same body and serves the same signed files.
-    needs: [create-release, build-tauri]
+    # job has uploaded them — but the release must also be public: a draft is invisible
+    # to a job whose token is read-only, and `gh release download` answered
+    # "release not found" while `publish-release` was still un-drafting it. Depending on
+    # it also keeps the mirror from racing that un-draft.
+    needs: [create-release, build-tauri, publish-release]
     if: success()
     # A separate workflow so a mirror failure can be dispatched again on its own
     # without rebuilding every bundle.
