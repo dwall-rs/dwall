@@ -44,6 +44,12 @@ pub const GITCODE_TIMEZONE: &str = "Asia/Shanghai";
 pub const GITCODE_MANIFEST_BASE: &str =
     "https://gitcode.com/dwall-rs/dwall-release/releases/download";
 
+/// GitHub's release-download route of this repository, addressed by tag.
+///
+/// Built here rather than read from the manifest: the manifest does not always carry a
+/// download URL, and the tag addresses the same file on the mirror too.
+const GITHUB_RELEASES_BASE: &str = "https://github.com/dwall-rs/dwall/releases/download";
+
 /// Where the installer of an update is downloaded from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateSource {
@@ -100,6 +106,19 @@ pub struct Asset {
 }
 
 impl Release {
+    /// Name of the release's Windows installer, when it published one.
+    ///
+    /// The name is what the release list reports, not something the manifest's URL can
+    /// be trusted for: `tauri-action` writes `releases/assets/<id>` into a manifest
+    /// built for a release that was not the newest stable one, and that id names no
+    /// file a mirror could serve.
+    pub fn installer_asset(&self) -> Option<&str> {
+        self.assets
+            .iter()
+            .map(|asset| asset.name.as_str())
+            .find(|name| name.ends_with("-setup.exe"))
+    }
+
     /// Version of the release, when its tag is one (`v0.3.0-alpha.1`).
     ///
     /// Tags that are not versions (the `nightly` release, for instance) return `None`
@@ -209,6 +228,11 @@ pub struct ReleaseSource {
     pub tag: String,
     /// Its updater manifest, as GitHub publishes it.
     pub github_manifest: String,
+    /// Its Windows installer, when the release list named one.
+    ///
+    /// Kept beside the manifest because the manifest's own URL is not reliable: see
+    /// [`Release::installer_asset`].
+    pub installer: Option<String>,
 }
 
 /// Chooses the release `current` should move to.
@@ -257,6 +281,7 @@ async fn release_source_from(
     let source = selected.and_then(|release| {
         Some(ReleaseSource {
             github_manifest: release.updater_manifest()?.to_owned(),
+            installer: release.installer_asset().map(str::to_owned),
             tag: release.tag_name.clone(),
         })
     });
@@ -292,23 +317,31 @@ pub fn manifest_endpoint(source: UpdateSource, tag: &str, github_manifest: &str)
 
 /// Where the installer named by an updater manifest is fetched from.
 ///
-/// The manifest's signature covers the file, never its URL, so the URL can be rebuilt
+/// The manifest's signature covers the file, never its URL, so the URL is rebuilt
 /// against whichever host was chosen: the same bytes are fetched and the same signature
 /// is checked against them afterwards.
 ///
-/// `tauri-action` writes every manifest with the `releases/latest/download/<asset>`
-/// route, which only resolves for the newest *stable* release: a pre-release's manifest
-/// would ask that release for an asset it does not have. The release's own tag addresses
-/// the same file on both hosts, so it is rebuilt here for either of them.
-pub fn installer_endpoint(source: UpdateSource, tag: &str, url: &str) -> String {
+/// `asset` is the installer name the release list reported, and it is what the URL is
+/// built from. The manifest cannot supply it: a release that was not the newest *stable*
+/// one when it was built carries `releases/assets/<id>`, whose last segment is a
+/// database id rather than a file name. Rebuilding from that id would hand the updater a
+/// URL that names nothing on either host.
+///
+/// Without a name — the release published no installer this client recognises — the
+/// manifest's own URL is kept, and the signature check decides whether it is usable.
+pub fn installer_endpoint(
+    source: UpdateSource,
+    tag: &str,
+    asset: Option<&str>,
+    url: &str,
+) -> String {
+    let Some(asset) = asset else {
+        return url.to_owned();
+    };
+
     match source {
-        UpdateSource::Gitcode => match url.rsplit('/').next() {
-            Some(asset) if !asset.is_empty() => format!("{GITCODE_MANIFEST_BASE}/{tag}/{asset}"),
-            // A manifest naming no file cannot be moved to another host; the URL it
-            // carried is reported as it is, and the download fails where it points.
-            _ => url.to_owned(),
-        },
-        UpdateSource::Github => retag_manifest_url(url, tag),
+        UpdateSource::Gitcode => format!("{GITCODE_MANIFEST_BASE}/{tag}/{asset}"),
+        UpdateSource::Github => format!("{GITHUB_RELEASES_BASE}/{tag}/{asset}"),
     }
 }
 
@@ -337,10 +370,19 @@ mod tests {
             tag_name: tag.to_string(),
             prerelease,
             draft: false,
-            assets: vec![Asset {
-                name: UPDATER_MANIFEST.to_string(),
-                browser_download_url: format!("https://example.test/{tag}/{UPDATER_MANIFEST}"),
-            }],
+            assets: vec![
+                Asset {
+                    name: format!(
+                        "Dwall.Settings_{}_x64-setup.exe",
+                        tag.trim_start_matches('v')
+                    ),
+                    browser_download_url: format!("https://example.test/{tag}/installer.exe"),
+                },
+                Asset {
+                    name: UPDATER_MANIFEST.to_string(),
+                    browser_download_url: format!("https://example.test/{tag}/{UPDATER_MANIFEST}"),
+                },
+            ],
         }
     }
 
@@ -569,31 +611,101 @@ mod tests {
         );
     }
 
-    /// The installer is rebuilt on whichever host was chosen, for either channel: the
-    /// signature covers the file, so moving the URL to the mirror installs the same bytes.
+    /// The installer is rebuilt on whichever host was chosen, from the name the release
+    /// list reported: the signature covers the file, so the mirror installs the same bytes.
     #[test]
     fn the_installer_follows_the_chosen_host() {
-        let prerelease = "https://github.com/dwall-rs/dwall/releases/download/v0.3.0-alpha.2/Dwall.Settings_0.3.0-alpha.2_x64-setup.exe";
+        let asset = "Dwall.Settings_0.3.0-alpha.2_x64-setup.exe";
+        let manifest_url = "https://github.com/dwall-rs/dwall/releases/download/v0.3.0-alpha.2/Dwall.Settings_0.3.0-alpha.2_x64-setup.exe";
 
         assert_eq!(
-            installer_endpoint(UpdateSource::Gitcode, "v0.3.0-alpha.2", prerelease),
+            installer_endpoint(
+                UpdateSource::Gitcode,
+                "v0.3.0-alpha.2",
+                Some(asset),
+                manifest_url
+            ),
             "https://gitcode.com/dwall-rs/dwall-release/releases/download/v0.3.0-alpha.2/Dwall.Settings_0.3.0-alpha.2_x64-setup.exe"
         );
         assert_eq!(
-            installer_endpoint(UpdateSource::Github, "v0.3.0-alpha.2", prerelease),
-            prerelease
+            installer_endpoint(
+                UpdateSource::Github,
+                "v0.3.0-alpha.2",
+                Some(asset),
+                manifest_url
+            ),
+            manifest_url
         );
 
-        // A stable manifest names the asset under `latest`, which only resolves for the
-        // newest stable release: the tag the release list gave has to replace it.
+        // A stable manifest names the asset under `latest`, which resolves for whatever
+        // release is newest at download time: the tag that was selected has to be used.
         let stable = "https://github.com/dwall-rs/dwall/releases/latest/download/Dwall.Settings_0.3.0_x64-setup.exe";
         assert_eq!(
-            installer_endpoint(UpdateSource::Github, "v0.3.0", stable),
+            installer_endpoint(
+                UpdateSource::Github,
+                "v0.3.0",
+                Some("Dwall.Settings_0.3.0_x64-setup.exe"),
+                stable,
+            ),
             "https://github.com/dwall-rs/dwall/releases/download/v0.3.0/Dwall.Settings_0.3.0_x64-setup.exe"
         );
+    }
+
+    /// A pre-release manifest carries `releases/assets/<id>`, which names no file on
+    /// either host; the name the release list reported is what the URL is built from.
+    #[test]
+    fn an_asset_id_manifest_url_is_replaced_by_the_reported_name() {
+        let id_url = "https://api.github.com/repos/dwall-rs/dwall/releases/assets/795348051";
+
         assert_eq!(
-            installer_endpoint(UpdateSource::Gitcode, "v0.3.0", stable),
-            "https://gitcode.com/dwall-rs/dwall-release/releases/download/v0.3.0/Dwall.Settings_0.3.0_x64-setup.exe"
+            installer_endpoint(
+                UpdateSource::Github,
+                "v0.3.0-beta.4",
+                Some("Dwall.Settings_0.3.0-beta.4_x64-setup.exe"),
+                id_url,
+            ),
+            "https://github.com/dwall-rs/dwall/releases/download/v0.3.0-beta.4/Dwall.Settings_0.3.0-beta.4_x64-setup.exe"
+        );
+        assert_eq!(
+            installer_endpoint(
+                UpdateSource::Gitcode,
+                "v0.3.0-beta.4",
+                Some("Dwall.Settings_0.3.0-beta.4_x64-setup.exe"),
+                id_url,
+            ),
+            "https://gitcode.com/dwall-rs/dwall-release/releases/download/v0.3.0-beta.4/Dwall.Settings_0.3.0-beta.4_x64-setup.exe"
+        );
+    }
+
+    /// Without a recognised installer the manifest's URL is all there is; rebuilding it
+    /// from an asset id would be worse than leaving it to the signature check.
+    #[test]
+    fn a_release_without_a_named_installer_keeps_the_manifest_url() {
+        let id_url = "https://api.github.com/repos/dwall-rs/dwall/releases/assets/795348051";
+
+        for source in [UpdateSource::Github, UpdateSource::Gitcode] {
+            assert_eq!(installer_endpoint(source, "v0.3.0", None, id_url), id_url);
+        }
+    }
+
+    /// The release list is where the installer's name comes from, and a manifest entry
+    /// is not mistaken for it.
+    #[test]
+    fn the_release_names_its_windows_installer() {
+        let with_installer = release("v0.3.0", false);
+        assert_eq!(
+            with_installer.installer_asset(),
+            Some("Dwall.Settings_0.3.0_x64-setup.exe")
+        );
+
+        let mut without = release("v0.3.0", false);
+        without
+            .assets
+            .retain(|asset| asset.name != "Dwall.Settings_0.3.0_x64-setup.exe");
+        assert_eq!(
+            without.installer_asset(),
+            None,
+            "the updater manifest is not an installer"
         );
     }
 
