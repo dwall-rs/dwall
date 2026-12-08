@@ -5,16 +5,30 @@ import { createResource, type JSXElement } from "solid-js";
 import { getAppInfo, openLogDir, openUrl } from "@/ipc";
 import { runExternalAction } from "@/lib/external-action";
 import { resourceValue } from "@/lib/resource";
+import { currentTimeZone, usesGitcodeSource } from "@/lib/timezone";
 import { t } from "@/i18n";
+import { settingsStore } from "@/store/settings.store";
 import Logo from "@/assets/dwall.svg";
 import { SettingsGroup } from "./SettingsGroup";
 import { UpdateCheck } from "./UpdateCheck";
 
 const SOURCE_URL = "https://github.com/dwall-rs/dwall";
-const CHANGELOG_URL = `${SOURCE_URL}/releases`;
+const GITHUB_CHANGELOG_URL = `${SOURCE_URL}/releases`;
+const GITCODE_CHANGELOG_URL = "https://gitcode.com/dwall-rs/dwall/releases";
 
 export function AboutSection() {
   const [info] = createResource(getAppInfo);
+
+  /**
+   * The changelog has to name the host the update downloads from: a build that
+   * installs from GitCode would otherwise send the user to a GitHub release page it
+   * cannot reach, and one that installs from GitHub would show the mirror's copies.
+   * The rule is the backend's, so this asks the same question with the same inputs.
+   */
+  const changelogUrl = () =>
+    usesGitcodeSource(currentTimeZone(), settingsStore.config?.network != null)
+      ? GITCODE_CHANGELOG_URL
+      : GITHUB_CHANGELOG_URL;
 
   return (
     <SettingsGroup
@@ -47,7 +61,7 @@ export function AboutSection() {
             sub={t("settings.about.changelogSub")}
             onClick={() =>
               void runExternalAction("open the changelog", () =>
-                openUrl(CHANGELOG_URL),
+                openUrl(changelogUrl()),
               )
             }
           />
