@@ -105,6 +105,7 @@ pub async fn check_for_updates_cmd<R: tauri::Runtime>(
     webview: tauri::Webview<R>,
     http_client: tauri::State<'_, HttpClient>,
     network: Option<dwall::config::Network>,
+    timezone: Option<String>,
 ) -> DwallSettingsResult<Option<Metadata>> {
     // Which kind of network setting is in play, not its value: the mirror template
     // and the proxy address are the user's own configuration.
@@ -117,19 +118,27 @@ pub async fn check_for_updates_cmd<R: tauri::Runtime>(
         "Checking for updates"
     );
 
-    // GitHub keeps pre-releases out of `releases/latest`, so a stable build reads that
-    // manifest and can only be offered a stable version. A pre-release build compares
-    // against the release list instead, which lets it move to a newer pre-release or
-    // back onto a released version (see `crate::update`).
+    // Which release exists is always GitHub's answer, for both channels: the release
+    // list is the only thing that knows whether a newer version is published, and it
+    // answers from `api.github.com` even where the release assets are unreachable. A
+    // stable build is only offered a stable release from that list, a pre-release build
+    // the newest release that is genuinely newer (see `crate::update`).
     let current_version = webview.package_info().version.clone();
-    let (endpoint, tag) = if current_version.pre.is_empty() {
-        (update::LATEST_ENDPOINT.to_string(), None)
-    } else {
-        match update::prerelease_endpoint(&http_client, &current_version).await? {
-            Some(source) => (source.endpoint, Some(source.tag)),
-            None => return Ok(None),
-        }
+    let Some(release) = update::release_source(
+        &http_client,
+        &current_version,
+        current_version.pre.is_empty(),
+    )
+    .await?
+    else {
+        return Ok(None);
     };
+    let tag = release.tag.as_str();
+
+    // Only the download moves. The time zone decides its host, and a configured proxy or
+    // mirror outranks it: both exist to make GitHub reachable, so neither is bypassed.
+    let source = update::update_source(timezone.as_deref(), network.as_ref());
+    let endpoint = update::manifest_endpoint(source, tag, &release.github_manifest);
 
     let url = MirrorUrlResolver::resolve(network.as_ref(), &endpoint).await;
 
@@ -153,15 +162,16 @@ pub async fn check_for_updates_cmd<R: tauri::Runtime>(
     })? {
         None => Ok(None),
         Some(mut update) => {
-            // A pre-release's manifest names its installer under the `latest` route, which
-            // would ask the newest stable release for it and 404; point it back at the
-            // release the manifest came from before any mirror rewrites the host.
-            let target = match &tag {
-                Some(tag) => update::retag_manifest_url(update.download_url.as_str(), tag),
-                None => update.download_url.to_string(),
-            };
+            // The manifest names its installer, but the host it names is not always the
+            // host that served it. A pre-release's manifest uses the `latest` route,
+            // which would ask the newest stable release for an asset it does not have;
+            // and the GitCode copy of a manifest is rewritten to GitCode only for the
+            // assets the mirror carries at that moment. Rebuilding the URL from the
+            // release's own tag keeps the download on the host that was chosen.
+            let download_url =
+                update::installer_endpoint(source, tag, update.download_url.as_str());
 
-            let download_url = MirrorUrlResolver::resolve(network.as_ref(), target.as_str()).await;
+            let download_url = MirrorUrlResolver::resolve(network.as_ref(), &download_url).await;
 
             update.download_url = download_url
                 .parse()
