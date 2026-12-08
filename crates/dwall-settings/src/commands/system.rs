@@ -162,14 +162,17 @@ pub async fn check_for_updates_cmd<R: tauri::Runtime>(
     })? {
         None => Ok(None),
         Some(mut update) => {
-            // The manifest names its installer, but the host it names is not always the
-            // host that served it. A pre-release's manifest uses the `latest` route,
-            // which would ask the newest stable release for an asset it does not have;
-            // and the GitCode copy of a manifest is rewritten to GitCode only for the
-            // assets the mirror carries at that moment. Rebuilding the URL from the
-            // release's own tag keeps the download on the host that was chosen.
-            let download_url =
-                update::installer_endpoint(source, tag, update.download_url.as_str());
+            // The manifest names its installer, but not always in a way that can be
+            // used: `tauri-action` writes an `releases/assets/<id>` URL when the
+            // release was not the newest stable one, and that id addresses no file on
+            // either host. The release list reported the installer's name, so the URL
+            // is rebuilt from it, on the host that was chosen.
+            let download_url = update::installer_endpoint(
+                source,
+                tag,
+                release.installer.as_deref(),
+                update.download_url.as_str(),
+            );
 
             let download_url = MirrorUrlResolver::resolve(network.as_ref(), &download_url).await;
 
