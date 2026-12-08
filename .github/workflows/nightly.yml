@@ -324,21 +324,47 @@ jobs:
               no WebView2, and with this build's verbose logging
           args: --config crates/dwall-settings/tauri.debug.conf.json
 
-      # Same as the stable release: the manifest has to name its own tag, because a
-      # `latest` route only resolves while the release is the newest *stable* one and
-      # the updater now downloads from the release the list named.
+      # Same as the stable release: the manifest has to name its own tag. A nightly
+      # is never the newest *stable* release, so `tauri-action` writes an
+      # `api.github.com/.../releases/assets/<id>` URL, which a mirror cannot address.
+      #
+      # The asset is named rather than downloaded: this runs milliseconds after the
+      # upload, and the asset listing is eventually consistent, so reading the
+      # manifest back is a race. The nightly's version is the tag, so the installer
+      # name is known without asking.
       - name: Point the updater manifest at its own release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          work=$(mktemp -d)
-          gh release download nightly -R "$GITHUB_REPOSITORY" --pattern latest.json --dir "$work" --clobber
-          jq --arg base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/nightly" \
+          set -euo pipefail
+          TAG="nightly"
+          BASE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG"
+          # A nightly build carries the version of the commit it was built from, which
+          # is what tauri put in the installer name and in the manifest entry.
+          manifest=''
+          for attempt in 1 2 3 4 5; do
+            work=$(mktemp -d)
+            if gh release download nightly -R "$GITHUB_REPOSITORY" --pattern latest.json --dir "$work" --clobber 2>/dev/null \
+              && [ -s "$work/latest.json" ]; then
+              manifest="$work/latest.json"
+              break
+            fi
+            echo "latest.json is not readable yet (attempt $attempt); waiting"
+            sleep 5
+          done
+          if [ -z "$manifest" ]; then
+            echo "::error::latest.json never became readable on nightly"
+            exit 1
+          fi
+
+          # The installer name is the last segment the manifest already carries: for a
+          # nightly the version in it is the build's, not the tag's.
+          jq --arg base "$BASE" \
             '.platforms |= with_entries(.value.url = ($base + "/" + (.value.url | split("/") | last)))' \
-            "$work/latest.json" > "$work/latest-retagged.json"
-          cat "$work/latest-retagged.json"
-          gh release upload nightly "$work/latest-retagged.json#latest.json" --clobber -R "$GITHUB_REPOSITORY"
+            "$manifest" > "$manifest.retagged"
+          cat "$manifest.retagged"
+          gh release upload nightly "$manifest.retagged#latest.json" --clobber -R "$GITHUB_REPOSITORY"
 
       # The nightly daemon keeps the verbose logging of the debug build, which is
       # what a headless user tracking nightly fixes wants.
