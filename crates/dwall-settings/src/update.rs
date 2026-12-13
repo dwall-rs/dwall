@@ -197,27 +197,39 @@ fn select_from<'a>(
             );
         }
 
-        if is_prerelease && stable_only {
-            continue;
-        }
-
-        let slot = if is_prerelease {
-            &mut prerelease
-        } else {
-            &mut stable
-        };
-        if slot
+        if is_prerelease {
+            // A stable build is only ever offered stable releases.
+            if stable_only {
+                continue;
+            }
+            // And a pre-release build only moves along its own base: 0.3.0-beta.6 goes
+            // to 0.3.0-beta.7, never to 0.4.0-alpha.1. A pre-release of another base is
+            // a different line of development, not a step forward on this one, and
+            // offering it dragged people onto a build they never opted into.
+            if (version.major, version.minor, version.patch)
+                != (current.major, current.minor, current.patch)
+            {
+                continue;
+            }
+            if prerelease
+                .as_ref()
+                .is_none_or(|(best, _)| version.cmp_precedence(best).is_gt())
+            {
+                prerelease = Some((version, release));
+            }
+        } else if stable
             .as_ref()
             .is_none_or(|(best, _)| version.cmp_precedence(best).is_gt())
         {
-            *slot = Some((version, release));
+            // A stable release of this base or a newer one: leaving the pre-release
+            // channel once the real release lands is the point of the channel.
+            stable = Some((version, release));
         }
     }
 
-    if stable_only {
-        return stable.map(|(_, release)| release);
-    }
-
+    // Stable first, always: 0.3.0 beats the 0.3.0-beta.7 it replaces, and a 0.3.1 that
+    // already exists beats both. Only when no release has landed does a pre-release
+    // remain the answer.
     stable.or(prerelease).map(|(_, release)| release)
 }
 
@@ -446,6 +458,81 @@ mod tests {
         assert_eq!(
             selected("0.3.0-alpha.0", &releases),
             Some("0.3.1".to_string())
+        );
+    }
+
+    /// The reported case: 0.2.10 is installed, 0.3.0-beta.6 is out, and nothing is
+    /// offered. A stable build stays on the stable channel, however much newer the
+    /// pre-release's base is.
+    #[test]
+    fn a_stable_build_is_not_moved_onto_a_newer_base_prerelease() {
+        let releases = [release("v0.3.0-beta.6", true), release("v0.2.10", false)];
+
+        assert_eq!(
+            select_stable_release(&version("0.2.10"), &releases)
+                .and_then(Release::version)
+                .map(|v| v.to_string()),
+            None
+        );
+        // And once the release they are waiting for lands, it is offered.
+        let released = [
+            release("v0.3.0-beta.6", true),
+            release("v0.3.0", false),
+            release("v0.2.10", false),
+        ];
+        assert_eq!(
+            select_stable_release(&version("0.2.10"), &released)
+                .and_then(Release::version)
+                .map(|v| v.to_string()),
+            Some("0.3.0".to_string())
+        );
+    }
+
+    /// A pre-release moves along its own base only: 0.3.0-beta.6 → 0.3.0-beta.7. A
+    /// pre-release of a different base is another line of development, not a step
+    /// forward on this one.
+    #[test]
+    fn a_prerelease_stays_on_its_own_base() {
+        let other_base = [release("v0.4.0-alpha.1", true)];
+        assert_eq!(selected("0.3.0-beta.6", &other_base), None);
+
+        let same_base = [
+            release("v0.3.0-beta.7", true),
+            release("v0.3.0-beta.6", true),
+        ];
+        assert_eq!(
+            selected("0.3.0-beta.6", &same_base),
+            Some("0.3.0-beta.7".to_string())
+        );
+    }
+
+    /// The channel's whole point, spelled out in one list: with 0.3.0-beta.7 and 0.3.0
+    /// both out, a 0.3.0-beta.6 install takes the release; with only beta.7 out, it
+    /// takes beta.7; and a 0.3.1 that exists outranks both.
+    #[test]
+    fn a_prerelease_leaves_its_channel_as_soon_as_the_release_lands() {
+        let both = [release("v0.3.0-beta.7", true), release("v0.3.0", false)];
+        assert_eq!(
+            selected("0.3.0-beta.6", &both),
+            Some("0.3.0".to_string()),
+            "a released build beats the pre-release it replaces"
+        );
+
+        let only_prerelease = [release("v0.3.0-beta.7", true)];
+        assert_eq!(
+            selected("0.3.0-beta.6", &only_prerelease),
+            Some("0.3.0-beta.7".to_string())
+        );
+
+        let newer_release = [
+            release("v0.3.0-beta.7", true),
+            release("v0.3.0", false),
+            release("v0.3.1", false),
+        ];
+        assert_eq!(
+            selected("0.3.0-beta.6", &newer_release),
+            Some("0.3.1".to_string()),
+            "a newer release still outranks the one of this base"
         );
     }
 

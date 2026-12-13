@@ -288,9 +288,13 @@ automation ignores is not a rule.
 - The version source of truth is `package.json`; the release workflow syncs it
   into `Cargo.toml`.
 - The update check always asks `api.github.com` which release exists
-  (`update::release_source`): a stable build takes the newest stable release from
-  that list, a pre-release build the newest release that is genuinely newer, with a
-  stable release beating a pre-release of the same or a newer base. Only the download
+  (`update::release_source`), and the channel is decided by the version, never by
+  GitHub's pre-release checkbox. A stable build is only ever offered stable releases. A
+  pre-release build is offered the newest pre-release of **its own** base
+  (`0.3.0-beta.6` → `0.3.0-beta.7`) and any newer stable release, with the stable
+  release winning: once `0.3.0` lands it replaces the pre-release it supersedes, and a
+  `0.3.1` outranks both. A pre-release of a different base (`0.4.0-alpha.1` seen from
+  `0.3.0-beta.6`) is another line of development and is never offered. Only the download
   host is regional (`update::update_source`): a `Asia/Shanghai` webview with no
   SOCKS5 proxy and no mirror template reads the manifest and the installer from the
   GitCode mirror at `dwall-rs/dwall-release`, and every other machine — and every
