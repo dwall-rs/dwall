@@ -29,10 +29,11 @@ pub use lazy::{DWALL_CACHE_DIR, DWALL_CONFIG_DIR, DWALL_LOG_DIR};
 pub use color_scheme::{ColorScheme, ColorSchemeProvider, DaylightState, ThresholdConfig};
 pub use monitor::MonitorProvider;
 pub use solar::{
-    CoordinateError, GeographicPositionProvider, Position, PositionProvider, SolarAngle,
-    SolarPosition,
+    CoordinateError, GeographicPositionProvider, Position, PositionCache, PositionProvider,
+    SolarAngle, SolarPosition,
 };
 pub use theme::{ThemeError, ThemeValidator};
+pub use utils::SharedCache;
 pub use wallpaper::{WallpaperProvider, WallpaperSelector};
 
 // Re-export platform types

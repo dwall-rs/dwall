@@ -220,9 +220,50 @@ impl Inner {
 }
 
 thread_local! {
-    /// Per-thread typed value cache. The daemon only accesses it from its main
-    /// thread, so no synchronization is required.
+    /// Per-thread typed value cache.
+    ///
+    /// Correct for the daemon, which is single-threaded by design: a thread-local is a
+    /// plain field there, with no lock and no shared state. It is *not* correct for a
+    /// caller that runs on a pool — a blocked worker keeps its own copy, so two
+    /// requests can see two different values. `dwall-settings` does exactly that
+    /// through `spawn_blocking` and injects a `SharedCache` instead.
     static CACHE: RefCell<Inner> = RefCell::new(Inner::new());
+}
+
+/// A cache shared by every thread of the process.
+///
+/// For callers whose work is dispatched to a pool rather than run on one thread: the
+/// per-thread cache would answer each worker from its own slot, so a reading taken
+/// once could be reported as several different positions at the same time.
+pub struct SharedCache {
+    inner: std::sync::Mutex<Inner>,
+}
+
+impl SharedCache {
+    pub fn new() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(Inner::new()),
+        }
+    }
+
+    /// Runs `f` with the cache held, ignoring a poisoned lock.
+    ///
+    /// A poisoned mutex means another thread panicked while holding it; the entries
+    /// are plain values, so the cache is still usable and refusing to serve it would
+    /// only turn one failure into a permanently broken one.
+    fn with<T>(&self, f: impl FnOnce(&mut Inner) -> T) -> T {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut guard)
+    }
+}
+
+impl Default for SharedCache {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Handle to the current thread's typed value cache.
@@ -232,6 +273,20 @@ pub(crate) struct Cache;
 /// Returns a handle to the current thread's cache.
 pub(crate) fn get_cache() -> Cache {
     Cache
+}
+
+impl SharedCache {
+    pub(crate) fn set<T: Cacheable>(&self, value: T, ttl: Duration) {
+        self.with(|inner| inner.set(value, ttl));
+    }
+
+    pub(crate) fn set_permanent<T: Cacheable>(&self, value: T) {
+        self.with(|inner| inner.set_permanent(value));
+    }
+
+    pub(crate) fn get_within<T: Cacheable>(&self, max_age: Option<Duration>) -> Option<T> {
+        self.with(|inner| inner.get_within::<T>(max_age))
+    }
 }
 
 impl Cache {

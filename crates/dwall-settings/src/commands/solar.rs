@@ -1,7 +1,8 @@
 //! Solar position commands
 
 use dwall::{
-    GeographicPositionProvider, SolarPosition, config::PositionSource, platform::Positioner,
+    GeographicPositionProvider, SharedCache, SolarPosition, config::PositionSource,
+    platform::Positioner,
 };
 use time::UtcDateTime;
 
@@ -10,6 +11,20 @@ use crate::error::DwallSettingsResult;
 /// Sample interval for the diurnal sun path (10 minutes).
 const PATH_SAMPLE_SECONDS: u64 = 10 * 60;
 const DAY_SECONDS: u64 = 24 * 60 * 60;
+
+/// The position cache these commands share.
+///
+/// They run through `spawn_blocking`, and the pool keeps a worker alive between
+/// tasks. The default cache is per thread, so each worker would answer from its own
+/// copy: one reading could be reported as two different positions at the same moment,
+/// and a worker that read a bad location would keep serving it for the whole window —
+/// while the next request, landing elsewhere, looked correct. One process-wide cache
+/// removes that difference without touching the daemon, whose single-threaded slot is
+/// right for it.
+fn shared_position_cache() -> std::sync::Arc<SharedCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Arc<SharedCache>> = std::sync::OnceLock::new();
+    std::sync::Arc::clone(CACHE.get_or_init(|| std::sync::Arc::new(SharedCache::new())))
+}
 
 /// Runs off the main thread: reading the current position blocks on the WinRT
 /// geolocation request (and may show the system permission prompt).
@@ -20,7 +35,8 @@ pub async fn get_solar_position(
 ) -> DwallSettingsResult<SolarPosition> {
     tauri::async_runtime::spawn_blocking(move || -> DwallSettingsResult<SolarPosition> {
         let position_provider =
-            GeographicPositionProvider::new(&position_source, Positioner::new());
+            GeographicPositionProvider::new(&position_source, Positioner::new())
+                .with_shared_cache(shared_position_cache());
         let position = position_provider.get_current_position()?;
         let date_time = UtcDateTime::from_timestamp(timestamp);
         Ok(SolarPosition::new(&position, &date_time))
@@ -78,7 +94,8 @@ pub async fn get_solar_path(
 
     tauri::async_runtime::spawn_blocking(move || -> DwallSettingsResult<SolarPath> {
         let position_provider =
-            GeographicPositionProvider::new(&position_source, Positioner::new());
+            GeographicPositionProvider::new(&position_source, Positioner::new())
+                .with_shared_cache(shared_position_cache());
         let position = position_provider.get_current_position()?;
 
         let start = timestamp.saturating_sub(DAY_SECONDS / 2);
