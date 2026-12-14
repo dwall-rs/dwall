@@ -312,11 +312,27 @@ automation ignores is not a rule.
   reported (`update::installer_endpoint`).
 - The GitCode mirror is a separate repository (`dwall-rs/dwall-release`), published by
   `mirror-gitcode.yml`. Its release API answers 429 under a shared anonymous quota, so
-  the client never lists releases there: it addresses each release by tag and verifies
-  the installer against the same signing key as GitHub. Its manifest is rewritten to
-  mirror URLs before upload, which is cosmetic for the client and correct for a hand
-  download. The job runs after `publish-release`: a draft release is invisible to its
-  read-only token, and the first run failed with "release not found" for that reason.
+  the client never lists releases through it: it addresses each release by tag and
+  verifies the installer against the same signing key as GitHub. Its manifest is
+  rewritten to mirror URLs before upload, which is cosmetic for the client and correct
+  for a hand download. The job runs after `publish-release`: a draft release is
+  invisible to its read-only token, and the first run failed with "release not found"
+  for that reason.
+- Each mirror run republishes `releases.json` on the default branch of that repository,
+  served from `raw.gitcode.com/dwall-rs/dwall-release/raw/main/releases.json`. It is a
+  **list** of the versions the mirror carries — `{generated, releases: [{tag, version,
+  installer}]}`, newest first — not a pair of channel pointers: which version an
+  install may move to depends on what it is running, and that rule must stay in
+  `update::select_release` alone. A "newest stable / newest pre-release" pair cannot
+  express the case that matters, because a `0.3.0-beta.6` install has to take `0.3.0`
+  rather than whichever pre-release happens to be newest anywhere. Entries come from the
+  mirror's own release list and are dropped unless the release carries `latest.json`,
+  so the index cannot advertise a download that would 404. Its release notes are **not**
+  in the index: they travel in each release's `latest.json` `notes` field, which is
+  what `tauri-plugin-updater` surfaces as `Update.body`.
+- `generated` in that index is diagnostic only. The "nothing changed, do not commit"
+  check compares the `releases` array alone; including the timestamp made every run
+  differ, so the guard never fired and every mirror run added a commit.
 - Replacing an asset means giving the file the asset's **name**. `gh release upload`
   takes `file#label`, where the label is only a display name: uploading
   `latest.json.retagged#latest.json` adds a second asset and leaves the real manifest
