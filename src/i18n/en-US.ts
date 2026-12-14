@@ -139,6 +139,7 @@ export const dict = {
     matched: "Matched",
     match: "Match",
     sunPath: "Sun path",
+    location: "Position",
     horizon: "0° horizon",
     east: "E·90°",
     south: "S·180°",

@@ -10,6 +10,8 @@ export type { MonitorThemeChange } from "./bindings/MonitorThemeChange";
 export type { MonitorThemes } from "./bindings/MonitorThemes";
 export type { WallpaperMode } from "./bindings/WallpaperMode";
 export type { SolarPosition } from "./bindings/SolarPosition";
+export type { SolarPath } from "./bindings/SolarPath";
+export type { PathSource } from "./bindings/PathSource";
 export type { ColorScheme } from "./bindings/ColorScheme";
 export type { DisplayMonitor } from "./bindings/DisplayMonitor";
 export type { CustomizedTheme } from "./bindings/CustomizedTheme";

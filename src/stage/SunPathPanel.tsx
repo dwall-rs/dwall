@@ -51,7 +51,17 @@ export function SunPathPanel(props: Props) {
   // Keep all 24 hours: the sun has to stay on the track after it sets, and the
   // below-horizon theme frames need somewhere to sit. The split below is what keeps
   // the loop from reading as one solid orbit.
-  const pathPoints = createMemo(() => resourceValue(path) ?? []);
+  const pathPoints = createMemo(() => resourceValue(path)?.samples ?? []);
+
+  /**
+   * The coordinates this path was drawn from.
+   *
+   * Shown because the position comes from the system location service, and a wrong
+   * one silently draws a whole day's trajectory for the wrong place. Without it there
+   * is nothing on screen to tell "the sun is in the wrong spot" from "the answer is
+   * about somewhere else entirely".
+   */
+  const source = createMemo(() => resourceValue(path)?.source);
 
   const domain = createMemo<AltitudeDomain>(() => {
     const pathAlts = pathPoints().map((p) => p.altitude);
@@ -105,8 +115,22 @@ export function SunPathPanel(props: Props) {
 
       <div class="relative flex items-start justify-between gap-3">
         <div class="min-w-0">
-          <div class="text-[10.5px] font-medium tracking-[0.02em] text-white/45">
-            {t("stage.sunPath")}
+          <div class="flex items-baseline gap-1.5 text-[10.5px] font-medium tracking-[0.02em] text-white/45">
+            <span>{t("stage.sunPath")}</span>
+            {/* Which position the arc describes. It is the only thing on screen that
+                can tell a wrong location from a wrong calculation: these numbers come
+                from the system location service, and a stale or rough reading draws a
+                convincing day for somewhere else entirely. Manual coordinates are
+                skipped — the user typed those and reads them in the settings group. */}
+            <Show when={source()?.automatic}>
+              <span
+                class="font-mono text-[9px] text-white/25"
+                title={`${t("stage.location")} ${source()!.latitude.toFixed(4)}, ${source()!.longitude.toFixed(4)}`}
+              >
+                {source()!.latitude.toFixed(2)},{" "}
+                {source()!.longitude.toFixed(2)}
+              </span>
+            </Show>
           </div>
           <div class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono">
             <span class="text-[22px] leading-none text-white">

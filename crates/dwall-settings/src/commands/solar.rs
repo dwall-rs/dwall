@@ -29,17 +29,54 @@ pub async fn get_solar_position(
     .map_err(|e| crate::error::DwallSettingsError::Other(e.to_string()))?
 }
 
+/// The coordinates a sun-path sample was computed from.
+///
+/// Reported beside the path rather than fetched separately: the automatic source
+/// resolves a coordinate per call, and a second call could be served by another
+/// worker with a different reading, which would describe a path the user is not
+/// looking at. Coordinates are personal data and stay out of the log stream, so this
+/// is the only place the window can show which position it actually used.
+#[cfg_attr(feature = "typegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typegen", ts(export))]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathSource {
+    latitude: f64,
+    longitude: f64,
+    /// Whether these are the user's own numbers rather than a location reading.
+    automatic: bool,
+}
+
+/// A day of apparent solar positions, and the coordinates they describe.
+#[cfg_attr(feature = "typegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typegen", ts(export))]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SolarPath {
+    /// Samples from `timestamp - 12h` to `timestamp + 12h`.
+    samples: Vec<SolarPosition>,
+    /// The position every sample was computed from.
+    source: PathSource,
+}
+
 /// Apparent solar positions sampled over a full day, centred on `timestamp`.
 ///
 /// Used to draw the diurnal sun-trajectory preview: unlike a theme's
 /// `solar.json` (which holds the wallpaper keyframes), this is the real path
 /// for the observer's location and date, so it always forms a smooth 24-hour curve.
+///
+/// The coordinates come back with it so the panel can show which position it drew:
+/// an occasional wrong sun path has been reported, and the reading is the only way to
+/// tell a bad location from a bad calculation.
 #[tauri::command]
 pub async fn get_solar_path(
     position_source: PositionSource,
     timestamp: u64,
-) -> DwallSettingsResult<Vec<SolarPosition>> {
-    tauri::async_runtime::spawn_blocking(move || -> DwallSettingsResult<Vec<SolarPosition>> {
+) -> DwallSettingsResult<SolarPath> {
+    // Kept so the reply can say whether the position was read or configured.
+    let automatic = matches!(position_source, PositionSource::Automatic { .. });
+
+    tauri::async_runtime::spawn_blocking(move || -> DwallSettingsResult<SolarPath> {
         let position_provider =
             GeographicPositionProvider::new(&position_source, Positioner::new());
         let position = position_provider.get_current_position()?;
@@ -52,7 +89,14 @@ pub async fn get_solar_path(
             })
             .collect();
 
-        Ok(samples)
+        Ok(SolarPath {
+            samples,
+            source: PathSource {
+                latitude: position.latitude(),
+                longitude: position.longitude(),
+                automatic,
+            },
+        })
     })
     .await
     .map_err(|e| crate::error::DwallSettingsError::Other(e.to_string()))?
