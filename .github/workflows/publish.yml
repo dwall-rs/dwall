@@ -102,20 +102,43 @@ jobs:
           BUMP_TYPE: ${{ github.event.inputs.bump_type }}
           RELEASE_CHANNEL: ${{ github.event.inputs.release_channel }}
         run: |
-          if [ "$RELEASE_CHANNEL" = "stable" ]; then
-            if [ "$BUMP_TYPE" = "prerelease" ]; then
-              echo "::error::bump_type 'prerelease' requires the alpha or beta channel"
-              exit 1
-            fi
-            npm version "$BUMP_TYPE" --no-git-tag-version
-          elif [ "$BUMP_TYPE" = "prerelease" ]; then
-            # Bump only the pre-release number: 0.2.0-alpha.1 → 0.2.0-alpha.2 (base version untouched)
-            npm version prerelease --preid "$RELEASE_CHANNEL" --no-git-tag-version
-          else
-            # Bump the base version and enter pre-release: 0.2.0 → 0.2.1-alpha.0
-            npm version "pre$BUMP_TYPE" --preid "$RELEASE_CHANNEL" --no-git-tag-version
+          set -euo pipefail
+          if [ "$RELEASE_CHANNEL" = "stable" ] && [ "$BUMP_TYPE" = "prerelease" ]; then
+            echo "::error::bump_type 'prerelease' requires the alpha or beta channel"
+            exit 1
           fi
-          VERSION=$(node -p "require('./package.json').version")
+
+          # npm computes a version; this decides whether it is one the channels allow.
+          # They are not the same question, and the difference has already cost two
+          # releases: changing --preid restarts the identifier at .0 instead of counting
+          # on, so 0.3.0-beta.5 + `prerelease --preid alpha` is 0.3.0-alpha.0 — a
+          # *downgrade* that the release job then treated as newer than the
+          # v0.3.0-beta.5 it deleted. And `prepatch` on a pre-release advertises
+          # 0.3.1-beta.0 while 0.3.0 is still unreleased.
+          #
+          # Computed in a scratch copy, so a refused transition leaves this checkout
+          # untouched — the release branch is created from it below.
+          CURRENT=$(node -p "require('./package.json').version")
+          scratch=$(mktemp -d)
+          cp package.json "$scratch/"
+          (
+            cd "$scratch"
+            if [ "$BUMP_TYPE" = "prerelease" ]; then
+              # Bump only the pre-release number: 0.2.0-alpha.1 → 0.2.0-alpha.2 (base untouched)
+              npm version prerelease --preid "$RELEASE_CHANNEL" --no-git-tag-version
+            elif [ "$RELEASE_CHANNEL" = "stable" ]; then
+              npm version "$BUMP_TYPE" --no-git-tag-version
+            else
+              # Bump the base version and enter pre-release: 0.2.0 → 0.2.1-alpha.0
+              npm version "pre$BUMP_TYPE" --preid "$RELEASE_CHANNEL" --no-git-tag-version
+            fi
+          )
+          VERSION=$(node -p "require('$scratch/package.json').version")
+
+          node .scripts/check-version-bump.mjs "$CURRENT" "$VERSION" "$BUMP_TYPE" "$RELEASE_CHANNEL"
+
+          # Only now is the checkout written, with the version the check approved.
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
           sed -i "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
           # Cargo.lock names the workspace members' versions too, so bumping only the
           # manifest leaves it stale: a build with --locked then fails with "cannot

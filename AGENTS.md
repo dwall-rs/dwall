@@ -288,9 +288,13 @@ automation ignores is not a rule.
 - The version source of truth is `package.json`; the release workflow syncs it
   into `Cargo.toml`.
 - The update check always asks `api.github.com` which release exists
-  (`update::release_source`): a stable build takes the newest stable release from
-  that list, a pre-release build the newest release that is genuinely newer, with a
-  stable release beating a pre-release of the same or a newer base. Only the download
+  (`update::release_source`), and the channel is decided by the version, never by
+  GitHub's pre-release checkbox. A stable build is only ever offered stable releases. A
+  pre-release build is offered the newest pre-release of **its own** base
+  (`0.3.0-beta.6` → `0.3.0-beta.7`) and any newer stable release, with the stable
+  release winning: once `0.3.0` lands it replaces the pre-release it supersedes, and a
+  `0.3.1` outranks both. A pre-release of a different base (`0.4.0-alpha.1` seen from
+  `0.3.0-beta.6`) is another line of development and is never offered. Only the download
   host is regional (`update::update_source`): a `Asia/Shanghai` webview with no
   SOCKS5 proxy and no mirror template reads the manifest and the installer from the
   GitCode mirror at `dwall-rs/dwall-release`, and every other machine — and every
@@ -308,11 +312,27 @@ automation ignores is not a rule.
   reported (`update::installer_endpoint`).
 - The GitCode mirror is a separate repository (`dwall-rs/dwall-release`), published by
   `mirror-gitcode.yml`. Its release API answers 429 under a shared anonymous quota, so
-  the client never lists releases there: it addresses each release by tag and verifies
-  the installer against the same signing key as GitHub. Its manifest is rewritten to
-  mirror URLs before upload, which is cosmetic for the client and correct for a hand
-  download. The job runs after `publish-release`: a draft release is invisible to its
-  read-only token, and the first run failed with "release not found" for that reason.
+  the client never lists releases through it: it addresses each release by tag and
+  verifies the installer against the same signing key as GitHub. Its manifest is
+  rewritten to mirror URLs before upload, which is cosmetic for the client and correct
+  for a hand download. The job runs after `publish-release`: a draft release is
+  invisible to its read-only token, and the first run failed with "release not found"
+  for that reason.
+- Each mirror run republishes `releases.json` on the default branch of that repository,
+  served from `raw.gitcode.com/dwall-rs/dwall-release/raw/main/releases.json`. It is a
+  **list** of the versions the mirror carries — `{generated, releases: [{tag, version,
+  installer}]}`, newest first — not a pair of channel pointers: which version an
+  install may move to depends on what it is running, and that rule must stay in
+  `update::select_release` alone. A "newest stable / newest pre-release" pair cannot
+  express the case that matters, because a `0.3.0-beta.6` install has to take `0.3.0`
+  rather than whichever pre-release happens to be newest anywhere. Entries come from the
+  mirror's own release list and are dropped unless the release carries `latest.json`,
+  so the index cannot advertise a download that would 404. Its release notes are **not**
+  in the index: they travel in each release's `latest.json` `notes` field, which is
+  what `tauri-plugin-updater` surfaces as `Update.body`.
+- `generated` in that index is diagnostic only. The "nothing changed, do not commit"
+  check compares the `releases` array alone; including the timestamp made every run
+  differ, so the guard never fired and every mirror run added a commit.
 - Replacing an asset means giving the file the asset's **name**. `gh release upload`
   takes `file#label`, where the label is only a display name: uploading
   `latest.json.retagged#latest.json` adds a second asset and leaves the real manifest

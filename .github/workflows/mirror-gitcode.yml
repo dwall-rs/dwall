@@ -8,6 +8,11 @@ name: "Mirror release to GitCode"
 # mainland China. The client only reads its release *assets* - never its API, which
 # answers 429 under a shared anonymous quota - and verifies the installer against the
 # same signing key either way, so a mirror cannot substitute a package.
+#
+# Each run also republishes `releases.json`: one small file listing the versions this
+# mirror carries. `api.github.com` is not reachable from every network that can reach
+# GitCode, and listing releases there costs 227 KB against a 60-request hourly quota
+# shared by IP; a client that can read this file needs neither.
 
 on:
   workflow_call:
@@ -148,3 +153,113 @@ jobs:
             echo "::error::$failures asset(s) could not be mirrored"
             exit 1
           fi
+
+      # One small file listing what this mirror carries, so a client that can reach
+      # GitCode but not `api.github.com` can still learn which versions exist.
+      #
+      # It is a *list*, not a pair of channel pointers: which version an install may move
+      # to depends on what it is running, and that rule lives in one place, in
+      # `update::select_release`. A list of tags is enough for that function to answer,
+      # while a "newest stable / newest pre-release" pair cannot describe the case that
+      # matters — a 0.3.0-beta.6 install has to take 0.3.0, not the 0.4.0-alpha.0 that
+      # happens to be the newest pre-release anywhere.
+      #
+      # Read back from this repository rather than taken from GitHub: an entry is only
+      # published when the release is here and carries a manifest, so the index cannot
+      # advertise an update that would 404. Committed rather than uploaded as an asset
+      # because it is overwritten every release and has to sit at a stable path:
+      # `raw.gitcode.com/<owner>/<repo>/raw/main/releases.json`.
+      - name: Publish the release index
+        if: steps.token.outputs.enabled == 'true'
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          MIRROR_REPO: dwall-rs/dwall-release
+        run: |
+          set -euo pipefail
+          API="https://api.gitcode.com/api/v5/repos/${MIRROR_REPO}"
+
+          code=$(curl -sS -o releases.json -w '%{http_code}' -G "$API/releases" \
+            -H 'Accept: application/json' --data-urlencode "access_token=$GITCODE_TOKEN" \
+            --data-urlencode 'per_page=100')
+          if [ "$code" != 200 ]; then
+            echo "::error::GitCode release list returned $code"
+            head -c 400 releases.json; echo
+            exit 1
+          fi
+
+          # Sorted newest first, by the same precedence the client uses: numeric
+          # pre-release identifiers compare as numbers, so beta.10 outranks beta.6, and a
+          # released version outranks the pre-releases of its own base. A tag that is not
+          # a version (`nightly`) is dropped rather than guessed at.
+          jq '
+            def parsed:
+              .tag_name | ltrimstr("v")
+              | (try (capture("^(?<n>[0-9]+\\.[0-9]+\\.[0-9]+)(?:-(?<p>[0-9A-Za-z.-]+))?$")) catch null);
+
+            def numbered: .v.n | split(".") | map(tonumber);
+            def prekey:
+              (.v.p // "")
+              | split(".")
+              | map(if test("^[0-9]+$") then tonumber else . end);
+
+            [ .[]
+              | select((.draft // false) | not)
+              | . as $release
+              | ($release | parsed) as $v
+              | select($v != null)
+              # Published files only: the source archives GitCode attaches to every
+              # release are not an updater manifest, and a release without one cannot be
+              # installed.
+              | [ ($release.assets // [])[] | select(.type != "source") | .name ] as $names
+              | select($names | index("latest.json"))
+              | { tag: $release.tag_name,
+                  version: ($release.tag_name | ltrimstr("v")),
+                  installer: ([ $names[] | select(endswith("-setup.exe")) ] | first // null),
+                  v: $v }
+            ]
+            | sort_by(numbered, prekey)
+            | reverse
+            | map({ tag, version, installer })
+          ' releases.json > index.new.json
+          jq -n --arg generated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --slurpfile releases index.new.json \
+            '{generated: $generated, releases: $releases[0]}' > releases.json
+          cat releases.json
+
+          # A shallow clone of just this repository; the clone exists to make the commit.
+          work=$(mktemp -d)
+          git -c advice.detachedHead=false clone --depth 1 --quiet \
+            "https://oauth2:${GITCODE_TOKEN}@gitcode.com/${MIRROR_REPO}.git" "$work/repo"
+          # The remote URL keeps the token; drop it before anything can print it.
+          git -C "$work/repo" remote set-url origin "https://gitcode.com/${MIRROR_REPO}.git"
+
+          # Nothing to publish means no commit: a re-dispatched mirror must not add an
+          # empty one. `generated` is excluded from the comparison for exactly that
+          # reason — it changes on every run, so including it made every run a change.
+          if [ -f "$work/repo/releases.json" ] \
+            && [ "$(jq -S . index.new.json)" = "$(jq -S '.releases' "$work/repo/releases.json")" ]; then
+            echo "index already up to date"
+            exit 0
+          fi
+
+          cp releases.json "$work/repo/releases.json"
+          git -C "$work/repo" -c user.name='dwall-release-bot' \
+            -c user.email='noreply@dwall.dev' commit --quiet \
+            --message 'chore: publish the release index' -- releases.json
+
+          # A concurrent release can move the branch while this one is committing; the
+          # retry rebases onto whatever arrived, so neither index is silently dropped.
+          for attempt in 1 2 3; do
+            if git -C "$work/repo" push --quiet origin HEAD:main 2>push.err; then
+              echo "index published"
+              exit 0
+            fi
+            cat push.err; echo
+            if [ "$attempt" = 3 ]; then
+              break
+            fi
+            git -C "$work/repo" pull --rebase --quiet origin main || true
+            sleep 2
+          done
+          echo "::error::could not publish the release index"
+          exit 1
