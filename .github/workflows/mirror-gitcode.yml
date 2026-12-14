@@ -275,32 +275,31 @@ jobs:
             exit 0
           fi
 
-          # The index is a snapshot of this repository's release list, so two runs that
-          # both rewrite it always conflict and there is nothing to merge: only an older
-          # and a newer snapshot. Retrying with this run's snapshot after a reset would
-          # overwrite whatever the other run published — the newer index would be gone
-          # from the file while both runs reported success. A conflicting rebase is
-          # therefore reported and the step fails; the next mirror run republishes.
+          # The index is a snapshot of this repository's release list: two runs that both
+          # rewrite it always change the same bytes, so a rebase either conflicts or
+          # drops this run's commit as already present. Nothing is merged and the file is
+          # never rewritten once it is committed — a retry pushes the rebased HEAD as it
+          # stands, which is the only version that still contains what the other run
+          # published.
+          #
+          # `git commit -- <path>` refuses a path git does not know about, which is
+          # exactly the first publication: the file is new and untracked.
+          cp releases.json "$work/repo/releases.json"
+          git -C "$work/repo" add -- releases.json
+          # Committed once, here, and never rewritten: a retry pushes what the rebase
+          # produced. The earlier shape copied the snapshot again on every attempt, which
+          # deleted the releases the other run had added and still reported success.
+          if git -C "$work/repo" diff --cached --quiet; then
+            # The comparison above already returned when the releases matched, so this
+            # only happens if the file's bytes differ but its releases do not.
+            echo "index already up to date"
+            exit 0
+          fi
+          git -C "$work/repo" -c user.name='dwall-release-bot' \
+            -c user.email='noreply@dwall.dev' commit --quiet \
+            --message 'chore: publish the release index' -- releases.json
+
           for attempt in 1 2 3; do
-            # Rewritten every attempt: an earlier attempt may have left the file at the
-            # other writer's state after a successful rebase.
-            cp releases.json "$work/repo/releases.json"
-            # `git commit -- <path>` refuses a path git does not know about, which is
-            # exactly the first publication: the file is new and untracked.
-            git -C "$work/repo" add -- releases.json
-
-            # Nothing staged means HEAD already carries this run's index: the first
-            # attempt committed it and then failed to push. Committing anyway exits
-            # non-zero and, under `set -e`, kills the step before the retry push that
-            # was the whole point of retrying.
-            if git -C "$work/repo" diff --cached --quiet; then
-              echo "index already committed locally; retrying the push"
-            else
-              git -C "$work/repo" -c user.name='dwall-release-bot' \
-                -c user.email='noreply@dwall.dev' commit --quiet \
-                --message 'chore: publish the release index' -- releases.json
-            fi
-
             if git_index push --quiet origin HEAD:main 2>push.err; then
               echo "index published"
               exit 0
@@ -310,9 +309,11 @@ jobs:
               break
             fi
 
-            # A rejected push is retried by rebasing onto whatever arrived. If that
-            # conflicts, both runs rewrote the same snapshot and this one is stale: stop
-            # rather than republish it over the newer index.
+            # A rejected push is retried against whatever arrived. Neither outcome may
+            # overwrite it: a conflict means this snapshot is stale, and a clean rebase
+            # means the other run already contains it. Both stop here rather than
+            # republishing, because `cp`-ing the snapshot again would delete whatever
+            # the other run had added.
             if ! git_index pull --rebase --quiet origin main 2>rebase.err; then
               cat rebase.err; echo
               git -C "$work/repo" rebase --abort 2>/dev/null || true
