@@ -10,6 +10,11 @@
 // the stable release of that base. A pre-release of a different base is a different
 // line of development, and offering it drags people onto a build they never opted into.
 //
+// A pre-release is not an upgrade path from the stable channel; it exists for people who
+// go looking for it. So the rule for *starting* a line is not "a newer base is
+// reachable", it is that the base before it has shipped: 0.3.1 may not be pre-released
+// until 0.3.0 is out, and once it is, both 0.3.1-beta.0 and 0.4.0-alpha.0 are fine.
+//
 // Two incidents made this necessary:
 //
 //   * 0.3.0-beta.5 + `prerelease --preid alpha` produced 0.3.0-alpha.0. npm drops the
@@ -17,7 +22,7 @@
 //     version went *backwards*, and the release job then deleted v0.3.0-beta.5 as the
 //     older pre-release it had become.
 //   * `prepatch` on a pre-release produces 0.3.1-beta.0 while 0.3.0 is still
-//     unreleased, advertising a pre-release of a base nobody can reach.
+//     unreleased, opening a second line of development before the first one shipped.
 
 import { pathToFileURL } from "node:url";
 
@@ -103,19 +108,36 @@ const refusal = (currentText, nextText, bump, channel) => {
     return `the stable channel cannot produce the pre-release ${nextText}`;
   }
 
-  if (bump !== "prerelease") {
-    return `bump_type "${bump}" resolves a version; it must not start the pre-release ${nextText}`;
+  if (sameBase(current, next)) {
+    // Continuing the line the release branch is already on. `prerelease` is the bump
+    // that does this; any other type would have to move the base to produce a
+    // pre-release of the same one, which no npm bump does.
+    if (bump !== "prerelease") {
+      return `bump_type "${bump}" resolves a version; it must not continue the pre-release ${nextText}`;
+    }
+
+    return null;
   }
 
-  // The rule this guard exists for: a pre-release only ever continues its own base.
-  if (!sameBase(current, next)) {
-    return (
-      `${nextText} is a pre-release of a different base than ${currentText}; ` +
-      "publish the stable release of that base first"
-    );
+  // A pre-release of a different base starts a new line, which npm does with
+  // `pre<minor|patch|major>` (0.3.0 -> 0.3.1-beta.0). That is legitimate only when the
+  // base before it has shipped: a pre-release is published for people who go looking
+  // for it, not as an upgrade from the stable channel, but it still has to be a build
+  // that sits after a released one.
+  //
+  // `current` answers that question. The release branch is cut from the version
+  // `package.json` carries, which `update-main-version` fast-forwards `main` to after
+  // every release, so a stable `current` *is* the published stable release, while a
+  // pre-release `current` means that base has not shipped yet.
+  if (current.pre === null) {
+    return null;
   }
 
-  return null;
+  return (
+    `${nextText} is a pre-release of a different base than ${currentText}, and ` +
+    `${current.major}.${current.minor}.${current.patch} has not been released yet; ` +
+    "publish that stable release first"
+  );
 };
 
 export { compare, parse, refusal, sameBase };

@@ -70,10 +70,21 @@ describe("as a process", () => {
     expect(output).toContain("backwards");
   });
 
-  test("refuses a pre-release of an unreleased base", () => {
-    const { code, output } = run("0.3.0", "0.3.1-beta.0", "prerelease", "beta");
+  test("refuses a pre-release of a base that has not shipped", () => {
+    const { code, output } = run(
+      "0.3.0-beta.7",
+      "0.3.1-beta.0",
+      "prepatch",
+      "beta",
+    );
     expect(code).toBe(1);
-    expect(output).toContain("different base");
+    expect(output).toContain("has not been released yet");
+  });
+
+  test("approves starting a new line once the base before it has shipped", () => {
+    const { code, output } = run("0.3.0", "0.3.1-beta.0", "prepatch", "beta");
+    expect(code).toBe(0);
+    expect(output).toContain("is allowed");
   });
 
   test("refuses an incomplete call rather than guessing", () => {
@@ -95,13 +106,28 @@ describe("refusal", () => {
     expect(allowed("0.3.0-beta.6", "0.3.0", "patch", "stable")).toBe(true);
   });
 
-  test("a pre-release of another base is refused until that base is released", () => {
-    for (const [current, next] of [
-      ["0.3.0-beta.6", "0.3.1-beta.0"],
-      ["0.3.0", "0.3.1-beta.0"],
-      ["0.3.0", "0.4.0-alpha.0"],
+  test("a pre-release of another base is refused until the base before it ships", () => {
+    // The base a pre-release would follow is the one in package.json, and
+    // `update-main-version` fast-forwards main to a release's version, so a pre-release
+    // `current` means its base never shipped.
+    for (const [current, next, bump] of [
+      ["0.3.0-beta.6", "0.3.1-beta.0", "prepatch"],
+      ["0.3.0-beta.6", "0.3.1-beta.0", "prerelease"],
+      ["0.3.0-beta.6", "0.4.0-alpha.0", "preminor"],
     ]) {
-      expect(allowed(current, next, "prerelease", "beta")).toBe(false);
+      expect(allowed(current, next, bump, "beta")).toBe(false);
+    }
+  });
+
+  test("a new line may start once the base is released", () => {
+    // A pre-release is not an upgrade path from the stable channel; it only has to sit
+    // after a build that was actually released.
+    for (const [next, bump, channel] of [
+      ["0.3.1-beta.0", "prepatch", "beta"],
+      ["0.3.1-beta.0", "prerelease", "beta"],
+      ["0.4.0-alpha.0", "preminor", "alpha"],
+    ]) {
+      expect(allowed("0.3.0", next, bump, channel)).toBe(true);
     }
   });
 
@@ -119,11 +145,15 @@ describe("refusal", () => {
     );
   });
 
-  test("a resolving bump never starts a pre-release", () => {
-    // `prepatch` on a pre-release yields a pre-release of the next base.
+  test("a resolving bump never continues the line it is already on", () => {
+    // Only `prerelease` continues a pre-release line. The others resolve or move the
+    // base: `patch` and `minor` both produce the stable 0.3.0, and `major` 1.0.0.
     for (const bump of ["patch", "minor", "major"]) {
-      expect(allowed("0.3.0-beta.6", "0.3.1-beta.0", bump, "beta")).toBe(false);
+      expect(allowed("0.3.0-beta.6", "0.3.0-beta.7", bump, "beta")).toBe(false);
     }
+    // And with a resolving bump, a pre-release of the next base starts a new line,
+    // which is only allowed once the current base has shipped.
+    expect(allowed("0.3.0-beta.6", "0.3.1-beta.0", "prepatch", "beta")).toBe(false);
   });
 
   test("the stable channel cannot produce a pre-release", () => {
