@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       bump_type:
-        description: "Version bump type (prerelease only increments the pre-release number; alpha/beta only)"
+        description: "patch/minor/major resolve a version; prerelease increments the pre-release number of the version in package.json"
         required: true
         default: "patch"
         type: choice
@@ -13,7 +13,7 @@ on:
           - major
           - prerelease
       release_channel:
-        description: "Release channel (alpha/beta are published as pre-releases)"
+        description: "Release channel. A pre-release line may only start once the base before it has shipped (0.3.1-beta.0 needs 0.3.0)"
         required: true
         default: "stable"
         type: choice
