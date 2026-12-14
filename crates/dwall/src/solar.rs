@@ -11,7 +11,6 @@ use time::UtcDateTime;
 
 use crate::config::PositionSource;
 use crate::error::DwallResult;
-use crate::utils::get_cache;
 
 // ── Geographic position ─────────────────────────────────────────────────────
 
@@ -137,6 +136,55 @@ pub trait PositionProvider {
     fn check_location_permission(&self) -> DwallResult<()>;
 }
 
+/// Where a resolved position is kept between calls.
+///
+/// The daemon is single-threaded, so its reading lives in a thread-local slot: no lock,
+/// no shared state, nothing to synchronise. A caller that dispatches this work to a
+/// pool cannot use that — each worker keeps its own slot, and one reading would then be
+/// reported as several different positions at once — so it passes a cache shared by the
+/// whole process instead.
+pub enum PositionCache {
+    /// The default: the current thread's slot, for a single-threaded caller.
+    Thread,
+    /// One slot for every thread, for a caller running on a pool.
+    ///
+    /// Held by `Arc` rather than borrowed: the settings commands hand this to a
+    /// blocking pool, so it has to be able to outlive the stack frame that built it.
+    Shared(std::sync::Arc<crate::utils::SharedCache>),
+}
+
+impl PositionCache {
+    /// The cached position, or `read`'s, stored according to `ttl`.
+    ///
+    /// The shared cache holds one lock across lookup, read and store, so callers that
+    /// arrive together collapse onto a single reading. The thread-local variant has no
+    /// lock to hold — its only caller is single-threaded — and keeps the plain
+    /// get/read/store it always had.
+    fn resolve(
+        &self,
+        ttl: Option<Duration>,
+        read: impl FnOnce() -> crate::error::DwallResult<Position>,
+    ) -> crate::error::DwallResult<Position> {
+        match self {
+            Self::Shared(cache) => cache.get_or_insert::<Position>(ttl, read),
+            Self::Thread => {
+                let cache = crate::utils::get_cache();
+                if let Some(position) = cache.get_within::<Position>(ttl) {
+                    return Ok(position);
+                }
+
+                let position = read()?;
+                match ttl {
+                    Some(ttl) => cache.set(position, ttl),
+                    None => cache.set_permanent(position),
+                }
+
+                Ok(position)
+            }
+        }
+    }
+}
+
 /// Resolves the current position from configuration, applying caching.
 ///
 /// Automatic mode caches the position for `cache_minutes`; manual mode simply
@@ -144,6 +192,7 @@ pub trait PositionProvider {
 pub struct GeographicPositionProvider<'a, P: PositionProvider> {
     coordinate_source: &'a PositionSource,
     position_provider: P,
+    cache: PositionCache,
 }
 
 impl<'a, P: PositionProvider> GeographicPositionProvider<'a, P> {
@@ -151,7 +200,18 @@ impl<'a, P: PositionProvider> GeographicPositionProvider<'a, P> {
         Self {
             coordinate_source,
             position_provider,
+            cache: PositionCache::Thread,
         }
+    }
+
+    /// Keeps the reading in `cache` instead of this thread's slot.
+    ///
+    /// For a caller whose work runs on a thread pool: a per-thread slot would answer
+    /// each worker from its own copy, so the same instant could be described by two
+    /// different positions.
+    pub fn with_shared_cache(mut self, cache: std::sync::Arc<crate::utils::SharedCache>) -> Self {
+        self.cache = PositionCache::Shared(cache);
+        self
     }
 
     fn get_fresh_position(&self) -> DwallResult<Position> {
@@ -179,21 +239,10 @@ impl<'a, P: PositionProvider> GeographicPositionProvider<'a, P> {
     /// `ttl` is `None` for the negative lifetime: the entry then never expires, which
     /// is what a machine that does not move wants.
     fn get_cached_position(&self, ttl: Option<Duration>) -> DwallResult<Position> {
-        let cache = get_cache();
         // The entry outlives a configuration reload, because the slot is keyed by type
         // alone: asking for the window as well is what makes a changed setting take
         // effect without restarting the daemon.
-        if let Some(pos) = cache.get_within::<Position>(ttl) {
-            return Ok(pos);
-        }
-
-        let pos = self.get_fresh_position()?;
-        match ttl {
-            Some(ttl) => cache.set(pos, ttl),
-            None => cache.set_permanent(pos),
-        }
-
-        Ok(pos)
+        self.cache.resolve(ttl, || self.get_fresh_position())
     }
 
     /// Retrieves the current position based on the configured coordinate source
@@ -536,6 +585,7 @@ mod tests {
     use time::Month;
 
     use super::*;
+    use crate::utils::{SharedCache, get_cache};
 
     // ── Position tests ──────────────────────────────────────────────────────
 
@@ -661,6 +711,207 @@ mod tests {
         fn check_location_permission(&self) -> DwallResult<()> {
             Ok(())
         }
+    }
+
+    /// A backend that counts reads from several threads at once.
+    struct SharedCountingProvider {
+        position: Position,
+        calls: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    }
+
+    impl PositionProvider for SharedCountingProvider {
+        fn get_current_position(&self) -> DwallResult<Position> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+            Ok(self.position)
+        }
+
+        fn check_location_permission(&self) -> DwallResult<()> {
+            Ok(())
+        }
+    }
+
+    /// Callers that miss together must collapse onto one reading.
+    ///
+    /// The lookup, the sensor read and the store happen under one lock, so a burst of
+    /// requests for a cold cache produces a single reading instead of one per caller.
+    /// Without that, four callers returned four different positions for the same
+    /// instant, and a permanent entry ("read once per process") kept whichever finished
+    /// last rather than the first reading. The sequential test below cannot see this:
+    /// it joins the first worker before starting the second.
+    #[test]
+    fn concurrent_misses_collapse_onto_one_reading() {
+        use std::sync::Barrier;
+
+        /// Reports a different position per caller, slowly enough to overlap.
+        struct SlowProvider {
+            seed: f64,
+            calls: std::sync::Arc<std::sync::atomic::AtomicU32>,
+        }
+
+        impl PositionProvider for SlowProvider {
+            fn get_current_position(&self) -> DwallResult<Position> {
+                self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(50));
+
+                Ok(Position::from_raw_position(self.seed, self.seed, 0.0))
+            }
+
+            fn check_location_permission(&self) -> DwallResult<()> {
+                Ok(())
+            }
+        }
+
+        // Both lifetimes: a window, and the permanent entry the negative setting asks
+        // for, which promises the first reading and not the last.
+        for ttl in [Some(Duration::from_secs(3600)), None] {
+            let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let cache = std::sync::Arc::new(SharedCache::new());
+            let start = std::sync::Arc::new(Barrier::new(4));
+            let observed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+
+            let workers: Vec<_> = (0..4u32)
+                .map(|i| {
+                    let calls = std::sync::Arc::clone(&calls);
+                    let cache = std::sync::Arc::clone(&cache);
+                    let start = std::sync::Arc::clone(&start);
+                    let observed = std::sync::Arc::clone(&observed);
+                    std::thread::spawn(move || {
+                        let provider = GeographicPositionProvider::new(
+                            &PositionSource::Automatic { cache_minutes: 120 },
+                            SlowProvider {
+                                seed: 10.0 + f64::from(i),
+                                calls,
+                            },
+                        )
+                        .with_shared_cache(cache);
+
+                        // All four are in flight before any of them can store.
+                        start.wait();
+                        let position = provider.get_cached_position(ttl).unwrap();
+                        observed.lock().unwrap().push(position.latitude());
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker.join().unwrap();
+            }
+
+            let mut positions = observed.lock().unwrap().clone();
+            positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            positions.dedup();
+
+            assert_eq!(
+                calls.load(std::sync::atomic::Ordering::SeqCst),
+                1,
+                "ttl={ttl:?}: each caller read the sensor instead of reusing the first"
+            );
+            assert_eq!(
+                positions.len(),
+                1,
+                "ttl={ttl:?}: callers saw different positions at the same moment: {positions:?}"
+            );
+        }
+    }
+
+    /// A shared cache is one slot for the whole process.
+    ///
+    /// This is the difference that matters for a caller on a thread pool: the default
+    /// cache is per thread, so two workers each read the sensor and could report two
+    /// different positions for the same instant. With one shared slot the second
+    /// worker finds the first one's reading.
+    #[test]
+    fn a_shared_cache_is_shared_by_every_thread() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let cache = std::sync::Arc::new(SharedCache::new());
+        let source = PositionSource::Automatic { cache_minutes: 120 };
+        let expected = Position::from_raw_position(31.5, 121.5, 0.0);
+
+        let first = std::thread::spawn({
+            let calls = std::sync::Arc::clone(&calls);
+            let source = source.clone();
+            let cache = std::sync::Arc::clone(&cache);
+            move || {
+                GeographicPositionProvider::new(
+                    &source,
+                    SharedCountingProvider {
+                        position: expected,
+                        calls,
+                    },
+                )
+                .with_shared_cache(std::sync::Arc::clone(&cache))
+                .get_current_position()
+                .unwrap()
+            }
+        })
+        .join()
+        .unwrap();
+
+        let second = std::thread::spawn({
+            let calls = std::sync::Arc::clone(&calls);
+            let source = source.clone();
+            let cache = std::sync::Arc::clone(&cache);
+            move || {
+                GeographicPositionProvider::new(
+                    &source,
+                    SharedCountingProvider {
+                        position: expected,
+                        calls,
+                    },
+                )
+                .with_shared_cache(std::sync::Arc::clone(&cache))
+                .get_current_position()
+                .unwrap()
+            }
+        })
+        .join()
+        .unwrap();
+
+        assert_eq!(first, expected);
+        assert_eq!(second, expected);
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the second thread asked the sensor instead of reading the shared slot"
+        );
+    }
+
+    /// The per-thread default, stated as the behaviour it has.
+    ///
+    /// Not a defect — the daemon is single-threaded — but the reason the settings app
+    /// asks for a shared cache: a pool worker keeps its own slot, so each of them
+    /// reads the sensor for itself.
+    #[test]
+    fn the_per_thread_cache_lets_each_thread_read_the_sensor() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let source = PositionSource::Automatic { cache_minutes: 120 };
+        let expected = Position::from_raw_position(31.5, 121.5, 0.0);
+
+        for _ in 0..2 {
+            std::thread::spawn({
+                let calls = std::sync::Arc::clone(&calls);
+                let source = source.clone();
+                move || {
+                    GeographicPositionProvider::new(
+                        &source,
+                        SharedCountingProvider {
+                            position: expected,
+                            calls,
+                        },
+                    )
+                    .get_current_position()
+                    .unwrap();
+                }
+            })
+            .join()
+            .unwrap();
+        }
+
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "each thread is expected to hold its own slot"
+        );
     }
 
     // ── The position cache's lifetime ───────────────────────────────────────

@@ -352,6 +352,16 @@ automation ignores is not a rule.
   the only job that saves a *debug* cache, and publish/nightly only ever save the release
   one. Every Rust cache also lists `target/<profile>/.fingerprint` next to `deps` and
   `build`; without it cargo cannot tell a restored artifact is fresh and rebuilds anyway.
+- `utils::get_cache` is a **thread-local**, which is right for the daemon — it is
+  single-threaded, so the slot is a plain field with no lock — and wrong for any caller on
+  a pool. `dwall-settings` runs the solar commands through `spawn_blocking`, and tokio
+  keeps a worker alive between tasks, so each worker would hold its own reading: one
+  position could be reported as several different ones at the same moment, and a worker
+  that read a bad location would keep serving it for its whole TTL while the next request
+  looked correct. Those commands therefore build the provider with
+  `GeographicPositionProvider::with_shared_cache`, a process-wide `SharedCache`, instead
+  of taking the default. Keep the daemon on the thread-local: giving it a lock to fix a
+  problem it does not have is the wrong trade.
 - The config file is `%APPDATA%\dwall\config.toml` and is shared by both
   binaries through `dwall::config` / `dwall::config::ConfigReader`. The daemon
   writes a commented default file when it is missing.

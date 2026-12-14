@@ -138,6 +138,7 @@ export const dict: RawDictionary = {
     matched: "當前匹配",
     match: "匹配",
     sunPath: "太陽路徑",
+    location: "位置",
     horizon: "0° 地平線",
     east: "東·90°",
     south: "南·180°",

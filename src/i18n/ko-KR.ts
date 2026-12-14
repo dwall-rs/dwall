@@ -140,6 +140,7 @@ export const dict: RawDictionary = {
     matched: "현재 일치",
     match: "일치",
     sunPath: "태양 경로",
+    location: "위치",
     horizon: "0° 지평선",
     east: "동·90°",
     south: "남·180°",

@@ -220,9 +220,37 @@ impl Inner {
 }
 
 thread_local! {
-    /// Per-thread typed value cache. The daemon only accesses it from its main
-    /// thread, so no synchronization is required.
+    /// Per-thread typed value cache.
+    ///
+    /// Correct for the daemon, which is single-threaded by design: a thread-local is a
+    /// plain field there, with no lock and no shared state. It is *not* correct for a
+    /// caller that runs on a pool — a blocked worker keeps its own copy, so two
+    /// requests can see two different values. `dwall-settings` does exactly that
+    /// through `spawn_blocking` and injects a `SharedCache` instead.
     static CACHE: RefCell<Inner> = RefCell::new(Inner::new());
+}
+
+/// A cache shared by every thread of the process.
+///
+/// For callers whose work is dispatched to a pool rather than run on one thread: the
+/// per-thread cache would answer each worker from its own slot, so a reading taken
+/// once could be reported as several different positions at the same time.
+pub struct SharedCache {
+    inner: std::sync::Mutex<Inner>,
+}
+
+impl SharedCache {
+    pub fn new() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(Inner::new()),
+        }
+    }
+}
+
+impl Default for SharedCache {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Handle to the current thread's typed value cache.
@@ -232,6 +260,43 @@ pub(crate) struct Cache;
 /// Returns a handle to the current thread's cache.
 pub(crate) fn get_cache() -> Cache {
     Cache
+}
+
+impl SharedCache {
+    /// The cached value, or the one `read` returns, stored for later callers.
+    ///
+    /// The whole lookup–read–store runs under the lock. Separate `get` and `set` calls
+    /// leave a window where every thread that arrives at once misses, reads the sensor
+    /// for itself, and overwrites the others: four callers would then return four
+    /// different positions for the same instant, and a permanent entry (the negative
+    /// lifetime, "read once per process") would end up holding whichever finished last
+    /// rather than the first reading.
+    ///
+    /// Rechecking after the lock is what makes the extra reads collapse: the second
+    /// caller blocks instead of missing, and finds the first one's value. A failed read
+    /// stores nothing, so it stays retryable.
+    pub(crate) fn get_or_insert<T: Cacheable>(
+        &self,
+        max_age: Option<Duration>,
+        read: impl FnOnce() -> crate::error::DwallResult<T>,
+    ) -> crate::error::DwallResult<T> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if let Some(value) = guard.get_within::<T>(max_age) {
+            return Ok(value);
+        }
+
+        let value = read()?;
+        match max_age {
+            Some(ttl) => guard.set(value.clone(), ttl),
+            None => guard.set_permanent(value.clone()),
+        }
+
+        Ok(value)
+    }
 }
 
 impl Cache {
