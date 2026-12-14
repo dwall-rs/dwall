@@ -154,23 +154,33 @@ pub enum PositionCache {
 }
 
 impl PositionCache {
-    fn get(&self, max_age: Option<Duration>) -> Option<Position> {
+    /// The cached position, or `read`'s, stored according to `ttl`.
+    ///
+    /// The shared cache holds one lock across lookup, read and store, so callers that
+    /// arrive together collapse onto a single reading. The thread-local variant has no
+    /// lock to hold — its only caller is single-threaded — and keeps the plain
+    /// get/read/store it always had.
+    fn resolve(
+        &self,
+        ttl: Option<Duration>,
+        read: impl FnOnce() -> crate::error::DwallResult<Position>,
+    ) -> crate::error::DwallResult<Position> {
         match self {
-            Self::Thread => crate::utils::get_cache().get_within::<Position>(max_age),
-            Self::Shared(cache) => cache.get_within::<Position>(max_age),
-        }
-    }
+            Self::Shared(cache) => cache.get_or_insert::<Position>(ttl, read),
+            Self::Thread => {
+                let cache = crate::utils::get_cache();
+                if let Some(position) = cache.get_within::<Position>(ttl) {
+                    return Ok(position);
+                }
 
-    fn store(&self, position: Position, ttl: Option<Duration>) {
-        match self {
-            Self::Thread => match ttl {
-                Some(ttl) => crate::utils::get_cache().set(position, ttl),
-                None => crate::utils::get_cache().set_permanent(position),
-            },
-            Self::Shared(cache) => match ttl {
-                Some(ttl) => cache.set(position, ttl),
-                None => cache.set_permanent(position),
-            },
+                let position = read()?;
+                match ttl {
+                    Some(ttl) => cache.set(position, ttl),
+                    None => cache.set_permanent(position),
+                }
+
+                Ok(position)
+            }
         }
     }
 }
@@ -232,14 +242,7 @@ impl<'a, P: PositionProvider> GeographicPositionProvider<'a, P> {
         // The entry outlives a configuration reload, because the slot is keyed by type
         // alone: asking for the window as well is what makes a changed setting take
         // effect without restarting the daemon.
-        if let Some(pos) = self.cache.get(ttl) {
-            return Ok(pos);
-        }
-
-        let pos = self.get_fresh_position()?;
-        self.cache.store(pos, ttl);
-
-        Ok(pos)
+        self.cache.resolve(ttl, || self.get_fresh_position())
     }
 
     /// Retrieves the current position based on the configured coordinate source
@@ -725,6 +728,89 @@ mod tests {
 
         fn check_location_permission(&self) -> DwallResult<()> {
             Ok(())
+        }
+    }
+
+    /// Callers that miss together must collapse onto one reading.
+    ///
+    /// The lookup, the sensor read and the store happen under one lock, so a burst of
+    /// requests for a cold cache produces a single reading instead of one per caller.
+    /// Without that, four callers returned four different positions for the same
+    /// instant, and a permanent entry ("read once per process") kept whichever finished
+    /// last rather than the first reading. The sequential test below cannot see this:
+    /// it joins the first worker before starting the second.
+    #[test]
+    fn concurrent_misses_collapse_onto_one_reading() {
+        use std::sync::Barrier;
+
+        /// Reports a different position per caller, slowly enough to overlap.
+        struct SlowProvider {
+            seed: f64,
+            calls: std::sync::Arc<std::sync::atomic::AtomicU32>,
+        }
+
+        impl PositionProvider for SlowProvider {
+            fn get_current_position(&self) -> DwallResult<Position> {
+                self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(50));
+
+                Ok(Position::from_raw_position(self.seed, self.seed, 0.0))
+            }
+
+            fn check_location_permission(&self) -> DwallResult<()> {
+                Ok(())
+            }
+        }
+
+        // Both lifetimes: a window, and the permanent entry the negative setting asks
+        // for, which promises the first reading and not the last.
+        for ttl in [Some(Duration::from_secs(3600)), None] {
+            let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let cache = std::sync::Arc::new(SharedCache::new());
+            let start = std::sync::Arc::new(Barrier::new(4));
+            let observed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+
+            let workers: Vec<_> = (0..4u32)
+                .map(|i| {
+                    let calls = std::sync::Arc::clone(&calls);
+                    let cache = std::sync::Arc::clone(&cache);
+                    let start = std::sync::Arc::clone(&start);
+                    let observed = std::sync::Arc::clone(&observed);
+                    std::thread::spawn(move || {
+                        let provider = GeographicPositionProvider::new(
+                            &PositionSource::Automatic { cache_minutes: 120 },
+                            SlowProvider {
+                                seed: 10.0 + f64::from(i),
+                                calls,
+                            },
+                        )
+                        .with_shared_cache(cache);
+
+                        // All four are in flight before any of them can store.
+                        start.wait();
+                        let position = provider.get_cached_position(ttl).unwrap();
+                        observed.lock().unwrap().push(position.latitude());
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker.join().unwrap();
+            }
+
+            let mut positions = observed.lock().unwrap().clone();
+            positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            positions.dedup();
+
+            assert_eq!(
+                calls.load(std::sync::atomic::Ordering::SeqCst),
+                1,
+                "ttl={ttl:?}: each caller read the sensor instead of reusing the first"
+            );
+            assert_eq!(
+                positions.len(),
+                1,
+                "ttl={ttl:?}: callers saw different positions at the same moment: {positions:?}"
+            );
         }
     }
 

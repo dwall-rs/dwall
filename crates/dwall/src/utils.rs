@@ -245,19 +245,6 @@ impl SharedCache {
             inner: std::sync::Mutex::new(Inner::new()),
         }
     }
-
-    /// Runs `f` with the cache held, ignoring a poisoned lock.
-    ///
-    /// A poisoned mutex means another thread panicked while holding it; the entries
-    /// are plain values, so the cache is still usable and refusing to serve it would
-    /// only turn one failure into a permanently broken one.
-    fn with<T>(&self, f: impl FnOnce(&mut Inner) -> T) -> T {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        f(&mut guard)
-    }
 }
 
 impl Default for SharedCache {
@@ -276,16 +263,39 @@ pub(crate) fn get_cache() -> Cache {
 }
 
 impl SharedCache {
-    pub(crate) fn set<T: Cacheable>(&self, value: T, ttl: Duration) {
-        self.with(|inner| inner.set(value, ttl));
-    }
+    /// The cached value, or the one `read` returns, stored for later callers.
+    ///
+    /// The whole lookup–read–store runs under the lock. Separate `get` and `set` calls
+    /// leave a window where every thread that arrives at once misses, reads the sensor
+    /// for itself, and overwrites the others: four callers would then return four
+    /// different positions for the same instant, and a permanent entry (the negative
+    /// lifetime, "read once per process") would end up holding whichever finished last
+    /// rather than the first reading.
+    ///
+    /// Rechecking after the lock is what makes the extra reads collapse: the second
+    /// caller blocks instead of missing, and finds the first one's value. A failed read
+    /// stores nothing, so it stays retryable.
+    pub(crate) fn get_or_insert<T: Cacheable>(
+        &self,
+        max_age: Option<Duration>,
+        read: impl FnOnce() -> crate::error::DwallResult<T>,
+    ) -> crate::error::DwallResult<T> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-    pub(crate) fn set_permanent<T: Cacheable>(&self, value: T) {
-        self.with(|inner| inner.set_permanent(value));
-    }
+        if let Some(value) = guard.get_within::<T>(max_age) {
+            return Ok(value);
+        }
 
-    pub(crate) fn get_within<T: Cacheable>(&self, max_age: Option<Duration>) -> Option<T> {
-        self.with(|inner| inner.get_within::<T>(max_age))
+        let value = read()?;
+        match max_age {
+            Some(ttl) => guard.set(value.clone(), ttl),
+            None => guard.set_permanent(value.clone()),
+        }
+
+        Ok(value)
     }
 }
 
