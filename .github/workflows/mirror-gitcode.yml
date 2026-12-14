@@ -217,7 +217,10 @@ jobs:
                   installer: ([ $names[] | select(endswith("-setup.exe")) ] | first // null),
                   v: $v }
             ]
-            | sort_by(numbered, prekey)
+            # `.v.p == null` is the stable discriminator: false sorts before true, so
+            # the reverse below puts a release above the pre-releases of its own base
+            # instead of below them. Without it 0.3.0 landed after 0.3.0-beta.10.
+            | sort_by(numbered, (.v.p == null), prekey)
             | reverse
             | map({ tag, version, installer })
           ' releases.json > index.new.json
@@ -227,30 +230,65 @@ jobs:
           cat releases.json
 
           # A shallow clone of just this repository; the clone exists to make the commit.
+          #
+          # The remote is cloned *without* credentials and authenticated through a
+          # credential helper below. Putting the token in the URL and then removing it
+          # with `remote set-url` (an earlier version did exactly that) leaves the push
+          # with nothing to authenticate against, because the URL is the only place a
+          # credential ever lives for an https remote.
           work=$(mktemp -d)
           git -c advice.detachedHead=false clone --depth 1 --quiet \
-            "https://oauth2:${GITCODE_TOKEN}@gitcode.com/${MIRROR_REPO}.git" "$work/repo"
-          # The remote URL keeps the token; drop it before anything can print it.
-          git -C "$work/repo" remote set-url origin "https://gitcode.com/${MIRROR_REPO}.git"
+            "https://gitcode.com/${MIRROR_REPO}.git" "$work/repo"
+
+          # Answer the credential prompt from the token, without writing it to disk or
+          # to the remote URL. `GIT_ASKPASS` is consulted for both username and
+          # password; the username GitCode expects for a token is `oauth2`.
+          cat > "$work/askpass.sh" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            *[Uu]sername*) printf %s oauth2 ;;
+            *) printf %s "$GITCODE_TOKEN" ;;
+          esac
+          ASKPASS
+          chmod +x "$work/askpass.sh"
+
+          git_index() {
+            git -C "$work/repo" -c user.name='dwall-release-bot' \
+              -c user.email='noreply@dwall.dev' \
+              -c credential.helper='' \
+              -c core.askPass="$work/askpass.sh" "$@"
+          }
+          export GITCODE_TOKEN GIT_ASKPASS="$work/askpass.sh"
 
           # Nothing to publish means no commit: a re-dispatched mirror must not add an
           # empty one. `generated` is excluded from the comparison for exactly that
           # reason — it changes on every run, so including it made every run a change.
+          #
+          # Both sides are the same shape: `index.new.json` is the bare array, and the
+          # committed file wraps it and carries `generated`, so the array is compared
+          # with `.releases`. Comparing the array against the whole object never matched,
+          # which made every run a change.
           if [ -f "$work/repo/releases.json" ] \
-            && [ "$(jq -S . index.new.json)" = "$(jq -S '.releases' "$work/repo/releases.json")" ]; then
+            && [ "$(jq -S . index.new.json)" \
+               = "$(jq -S 'if type == "object" then .releases else . end' "$work/repo/releases.json")" ]; then
             echo "index already up to date"
             exit 0
           fi
 
-          cp releases.json "$work/repo/releases.json"
-          git -C "$work/repo" -c user.name='dwall-release-bot' \
-            -c user.email='noreply@dwall.dev' commit --quiet \
-            --message 'chore: publish the release index' -- releases.json
-
-          # A concurrent release can move the branch while this one is committing; the
-          # retry rebases onto whatever arrived, so neither index is silently dropped.
           for attempt in 1 2 3; do
-            if git -C "$work/repo" push --quiet origin HEAD:main 2>push.err; then
+            # Rebuilt inside the loop: a retry after a rebase has to commit *this* run's
+            # index again, because the rebase may have left the file at the other
+            # writer's state.
+            cp releases.json "$work/repo/releases.json"
+            # `git commit -- <path>` refuses a path git does not know about, which is
+            # exactly the first publication: the file is new, untracked, and the commit
+            # failed before anything was pushed.
+            git -C "$work/repo" add -- releases.json
+            git -C "$work/repo" -c user.name='dwall-release-bot' \
+              -c user.email='noreply@dwall.dev' commit --quiet \
+              --message 'chore: publish the release index' -- releases.json
+
+            if git_index push --quiet origin HEAD:main 2>push.err; then
               echo "index published"
               exit 0
             fi
@@ -258,7 +296,16 @@ jobs:
             if [ "$attempt" = 3 ]; then
               break
             fi
-            git -C "$work/repo" pull --rebase --quiet origin main || true
+
+            # A concurrent release can move the branch while this one is committing, so
+            # the retry rebases onto whatever arrived. A rebase that conflicts is *not*
+            # retryable: leaving it unresolved made the next push a no-op that reported
+            # success while this run's index was never published.
+            if ! git_index pull --rebase --quiet origin main 2>rebase.err; then
+              cat rebase.err; echo
+              git -C "$work/repo" rebase --abort 2>/dev/null || true
+              git -C "$work/repo" reset --hard --quiet origin/main 2>/dev/null || true
+            fi
             sleep 2
           done
           echo "::error::could not publish the release index"
