@@ -23,10 +23,7 @@ import { logger } from "@/utils";
 import { queueConfigWrite } from "./config-write-queue";
 import { refresh as refreshEngine } from "./engine.store";
 import { setMode } from "./mode.store";
-import {
-  registerSettingsReload,
-  registerStoppedSync,
-} from "./settings-refresh";
+import { registerStoppedSync } from "./settings-refresh";
 
 const log = logger.child("settings");
 
@@ -535,7 +532,6 @@ const syncStoppedEngine = () => {
   setMode("fixed");
 };
 
-registerSettingsReload(load);
 registerStoppedSync(syncStoppedEngine);
 
 export {
