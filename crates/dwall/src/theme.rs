@@ -1010,8 +1010,9 @@ mode = "native"
 
         assert_eq!(load_cached_theme_data(&theme_dir).unwrap().angles.len(), 2);
 
-        // A re-download replaces the frames under the same directory.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        // A re-download replaces the frames under the same directory. No sleep: the
+        // frame count changes too, so the length half of the stamp catches it either
+        // way, and a wall-clock wait is the only flakiness in this suite.
         fs::write(
             theme_dir.join(SOLAR_CONFIG_FILENAME),
             solar_json(&[(0, -30.0, 0.0), (1, 0.0, 90.0), (2, 30.0, 180.0)]),
@@ -1121,7 +1122,8 @@ mode = "native"
         let legacy = load_cached_theme_data(&theme_dir).unwrap();
         assert!(legacy.image_format.is_none());
 
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        // The source file changes (solar.json to theme.toml), so the stamp cannot
+        // match even inside one filesystem clock tick; no sleep is needed.
         write_manifest_themed(&dir, "Theme", &[(0, -30.0, 0.0), (1, 30.0, 180.0)], "png");
 
         let manifest = load_cached_theme_data(&theme_dir).unwrap();

@@ -152,9 +152,17 @@ mod tests {
 
         // It lands next to the configuration, not in the cache directory.
         assert!(dir.join("random_selection.json").is_file());
+
+        // The temporary name is `random_selection.json.<pid>.<seq>.tmp`, so asserting
+        // that particular literal could never fail; scan the directory instead.
+        let leftovers: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
         assert!(
-            !dir.join("random_selection.json.tmp").exists(),
-            "the temporary file is renamed away"
+            leftovers.is_empty(),
+            "the temporary file is renamed away: {leftovers:?}"
         );
 
         let _ = fs::remove_dir_all(&dir);
