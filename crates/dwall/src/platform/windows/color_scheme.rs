@@ -1,7 +1,7 @@
 //! Windows implementation of [`ColorSchemeProvider`].
 
 use windows::Win32::{
-    Foundation::{LPARAM, WPARAM},
+    Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM},
     System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD},
     UI::WindowsAndMessaging::{HWND_BROADCAST, SendNotifyMessageW, WM_SETTINGCHANGE},
 };
@@ -10,7 +10,7 @@ use windows::core::w;
 use crate::{
     DwallResult,
     color_scheme::{ColorScheme, ColorSchemeProvider},
-    platform::RegistryKey,
+    platform::{RegistryError, RegistryKey},
 };
 
 /// Color scheme manager for Windows system theme management
@@ -39,7 +39,7 @@ impl ColorSchemeScheduler {
         &self,
         registry_key: &RegistryKey,
         value_name: &str,
-    ) -> DwallResult<ColorScheme> {
+    ) -> Result<ColorScheme, RegistryError> {
         let mut data: u32 = 0;
         let mut data_size = std::mem::size_of_val(&data) as u32;
         let mut data_type = REG_DWORD;
@@ -66,18 +66,19 @@ impl ColorSchemeScheduler {
     /// then repairs it instead of failing the whole cycle over one absent value.
     fn current_schemes(&self) -> DwallResult<(ColorScheme, ColorScheme)> {
         let registry_key = RegistryKey::open(Self::PERSONALIZE_KEY_PATH, KEY_QUERY_VALUE)?;
-        // Both values can be absent — a profile that never opened Personalization, a
-        // policy-managed image — and absence used to be fatal for the apps value while
-        // the system value was tolerated. `set_color_scheme` reads both before it
-        // writes, so the failure also kept the write that would have repaired the
-        // value from ever running: every cycle failed and the daemon backed off to
-        // five minutes, wallpaper and scheme alike.
-        let apps = self
-            .read_scheme(&registry_key, Self::APPS_THEME_VALUE)
-            .unwrap_or_else(|e| {
-                warn!(error = ?e, "Could not read the apps theme value; assuming dark");
+        // An absent value is a state the write path can repair — a profile that never
+        // opened Personalization, a policy-managed image — and it used to fail every
+        // cycle, so the write that would have repaired it never ran. Any other failure
+        // is a failed observation: reporting that as Dark would look like a manual
+        // switch to `someone_else_changed` and start a pause on nothing.
+        let apps = match self.read_scheme(&registry_key, Self::APPS_THEME_VALUE) {
+            Ok(scheme) => scheme,
+            Err(RegistryError::Query(ERROR_FILE_NOT_FOUND)) => {
+                warn!("The apps theme value is absent; assuming dark until it is written");
                 ColorScheme::Dark
-            });
+            }
+            Err(e) => return Err(e.into()),
+        };
         let system = self
             .read_scheme(&registry_key, Self::SYSTEM_THEME_VALUE)
             .unwrap_or_else(|e| {
