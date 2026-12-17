@@ -442,14 +442,48 @@ where
     /// horizon. Doing that inside the probe made one schedule several thousand trips to
     /// the filesystem for an answer that cannot change between two probe instants.
     fn resolve_probe_targets(&self) -> Option<Vec<Rc<ThemeData>>> {
-        let monitors = self.monitor_provider.get_monitors().ok()?;
+        let monitors = match self.monitor_provider.get_monitors() {
+            Ok(monitors) => monitors,
+            Err(e) => {
+                // Debug rather than warn: a display list that cannot be read is
+                // reported by `reload_if_monitors_changed`, which runs every cycle.
+                debug!(
+                    error = %e,
+                    "Cannot resolve the schedule targets without the display list"
+                );
+                return None;
+            }
+        };
 
-        monitor_targets(self.config.monitor_specific_wallpapers(), &monitors)
-            .map(|(_, theme_id)| {
-                let (theme_dir, _) = get_theme_directory_path(self.config, theme_id);
-                load_cached_theme_data(&theme_dir).ok()
-            })
-            .collect()
+        // One unreadable theme must not disable the schedule for the monitors that
+        // are fine. Collecting into `Option<Vec<_>>` did exactly that: a single
+        // deleted theme made `next_event_within` answer Nothing, so every frame
+        // switch on every other display waited for the configured interval.
+        let targets: Vec<Rc<ThemeData>> =
+            monitor_targets(self.config.monitor_specific_wallpapers(), &monitors)
+                .filter_map(|(monitor_id, theme_id)| {
+                    let (theme_dir, _) = get_theme_directory_path(self.config, theme_id);
+
+                    match load_cached_theme_data(&theme_dir) {
+                        Ok(data) => Some(data),
+                        Err(e) => {
+                            debug!(
+                                error = %e,
+                                monitor_id = monitor_id,
+                                theme_id = theme_id,
+                                "Skipping an unreadable theme in the schedule probe"
+                            );
+                            None
+                        }
+                    }
+                })
+                .collect();
+
+        if targets.is_empty() {
+            return None;
+        }
+
+        Some(targets)
     }
 
     /// The image index every configured monitor would show at `solar_position`.
@@ -1778,6 +1812,33 @@ azimuth = 0.0
     /// theme means canonicalizing a directory and stat-ing the manifest: inside the
     /// search that was a few thousand filesystem round trips for an answer that cannot
     /// change between two instants. One resolution per monitor is the contract.
+    /// A monitor whose theme directory was removed must not take the schedule down
+    /// with it: the readable monitor still has frame changes worth waking for.
+    #[test]
+    fn one_unreadable_theme_does_not_disable_the_schedule() {
+        let fixture = Fixture::new(
+            "schedule_broken_target",
+            &["MON-A", "MON-B"],
+            individual(&[("MON-A", "Big Sur"), ("MON-B", "Gone")]),
+            &[("Big Sur", &[1, 2])],
+        );
+        let engine = fixture.engine();
+        let now = summer_noon();
+
+        engine
+            .process_theme_cycle_at(&fixture.position, &now)
+            .unwrap();
+
+        assert!(
+            engine
+                .next_event_within(&now, Duration::from_secs(12 * 3600))
+                .is_some(),
+            "the readable monitor's frame changes must still be scheduled"
+        );
+
+        fixture.cleanup();
+    }
+
     #[test]
     fn the_schedule_resolves_each_theme_once_per_probe() {
         let fixture = Fixture::new(
