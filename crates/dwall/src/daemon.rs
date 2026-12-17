@@ -461,15 +461,25 @@ impl DaemonApplication {
     }
 
     /// Reads the configuration, creating a documented default file on first run.
-    fn load_config(&self) -> DwallResult<Config> {
-        let path = self.config_watcher.config_path();
+    fn load_config(&mut self) -> DwallResult<Config> {
+        let path = self.config_watcher.config_path().to_path_buf();
 
         if !path.exists() {
-            match ConfigWriter.write_default(path) {
-                Ok(()) => info!(
-                    path = %path.display(),
-                    "Created a default configuration file"
-                ),
+            match ConfigWriter.write_default(&path) {
+                Ok(()) => {
+                    info!(
+                        path = %path.display(),
+                        "Created a default configuration file"
+                    );
+
+                    // The baseline was taken before this write, so without re-stamping
+                    // the loop sees the daemon's own file as a change: it reloads at
+                    // once, builds a second engine (COM wallpaper manager, monitor
+                    // enumeration) and logs a change nobody made.
+                    if let Err(e) = self.config_watcher.update_stamp() {
+                        warn!(error = %e, "Failed to record the configuration file stamp");
+                    }
+                }
                 Err(e) => warn!(
                     error = %e,
                     path = %path.display(),
@@ -478,7 +488,7 @@ impl DaemonApplication {
             }
         }
 
-        ConfigReader::read_from_path(path)
+        ConfigReader::read_from_path(&path)
     }
 
     /// Applies the mode-specific preparation before a cycle.
@@ -897,6 +907,30 @@ impl Default for DaemonApplication {
 mod tests {
     use super::*;
     use crate::solar::GeolocationAccessError;
+
+    /// Creating the default file must not look like an external edit. The baseline in
+    /// `run` is taken before the first load, so the write it performs was detected as a
+    /// change and cost a second engine build plus a misleading log line.
+    #[test]
+    fn creating_the_default_configuration_is_not_a_change() {
+        let dir = std::env::temp_dir().join("dwall_daemon_first_run_stamp");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.toml");
+
+        let mut daemon = DaemonApplication::with_config_path(config_path.clone());
+        daemon.config_watcher.update_stamp().unwrap();
+
+        daemon.load_config().unwrap();
+
+        assert!(config_path.is_file(), "the default file was written");
+        assert!(
+            !daemon.config_watcher.has_changed().unwrap(),
+            "the daemon's own default file is not an external change"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn repeated_config_read_failures_are_reported_at_most_every_five_minutes() {
