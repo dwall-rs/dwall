@@ -72,7 +72,16 @@ export function EngineSection() {
     return colorSchemePauseStore.remainingMinutes();
   });
   const chooseBatteryWallpaper = async () => {
-    const path = await pickImage();
+    // The dialog plugin can reject (a missing capability, a destroyed webview). The
+    // call sites are `void`-ed, so without this the click did nothing and the
+    // rejection went unobserved.
+    let path: string | null;
+    try {
+      path = await pickImage();
+    } catch (e) {
+      toast.error(t("common.operationFailed"), { description: String(e) });
+      return;
+    }
     if (!path) return;
 
     patch({ battery_wallpaper: path });

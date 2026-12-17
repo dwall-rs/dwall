@@ -13,6 +13,7 @@ import {
 } from "@/store/settings.store";
 import { isSocks5 } from "@/models/config";
 import { t } from "@/i18n";
+import { toast } from "@/components/ui/toast";
 import { openDir, openUrl, pickDirectory } from "@/ipc";
 import { runExternalAction } from "@/lib/external-action";
 import { SettingsGroup } from "./SettingsGroup";
@@ -46,7 +47,15 @@ export function PathsSection() {
   });
 
   const chooseDir = async () => {
-    const dir = await pickDirectory();
+    // Same as the battery-wallpaper picker: the dialog can reject, and the caller
+    // `void`-es this function.
+    let dir: string | null;
+    try {
+      dir = await pickDirectory();
+    } catch (e) {
+      toast.error(t("common.operationFailed"), { description: String(e) });
+      return;
+    }
     if (dir) await changeThemesDirectory(dir);
   };
 
