@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { t } from "@/i18n";
-import { engineStore, stop, toggle } from "@/store/engine.store";
+import { engineStore, start as startDaemon, stop } from "@/store/engine.store";
 import { modeStore } from "@/store/mode.store";
 import { settingsStore } from "@/store/settings.store";
 import { useSolarPosition } from "@/hooks/useSolarPosition";
@@ -52,7 +52,7 @@ export function EnginePanel() {
     if (busy() || engineStore.running) return;
     setBusy(true);
     try {
-      await toggle();
+      await startDaemon();
     } finally {
       setBusy(false);
     }

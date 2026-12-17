@@ -159,13 +159,13 @@ describe("engine store: start and stop", () => {
     mocks.startEngine.mockResolvedValue(undefined);
 
     const store = await freshStore();
-    await store.toggle();
+    await store.start();
 
     expect(mocks.startEngine).toHaveBeenCalledTimes(1);
     expect(store.engineStore.running).toBe(true);
   });
 
-  test("stopping needs the second confirmation and clears the error", async () => {
+  test("stopping clears the error and mirrors the cleared mode", async () => {
     mocks.getEngineStatus.mockResolvedValue(true);
     mocks.getDaemonLastError.mockResolvedValue("ERROR [dwall] boom");
     mocks.stopEngine.mockResolvedValue(true);
@@ -174,13 +174,8 @@ describe("engine store: start and stop", () => {
     await store.refresh();
     expect(store.engineStore.lastError).not.toBeNull();
 
-    // First click only arms the confirmation.
-    await store.toggle();
-    expect(store.engineStore.pending).toBe(true);
-    expect(mocks.stopEngine).not.toHaveBeenCalled();
+    await store.stop();
 
-    // Second click terminates.
-    await store.toggle();
     expect(mocks.stopEngine).toHaveBeenCalledTimes(1);
     expect(
       mocks.syncStoppedSettings,
@@ -188,7 +183,6 @@ describe("engine store: start and stop", () => {
     ).toHaveBeenCalledTimes(1);
     expect(store.engineStore.running).toBe(false);
     expect(store.engineStore.lastError).toBeNull();
-    expect(store.engineStore.pending).toBe(false);
   });
 
   /**
@@ -232,18 +226,16 @@ describe("engine store: start and stop", () => {
     expect(mocks.syncStoppedSettings).toHaveBeenCalledTimes(1);
   });
 
-  test("a failed stop leaves the engine running and clears the pending state", async () => {
+  test("a failed stop leaves the engine running and reports the failure", async () => {
     mocks.getEngineStatus.mockResolvedValue(true);
     mocks.getDaemonLastError.mockResolvedValue(null);
     mocks.stopEngine.mockRejectedValue(new Error("access denied"));
 
     const store = await freshStore();
     await store.refresh();
-    await store.toggle();
-    await store.toggle();
+    await store.stop();
 
     expect(store.engineStore.running).toBe(true);
-    expect(store.engineStore.pending).toBe(false);
     expect(mocks.toastError).toHaveBeenCalled();
   });
 });
