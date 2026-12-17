@@ -66,7 +66,18 @@ impl ColorSchemeScheduler {
     /// then repairs it instead of failing the whole cycle over one absent value.
     fn current_schemes(&self) -> DwallResult<(ColorScheme, ColorScheme)> {
         let registry_key = RegistryKey::open(Self::PERSONALIZE_KEY_PATH, KEY_QUERY_VALUE)?;
-        let apps = self.read_scheme(&registry_key, Self::APPS_THEME_VALUE)?;
+        // Both values can be absent — a profile that never opened Personalization, a
+        // policy-managed image — and absence used to be fatal for the apps value while
+        // the system value was tolerated. `set_color_scheme` reads both before it
+        // writes, so the failure also kept the write that would have repaired the
+        // value from ever running: every cycle failed and the daemon backed off to
+        // five minutes, wallpaper and scheme alike.
+        let apps = self
+            .read_scheme(&registry_key, Self::APPS_THEME_VALUE)
+            .unwrap_or_else(|e| {
+                warn!(error = ?e, "Could not read the apps theme value; assuming dark");
+                ColorScheme::Dark
+            });
         let system = self
             .read_scheme(&registry_key, Self::SYSTEM_THEME_VALUE)
             .unwrap_or_else(|e| {
