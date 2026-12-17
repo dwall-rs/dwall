@@ -4,6 +4,7 @@ import { Button } from "~/components/ui/button";
 import { callEventHandler, clsx } from "~/utils";
 import { classes } from "./DialogClose.styles";
 import { X } from "lucide-solid";
+import { t } from "~/i18n";
 import { useDialogContext } from "../Dialog";
 
 export const DialogClose = (props: DialogCloseProps) => {
@@ -36,7 +37,7 @@ export const DialogClose = (props: DialogCloseProps) => {
         class={clsx(classes)}
         onClick={handleClick}
         icon={<X />}
-        aria-label="Close Dialog"
+        aria-label={t("common.close")}
       />
     </Show>
   );

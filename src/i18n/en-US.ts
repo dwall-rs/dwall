@@ -4,6 +4,7 @@ export const dict = {
     operationFailed: "Operation failed",
     cancel: "Cancel",
     done: "Done",
+    close: "Close",
   },
 
   nav: {
