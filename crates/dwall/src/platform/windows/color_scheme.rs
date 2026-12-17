@@ -3,7 +3,9 @@
 use windows::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM},
     System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD},
-    UI::WindowsAndMessaging::{HWND_BROADCAST, SendNotifyMessageW, WM_SETTINGCHANGE},
+    UI::WindowsAndMessaging::{
+        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+    },
 };
 use windows::core::w;
 
@@ -150,20 +152,34 @@ fn verify_theme_change(expected: ColorScheme) -> DwallResult<bool> {
 fn notify_theme_change() -> DwallResult<()> {
     trace!("Broadcasting theme change notifications");
 
-    // `SendNotifyMessageW` returns as soon as it has posted the message to the other
-    // threads, and the broadcast reaches every top-level window; the `lParam` therefore
-    // has to outlive the call. A stack `Vec<u16>` did not: receivers read the string
-    // after it had been freed. The macro yields a static, NUL-terminated literal, which
-    // is what the canonical examples pass.
+    // A broadcast of `WM_SETTINGCHANGE` with a string is what Windows itself sends for
+    // a theme change, and `SendMessageTimeoutW` is the API for it: delivery is
+    // synchronous, bounded, and gives up on a hung shell instead of leaving the daemon
+    // waiting. `SendNotifyMessageW` returns as soon as the message is posted to a
+    // window owned by another thread, so a receiver could read the string after the
+    // call returned. The macro yields a static, NUL-terminated literal, which keeps the
+    // pointer valid for the whole delivery either way.
     let theme_changed = w!("ImmersiveColorSet");
 
-    unsafe {
-        SendNotifyMessageW(
+    let sent = unsafe {
+        SendMessageTimeoutW(
             HWND_BROADCAST,
             WM_SETTINGCHANGE,
             WPARAM(0),
             LPARAM(theme_changed.as_ptr() as isize),
-        )?;
+            SMTO_ABORTIFHUNG,
+            1_000,
+            None,
+        )
+    };
+
+    if sent.0 == 0 {
+        // The values are written; a shell that did not answer is worth a line, but not
+        // a failed cycle, and the next cycle's equality fast path would not retry it.
+        warn!(
+            error = ?std::io::Error::last_os_error(),
+            "Timed out broadcasting the theme change; the values are written"
+        );
     }
 
     debug!("Notified system about theme change");
