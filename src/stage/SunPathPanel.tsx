@@ -7,7 +7,15 @@ import { resourceValue } from "@/lib/resource";
 import { t } from "@/i18n";
 import { settingsStore } from "@/store/settings.store";
 import { clsx, formatAngle } from "@/utils";
-import { createMemo, createResource, createSignal, For, Show } from "solid-js";
+import {
+  createMemo,
+  createResource,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
 import { Dynamic } from "solid-js/web";
 import {
   type AltitudeDomain,
@@ -44,10 +52,49 @@ export function SunPathPanel(props: Props) {
   const [hoverSun, setHoverSun] = createSignal(false);
   const interactive = () => props.onSelect !== undefined;
 
-  const [path] = createResource(
+  const [path, { refetch }] = createResource(
     () => settingsStore.config?.position_source,
     (ps) => getSolarPath(ps, Math.floor(Date.now() / 1000)),
   );
+
+  // The arc is the trajectory of the day the request was made on. A window left open
+  // overnight kept drawing yesterday's sun path while the live marker (polled every
+  // minute) moved along today's, so the two visibly disagreed. Re-fetch at local
+  // midnight, and when the window comes back from being hidden: a laptop that slept
+  // through midnight never ran the timer.
+  onMount(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const scheduleMidnight = () => {
+      const now = new Date();
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+      ).getTime();
+      timer = setTimeout(
+        async () => {
+          await refetch();
+          scheduleMidnight();
+        },
+        nextMidnight - now.getTime() + 1_000,
+      );
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void refetch();
+    };
+
+    scheduleMidnight();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    onCleanup(() => {
+      if (timer !== undefined) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    });
+  });
   // Keep all 24 hours: the sun has to stay on the track after it sets, and the
   // below-horizon theme frames need somewhere to sit. The split below is what keeps
   // the loop from reading as one solid orbit.
