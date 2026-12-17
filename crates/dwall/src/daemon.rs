@@ -727,10 +727,18 @@ impl DaemonApplication {
     fn list_available_themes(&self, config: &Config) -> DwallResult<Vec<String>> {
         let mut themes: Vec<String> = Vec::new();
 
-        for directory in [
+        // Only the downloads live under `themes_directory`. A custom theme's directory
+        // name is its id, so it may legitimately end in `.old` or `.staging`; the
+        // artifact filter below therefore applies to the first root alone.
+        for (index, directory) in [
             config.themes_directory(),
             config.customized_themes_directory(),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let is_download_root = index == 0;
+
             // A missing root is normal on a fresh install; anything else is not, and
             // the caller's "no themes available" warning names neither the directory
             // nor the reason.
@@ -758,7 +766,7 @@ impl DaemonApplication {
                 }
 
                 if let Some(name) = entry.file_name().to_str()
-                    && !is_download_artifact(name)
+                    && !(is_download_root && is_download_artifact(name))
                     && !themes.iter().any(|existing| existing == name)
                 {
                     themes.push(name.to_string());
@@ -1282,10 +1290,19 @@ mod tests {
             std::fs::write(theme.join("solar.json"), "[]").unwrap();
         }
 
+        // A custom theme's directory name is its id, so this one is legitimate even
+        // though it ends in an artifact suffix.
+        let custom = dir.join("customized").join("Legacy.old");
+        std::fs::create_dir_all(&custom).unwrap();
+        std::fs::write(custom.join("solar.json"), "[]").unwrap();
+
         let daemon = DaemonApplication::with_config_path(dir.join("config.toml"));
         let themes = daemon.list_available_themes(&config).unwrap();
 
-        assert_eq!(themes, vec!["Alpha".to_string()]);
+        assert_eq!(
+            themes,
+            vec!["Alpha".to_string(), "Legacy.old".to_string()]
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
