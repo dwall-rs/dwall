@@ -4,7 +4,7 @@ use dwall::Config;
 
 use crate::daemon::{should_run, start_and_wait};
 use crate::error::{DwallSettingsError, DwallSettingsResult};
-use crate::filesystem::validate_theme_roots;
+use crate::filesystem::{validate_theme_ids, validate_theme_roots};
 use crate::process::stop_daemon;
 
 /// Orchestrates the theme application use case
@@ -18,6 +18,7 @@ impl ThemeApplier {
         // restart that this command performs.
         config.validate()?;
         validate_theme_roots(&config)?;
+        validate_theme_ids(&config)?;
 
         // The configuration is written *before* the daemon is stopped: stopping it
         // first meant a failed write left the user with a dead engine and a change
