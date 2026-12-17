@@ -120,12 +120,12 @@ impl ThemeManifest {
     pub fn read(theme_dir: &Path) -> DwallResult<Self> {
         let path = theme_dir.join(THEME_MANIFEST_FILENAME);
         let content = fs::read_to_string(&path).map_err(|e| {
-            error!(path = %path.display(), error = ?e, "Failed to read theme manifest");
+            debug!(path = %path.display(), error = ?e, "Failed to read theme manifest");
             e
         })?;
 
         let manifest: Self = toml::from_str(&content).map_err(|e| {
-            error!(path = %path.display(), error = ?e, "Failed to parse theme manifest");
+            debug!(path = %path.display(), error = ?e, "Failed to parse theme manifest");
             ThemeError::ThemeManifestParse(e.to_string())
         })?;
 

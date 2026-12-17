@@ -268,7 +268,10 @@ fn read_theme_data(theme_dir: &Path) -> DwallResult<ThemeData> {
 fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
     let solar_config_path = theme_dir.join(SOLAR_CONFIG_FILENAME);
     if !solar_config_path.exists() {
-        error!(
+        // Debug rather than error: the engine reports this once per failure (see
+        // `ThemeEngine::report_failures`), and a broken theme is retried every
+        // cycle — one error line per cycle rotated the log within days.
+        debug!(
             solar_config_path = %solar_config_path.display(),
             "Solar configuration file is missing"
         );
@@ -276,7 +279,7 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
     }
 
     let solar_config_content = fs::read_to_string(&solar_config_path).map_err(|read_error| {
-        error!(
+        debug!(
             solar_config_path = %solar_config_path.display(),
             error = ?read_error,
             "Failed to read solar configuration file"
@@ -286,7 +289,7 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
 
     let solar_angles: Vec<SolarAngle> =
         serde_json::from_str(&solar_config_content).map_err(|parse_error| {
-            error!(
+            debug!(
                 solar_config_path = %solar_config_path.display(),
                 error = ?parse_error,
                 "Failed to parse solar configuration JSON"
