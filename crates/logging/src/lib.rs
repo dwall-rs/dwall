@@ -99,6 +99,17 @@ impl LogFile {
         };
 
         let now = Instant::now();
+
+        // A rotation closes the handle before renaming, and the reopen can fail (the
+        // directory vanished, an ACL denies create). The slot then stayed empty and
+        // every later line was dropped for the life of the process — and this is the
+        // logger, so it could not even say so. Retry, at most once a minute.
+        if file.is_none() && self.rotation_is_due(now) {
+            match Self::open_append(&self.path) {
+                Ok(handle) => *file = Some(handle),
+                Err(_) => self.defer_rotation(now),
+            }
+        }
         if self.written.load(Ordering::Relaxed) >= MAX_LOG_BYTES && self.rotation_is_due(now) {
             self.rotate(&mut file, now);
         }
@@ -107,6 +118,13 @@ impl LogFile {
             let _ = writeln!(file, "{line}");
             self.written
                 .fetch_add(line.len() as u64 + 1, Ordering::Relaxed);
+        }
+    }
+
+    /// Records when a refused rotation (or a failed reopen) may be tried again.
+    fn defer_rotation(&self, now: Instant) {
+        if let Ok(mut retry_at) = self.rotation_retry_at.lock() {
+            *retry_at = Some(now + ROTATION_RETRY_INTERVAL);
         }
     }
 
@@ -137,12 +155,13 @@ impl LogFile {
             if let Ok(mut retry_at) = self.rotation_retry_at.lock() {
                 *retry_at = None;
             }
-        } else if let Ok(mut retry_at) = self.rotation_retry_at.lock() {
-            *retry_at = Some(now + ROTATION_RETRY_INTERVAL);
+        } else {
+            self.defer_rotation(now);
         }
 
-        if let Ok(file) = Self::open_append(&self.path) {
-            *slot = Some(file);
+        match Self::open_append(&self.path) {
+            Ok(file) => *slot = Some(file),
+            Err(_) => self.defer_rotation(now),
         }
     }
 
@@ -709,6 +728,26 @@ mod tests {
         drop(open_log_file(&log_path, true).unwrap());
 
         assert_eq!(std::fs::read_to_string(&log_path).unwrap(), "");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The handle is closed before a rotation renames the file; if the reopen fails
+    /// the next line has to try again instead of dropping the record forever.
+    #[test]
+    fn a_dropped_handle_is_reopened_on_the_next_line() {
+        let dir = scratch("reopen");
+        let log_path = dir.join("dwall.log");
+        let log = LogFile::open(&log_path).unwrap();
+
+        *log.file.lock().unwrap() = None;
+
+        log.write_line("after the failure");
+
+        assert_eq!(
+            std::fs::read_to_string(&log_path).unwrap(),
+            "after the failure\n"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
