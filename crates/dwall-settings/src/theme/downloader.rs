@@ -174,7 +174,18 @@ impl ThemeDownloader {
         // carrying one stray top-level file leaves the theme one level down; and an
         // archive can be complete enough to unpack while missing a frame image. Both
         // are refused here, before the swap below deletes the installed copy.
-        if let Err(e) = verify_staged_theme(&staging_dir, config) {
+        // Off the async runtime: this walks the staged theme and stats every declared
+        // frame image, which is exactly the blocking work `commands/catalog.rs` already
+        // wraps in `spawn_blocking` for the same call.
+        let verify_dir = staging_dir.clone();
+        let staged_config = config.clone();
+        let verified = tauri::async_runtime::spawn_blocking(move || {
+            verify_staged_theme(&verify_dir, &staged_config)
+        })
+        .await
+        .map_err(|e| DwallSettingsError::Other(e.to_string()))?;
+
+        if let Err(e) = verified {
             error!(
                 theme_id = theme_id,
                 staging_dir = %staging_dir.display(),
