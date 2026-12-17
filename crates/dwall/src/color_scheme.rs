@@ -688,7 +688,20 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         // made by hand. Without this, the choice was flipped back on the next cycle
         // (the battery wallpaper path runs every interval) and no pause was written,
         // so the settings window could not even show that the daemon had noticed.
-        let current_color_scheme = self.color_scheme_provider.get_current_scheme()?;
+        //
+        // A scheme that cannot be read is not a reason to skip the wallpaper: this
+        // runs before the monitors are touched, and the previous code logged the same
+        // failure from apply() and carried on with the cycle.
+        let current_color_scheme = match self.color_scheme_provider.get_current_scheme() {
+            Ok(scheme) => scheme,
+            Err(e) => {
+                warn!(
+                    error = %e,
+                    "Could not read the colour scheme; leaving it alone for this cycle"
+                );
+                return Ok(());
+            }
+        };
         if self.someone_else_changed(current_color_scheme, now_seconds) {
             return Ok(());
         }
@@ -1847,11 +1860,9 @@ mod pause_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The battery wallpaper cycle takes the other colour path; it has to honour the
-    /// same pause, or "do not switch" would only hold while on AC.
-    /// The battery-wallpaper cycle is a second colour path, and it used to skip the
-    /// manual-change check the AC path makes: the user's switch survived on AC but was
-    /// flipped back within one interval whenever a battery wallpaper was configured.
+    /// The battery wallpaper cycle is a second colour path: it used to skip the
+    /// manual-change check the AC path makes, so the user's switch survived on AC but
+    /// was flipped back within one interval whenever a battery wallpaper was configured.
     #[test]
     fn a_manual_switch_also_holds_the_battery_wallpaper_cycle() {
         let dir = scratch("battery_wallpaper_manual");
@@ -1885,6 +1896,38 @@ mod pause_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A provider whose current scheme cannot be read, like an inaccessible key.
+    struct UnreadableScheme;
+
+    impl ColorSchemeProvider for UnreadableScheme {
+        fn get_current_scheme(&self) -> DwallResult<ColorScheme> {
+            Err(crate::RegistryError::Query(
+                windows::Win32::Foundation::ERROR_ACCESS_DENIED,
+            )
+            .into())
+        }
+
+        fn set_color_scheme(&self, _scheme: ColorScheme) -> DwallResult<()> {
+            Ok(())
+        }
+    }
+
+    /// This is a battery-wallpaper cycle: a scheme that cannot be read must leave the
+    /// scheme alone, not keep the image off the screen.
+    #[test]
+    fn an_unreadable_scheme_does_not_fail_the_battery_cycle() {
+        let dir = scratch("battery_unreadable");
+        let applier = ColorSchemeApplier::new(UnreadableScheme, &dir);
+
+        applier
+            .apply_battery_scheme(&config(), &night())
+            .expect("a scheme read failure must not fail the cycle");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The battery wallpaper cycle has to honour the same pause, or "do not switch"
+    /// would only hold while on AC.
     #[test]
     fn a_pause_also_holds_the_battery_override() {
         let dir = scratch("battery");
