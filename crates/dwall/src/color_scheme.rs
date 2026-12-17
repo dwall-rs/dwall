@@ -648,7 +648,19 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
             return Ok(());
         }
 
-        if self.pause_in_force(now.timestamp()) {
+        let now_seconds = now.timestamp();
+        if self.pause_in_force(now_seconds) {
+            return Ok(());
+        }
+
+        // The same check the AC path makes: the battery wallpaper cycle runs on its
+        // own, without a solar position, but "dark on battery" is still this
+        // applier's policy rather than permission to overrule a switch the user just
+        // made by hand. Without this, the choice was flipped back on the next cycle
+        // (the battery wallpaper path runs every interval) and no pause was written,
+        // so the settings window could not even show that the daemon had noticed.
+        let current_color_scheme = self.color_scheme_provider.get_current_scheme()?;
+        if self.someone_else_changed(current_color_scheme, now_seconds) {
             return Ok(());
         }
 
@@ -1719,6 +1731,42 @@ mod pause_tests {
 
     /// The battery wallpaper cycle takes the other colour path; it has to honour the
     /// same pause, or "do not switch" would only hold while on AC.
+    /// The battery-wallpaper cycle is a second colour path, and it used to skip the
+    /// manual-change check the AC path makes: the user's switch survived on AC but was
+    /// flipped back within one interval whenever a battery wallpaper was configured.
+    #[test]
+    fn a_manual_switch_also_holds_the_battery_wallpaper_cycle() {
+        let dir = scratch("battery_wallpaper_manual");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+
+        applier.apply_battery_scheme(&config(), &night()).unwrap();
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark]
+        );
+
+        applier
+            .color_scheme_provider
+            .switched_by_hand_to(ColorScheme::Light);
+        applier.apply_battery_scheme(&config(), &night()).unwrap();
+
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark],
+            "the forced dark must not overwrite the manual switch"
+        );
+        assert_eq!(
+            applier.color_scheme_provider.current.get(),
+            ColorScheme::Light
+        );
+        let pause = color_scheme_pause::read_from(&dir)
+            .unwrap()
+            .expect("the change has to be recorded as a pause");
+        assert_eq!(pause.cause, PauseCause::External);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_pause_also_holds_the_battery_override() {
         let dir = scratch("battery");
