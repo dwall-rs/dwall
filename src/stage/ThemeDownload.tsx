@@ -29,6 +29,15 @@ export function ThemeDownload(props: Props) {
         fallback={
           <Button
             onClick={() => void downloadTheme(props.themeId)}
+            // Only one download runs at a time; for any other theme the store
+            // refuses the call, so the button has to say so instead of swallowing
+            // the click.
+            disabled={downloadStore.status === "downloading"}
+            title={
+              downloadStore.status === "downloading"
+                ? t("stage.downloadBusy")
+                : undefined
+            }
             class="px-6 py-2"
           >
             <Download class="size-3.5" />

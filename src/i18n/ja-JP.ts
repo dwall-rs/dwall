@@ -137,6 +137,7 @@ export const dict: RawDictionary = {
     downloading: "ダウンロード中…",
     cancelDownload: "キャンセル",
     downloadFailed: "ダウンロードに失敗しました：",
+    downloadBusy: "別のテーマをダウンロード中です",
     altitude: "高度",
     azimuth: "方位",
     matched: "現在一致",
