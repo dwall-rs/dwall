@@ -53,11 +53,77 @@ pub enum DwallSettingsError {
     Other(String),
 }
 
+/// Replaces every URL in `text` with `<url>`.
+///
+/// `reqwest` appends the request URL to its `Display` ("error sending request for url
+/// (…)"), and a private mirror template can embed a token in that URL. The text is
+/// shown in the window and written to the log file the window links to, so neither may
+/// carry it; the host is what diagnosis needs and it is not what is secret.
+pub fn redact_urls(text: &str) -> String {
+    let mut redacted = String::with_capacity(text.len());
+    let mut rest = text;
+
+    loop {
+        let http = rest.find("http://");
+        let https = rest.find("https://");
+        let start = match (http, https) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        };
+        let Some(start) = start else {
+            redacted.push_str(rest);
+            return redacted;
+        };
+
+        redacted.push_str(&rest[..start]);
+
+        let after = &rest[start..];
+        let end = after
+            .find(|character: char| {
+                character.is_whitespace() || matches!(character, ')' | ']' | '}' | '"' | '\'')
+            })
+            .unwrap_or(after.len());
+
+        redacted.push_str("<url>");
+        rest = &after[end..];
+    }
+}
+
 impl Serialize for DwallSettingsError {
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serializer.serialize_str(self.to_string().as_ref())
+        serializer.serialize_str(&redact_urls(&self.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The exact shape `reqwest` produces, which is what used to reach the log and the
+    /// window with a token in it.
+    #[test]
+    fn a_request_error_loses_its_url() {
+        let message = "error sending request for url (https://user:token@ghproxy.example/https://github.com/dwall-rs/dwall/releases/download/v1/setup.exe)";
+
+        assert_eq!(
+            redact_urls(message),
+            "error sending request for url (<url>)"
+        );
+    }
+
+    #[test]
+    fn a_message_without_a_url_is_unchanged() {
+        assert_eq!(redact_urls("Disk full"), "Disk full");
+    }
+
+    #[test]
+    fn every_url_is_replaced_and_the_text_between_them_survives() {
+        let message = "a https://one.example/x b http://two.example/y) c";
+
+        assert_eq!(redact_urls(message), "a <url> b <url>) c");
     }
 }

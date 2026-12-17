@@ -170,7 +170,11 @@ impl ThumbnailCache {
             let _ = tokio::fs::remove_file(&image_path).await;
         }
 
-        debug!(url = cache_key.url, image_path = %image_path.display(), "Downloading image from URL");
+        debug!(
+            url = %crate::error::redact_urls(&cache_key.url),
+            image_path = %image_path.display(),
+            "Downloading image from URL"
+        );
 
         download_thumbnail(&self.http_client, &cache_key.url, &image_path).await?;
 
@@ -238,14 +242,16 @@ async fn download_thumbnail(
     if written == 0 {
         let _ = tokio::fs::remove_file(&partial).await;
         return Err(DwallSettingsError::Other(format!(
-            "Empty response downloading {url}"
+            "Empty response downloading {}",
+            crate::error::redact_urls(url)
         )));
     }
 
     if !looks_like_image_file(&partial).await {
         let _ = tokio::fs::remove_file(&partial).await;
         return Err(DwallSettingsError::Other(format!(
-            "Response from {url} is not an image"
+            "Response from {} is not an image",
+            crate::error::redact_urls(url)
         )));
     }
 

@@ -158,7 +158,10 @@ pub async fn check_for_updates_cmd<R: tauri::Runtime>(
     }
 
     match builder.build()?.check().await.inspect_err(|e| {
-        error!(error = ?e, "Failed to check update");
+        error!(
+            error = %crate::error::redact_urls(&e.to_string()),
+            "Failed to check update"
+        );
     })? {
         None => Ok(None),
         Some(mut update) => {
