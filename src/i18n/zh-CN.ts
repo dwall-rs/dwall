@@ -133,6 +133,7 @@ export const dict: RawDictionary = {
     downloading: "下载中…",
     cancelDownload: "取消",
     downloadFailed: "下载失败：",
+    downloadBusy: "另一个主题正在下载",
     altitude: "高度",
     azimuth: "方位",
     matched: "当前匹配",

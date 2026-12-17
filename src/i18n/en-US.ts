@@ -134,6 +134,7 @@ export const dict = {
     downloading: "Downloading…",
     cancelDownload: "Cancel",
     downloadFailed: "Download failed:",
+    downloadBusy: "Another theme is downloading",
     altitude: "alt",
     azimuth: "az",
     matched: "Matched",
