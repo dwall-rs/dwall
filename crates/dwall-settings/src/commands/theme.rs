@@ -27,8 +27,17 @@ pub async fn validate_theme_cmd(
     validate_directory(themes_directory, "themes_directory")?;
     validate_theme_id(theme_id)?;
 
-    ThemeValidator::validate(themes_directory, theme_id, is_customized, &image_format)
-        .map_err(Into::into)
+    // Off the async runtime: validation stats every frame image the theme declares,
+    // which is blocking work on a directory that may be a network share or held by a
+    // scanner. `commands/catalog.rs` wraps the same call for the same reason.
+    let directory = themes_directory.to_path_buf();
+    let theme_id = theme_id.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        ThemeValidator::validate(&directory, &theme_id, is_customized, &image_format)
+    })
+    .await
+    .map_err(|e| crate::error::DwallSettingsError::Other(e.to_string()))?
+    .map_err(Into::into)
 }
 
 #[tauri::command]
