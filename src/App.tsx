@@ -10,6 +10,12 @@ import { getSystemLocale, showWindow } from "./ipc";
 
 export default function App() {
   onMount(async () => {
+    // Registered before the first await: `onCleanup` needs the owner `onMount`
+    // installs, and that owner is gone once the callback suspends. The poll was
+    // therefore never torn down, which in dev left one interval behind per reload.
+    const timer = setInterval(refreshEngine, 5000);
+    onCleanup(() => clearInterval(timer));
+
     // WebView2 can report an English navigator on a Chinese Windows install. Ask
     // Windows for the user locale before showing the hidden production window, so
     // the correct language is in the very first paint; a browser-detected locale is
@@ -24,9 +30,6 @@ export default function App() {
     if (import.meta.env.PROD) showWindow("main");
 
     refreshEngine();
-    // The engine may start after the window is created, or be started/stopped externally; periodically align with the real state.
-    const timer = setInterval(refreshEngine, 5000);
-    onCleanup(() => clearInterval(timer));
 
     // Loads both stores and derives the editing state. The same step runs again from
     // either error panel's retry, so a failed load cannot leave the pool empty.
