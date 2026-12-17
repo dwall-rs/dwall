@@ -342,7 +342,7 @@ fn is_rejected_status(status: reqwest::StatusCode) -> bool {
         && status != reqwest::StatusCode::TOO_MANY_REQUESTS
 }
 
-/// Age past which a partial download is not worth resuming.
+/// Age past which a download artifact is not worth keeping.
 ///
 /// A cancelled or failed download deliberately keeps `<id>.zip.tmp` so the next
 /// attempt resumes from what is on disk. Nothing collected the ones whose theme was
@@ -350,6 +350,20 @@ fn is_rejected_status(status: reqwest::StatusCode) -> bool {
 /// enough that a resume would still find the same release, and short enough that an
 /// abandoned file does not live forever.
 const STALE_PARTIAL_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// Names a download leaves behind when it is killed rather than finished.
+///
+/// `<id>.zip.tmp` is the resumable transfer, `<id>.zip` the archive between the rename
+/// and the extraction, `<id>.staging` the extracted tree and `<id>.old` the previous
+/// installation during a swap. Every one is ours by construction; the normal paths
+/// remove them, so a survivor is always the trace of an interrupted run.
+const DOWNLOAD_ARTIFACT_SUFFIXES: [&str; 4] = [".zip.tmp", ".zip", ".staging", ".old"];
+
+fn is_download_artifact(name: &str) -> bool {
+    DOWNLOAD_ARTIFACT_SUFFIXES
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
+}
 
 /// Removes partial downloads older than [`STALE_PARTIAL_MAX_AGE`], returning how many
 /// were removed.
@@ -369,10 +383,10 @@ fn cleanup_partials_older_than(themes_directory: &Path, max_age: Duration) -> us
 
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_partial = path
+        let artifact = path
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().ends_with(".zip.tmp"));
-        if !is_partial {
+            .is_some_and(|name| name.to_str().is_some_and(is_download_artifact));
+        if !artifact {
             continue;
         }
 
@@ -386,15 +400,21 @@ fn cleanup_partials_older_than(themes_directory: &Path, max_age: Duration) -> us
             continue;
         }
 
-        match std::fs::remove_file(&path) {
+        let removal = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+
+        match removal {
             Ok(()) => {
                 removed += 1;
-                debug!(path = %path.display(), "Removed a stale partial theme download");
+                debug!(path = %path.display(), "Removed a stale theme download artifact");
             }
             Err(e) => warn!(
                 path = %path.display(),
                 error = %e,
-                "Failed to remove a stale partial theme download"
+                "Failed to remove a stale theme download artifact"
             ),
         }
     }
@@ -860,28 +880,44 @@ azimuth = 20.0
 
     // ── stale partials ──────────────────────────────────────────────────────
 
-    /// A partial is kept so the next attempt can resume it; an abandoned one has to
-    /// be collected, and only the partials — never a real archive.
+    /// A partial is kept so the next attempt can resume it; every artifact of an
+    /// interrupted download is collected once it is old enough, and an installed theme
+    /// is never touched.
     #[test]
-    fn a_stale_partial_is_removed_and_a_fresh_one_is_kept() {
+    fn stale_download_artifacts_are_removed_and_installed_themes_are_kept() {
         let root = scratch_themes_directory("partials");
         let dir = &*root;
         std::fs::write(dir.join("Old.zip.tmp"), b"partial").unwrap();
         std::fs::write(dir.join("New.zip.tmp"), b"partial").unwrap();
         std::fs::write(dir.join("Theme.zip"), b"archive").unwrap();
+        std::fs::create_dir(dir.join("Demo.staging")).unwrap();
+        std::fs::write(dir.join("Demo.staging").join("solar.json"), "[]").unwrap();
+        std::fs::create_dir(dir.join("Demo.old")).unwrap();
+        std::fs::create_dir(dir.join("Big Sur")).unwrap();
+        std::fs::write(dir.join("Big Sur").join("solar.json"), "[]").unwrap();
 
-        // Fresh files: nothing is old enough to be abandoned.
+        // Fresh files: nothing is old enough to be abandoned, and a download may
+        // still be running.
         assert_eq!(
             cleanup_partials_older_than(dir, Duration::from_secs(3_600)),
             0
         );
         assert!(dir.join("Old.zip.tmp").exists());
 
-        // Without a grace period both partials go, and the archive stays.
-        assert_eq!(cleanup_partials_older_than(dir, Duration::ZERO), 2);
-        assert!(!dir.join("Old.zip.tmp").exists());
-        assert!(!dir.join("New.zip.tmp").exists());
-        assert!(dir.join("Theme.zip").exists());
+        assert_eq!(cleanup_partials_older_than(dir, Duration::ZERO), 5);
+        for artifact in [
+            "Old.zip.tmp",
+            "New.zip.tmp",
+            "Theme.zip",
+            "Demo.staging",
+            "Demo.old",
+        ] {
+            assert!(!dir.join(artifact).exists(), "{artifact} must be collected");
+        }
+        assert!(
+            dir.join("Big Sur").join("solar.json").is_file(),
+            "an installed theme is not an artifact"
+        );
     }
 
     #[test]

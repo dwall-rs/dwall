@@ -312,6 +312,15 @@ struct RandomModeState {
 /// chance.
 const RANDOM_REDRAW_AFTER_FAILURES: u32 = 3;
 
+/// Whether a directory name is a leftover of an interrupted download, not a theme.
+///
+/// The settings app collects these on start-up, but the daemon can run without it, and
+/// `<id>.staging` holds a complete extracted tree: without this check it entered the
+/// random pool under that name and was applied as if it were a theme.
+fn is_download_artifact(name: &str) -> bool {
+    name.ends_with(".staging") || name.ends_with(".old")
+}
+
 /// The candidate pool configured for random mode (`None` = every installed theme).
 fn random_pool(config: &Config) -> Option<&Vec<String>> {
     match config.wallpaper_mode() {
@@ -749,6 +758,7 @@ impl DaemonApplication {
                 }
 
                 if let Some(name) = entry.file_name().to_str()
+                    && !is_download_artifact(name)
                     && !themes.iter().any(|existing| existing == name)
                 {
                     themes.push(name.to_string());
@@ -1259,6 +1269,27 @@ mod tests {
 
     /// Fixed mode drops any in-memory random state, so switching back to random draws
     /// afresh rather than reusing a theme chosen for another mode.
+    /// A crash during a download leaves `<id>.staging` / `<id>.old` holding a complete
+    /// theme; they are not installed themes and must not reach the random pool.
+    #[test]
+    fn download_leftovers_are_not_available_themes() {
+        let (config, _config_path, dir) =
+            random_config("artifacts", WallpaperMode::Random { pool: None });
+
+        for leftover in ["Alpha.staging", "Alpha.old"] {
+            let theme = dir.join("themes").join(leftover);
+            std::fs::create_dir_all(&theme).unwrap();
+            std::fs::write(theme.join("solar.json"), "[]").unwrap();
+        }
+
+        let daemon = DaemonApplication::with_config_path(dir.join("config.toml"));
+        let themes = daemon.list_available_themes(&config).unwrap();
+
+        assert_eq!(themes, vec!["Alpha".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn fixed_mode_clears_the_random_state() {
         let mut daemon = DaemonApplication::with_config_path(
