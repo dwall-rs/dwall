@@ -70,7 +70,17 @@ pub fn update_source(
     timezone: Option<&str>,
     network: Option<&dwall::config::Network>,
 ) -> UpdateSource {
-    if network.is_some() {
+    // Only a route that can actually reach GitHub counts. `GitHubMirrorTemplate("")` is
+    // the "mirror selected, nothing typed yet" state the window starts in, and
+    // `MirrorUrlResolver` treats it as no mirror at all; counting it here sent a
+    // Shanghai machine to GitHub — the host the fallback exists to avoid — while the
+    // settings row showed the mirror as selected.
+    let github_route = match network {
+        Some(dwall::config::Network::Socks5 { .. }) => true,
+        Some(dwall::config::Network::GitHubMirrorTemplate(template)) => !template.trim().is_empty(),
+        None => false,
+    };
+    if github_route {
         return UpdateSource::Github;
     }
 
@@ -650,6 +660,18 @@ mod tests {
             update_source(Some(GITCODE_TIMEZONE), Some(&mirror())),
             UpdateSource::Github,
             "a mirror template is the user's own route to GitHub"
+        );
+    }
+
+    /// An empty template is the state the window saves when the mirror row is selected
+    /// but nothing has been typed yet; it must not count as a route to GitHub.
+    #[test]
+    fn a_shanghai_machine_with_an_empty_mirror_still_uses_gitcode() {
+        let empty = dwall::config::Network::GitHubMirrorTemplate("   ".to_string());
+
+        assert_eq!(
+            update_source(Some(GITCODE_TIMEZONE), Some(&empty)),
+            UpdateSource::Gitcode
         );
     }
 
