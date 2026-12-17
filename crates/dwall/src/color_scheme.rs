@@ -379,6 +379,15 @@ pub(crate) struct CachedDaylightState {
     pub(crate) state: DaylightState,
 }
 
+/// How far past a full pause a stored expiry may be before it is read as a clock that
+/// moved backwards.
+///
+/// The settings window can write a pause while a cycle is already running, so that
+/// cycle's (older) timestamp sees the pause up to one cycle-duration further away. No
+/// cycle comes close to five minutes, so this absorbs the race while still catching a
+/// clock that jumped by an hour or a day.
+const PAUSE_CLOCK_SLACK: u64 = 5 * 60;
+
 /// How long a derived value may stay cached before it is recomputed.
 ///
 /// The inputs are checked on every read, so this is only a ceiling for a value whose
@@ -554,6 +563,11 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
     }
 
     /// Whether a pause is in force at `now`, clearing one that has run out.
+    ///
+    /// A pause written by the settings window while this cycle is already running is
+    /// legitimately up to a cycle-duration further away than a full pause, so the bound
+    /// below allows for that instead of reading the fresh pause as a clock that moved
+    /// backwards — which deleted it and resumed switching.
     fn pause_in_force(&self, now_seconds: u64) -> bool {
         let pause = match color_scheme_pause::read_from(&self.state_dir) {
             Ok(pause) => pause,
@@ -573,12 +587,13 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         if pause.is_active(now_seconds) {
             let remaining = pause.remaining(now_seconds);
 
-            // A pause cannot last longer than PAUSE_SECONDS, so a remainder beyond it
-            // means the file was written before the clock moved backwards — a dead CMOS
-            // battery, or a state file copied between profiles. Honouring it switched
-            // automatic light/dark off for the whole offset, days or years, with no log
-            // line and no way for the window to say why.
-            if remaining <= color_scheme_pause::PAUSE_SECONDS {
+            // A pause cannot last longer than PAUSE_SECONDS plus the time this cycle has
+            // already been running, so a remainder beyond that means the file was
+            // written before the clock moved backwards — a dead CMOS battery, or a state
+            // file copied between profiles. Honouring it switched automatic light/dark
+            // off for the whole offset, days or years, with no log line and no way for
+            // the window to say why.
+            if remaining <= color_scheme_pause::PAUSE_SECONDS + PAUSE_CLOCK_SLACK {
                 debug!(
                     remaining_seconds = remaining,
                     cause = ?pause.cause,
@@ -1719,6 +1734,64 @@ mod pause_tests {
             vec![ColorScheme::Dark],
             "the sun takes over again"
         );
+        assert!(color_scheme_pause::read_from(&dir).unwrap().is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The settings window can write a pause while a cycle is doing its monitor work.
+    /// The cycle's timestamp then predates the pause, and judging the pause by it made
+    /// a fresh request look like one written before a backward clock jump — so the
+    /// cycle deleted it and resumed switching.
+    #[test]
+    fn a_pause_written_while_the_cycle_was_running_is_kept() {
+        let dir = scratch("pause_race");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+
+        // The cycle started, then the settings window wrote a pause two minutes later.
+        let cycle_start = night().timestamp();
+        color_scheme_pause::write_to(
+            &dir,
+            &ColorSchemePause::for_seconds(
+                cycle_start + 120,
+                color_scheme_pause::PAUSE_SECONDS,
+                PauseCause::Manual,
+            ),
+        )
+        .unwrap();
+
+        assert!(
+            applier.pause_in_force(cycle_start),
+            "a pause written after the cycle started is still in force"
+        );
+        assert!(
+            color_scheme_pause::read_from(&dir).unwrap().is_some(),
+            "and must not be cleared"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The other half of the same bound: a pause more than a full pause (plus the cycle
+    /// slack) ahead of the clock really was written before the clock moved backwards.
+    #[test]
+    fn a_pause_further_ahead_than_a_pause_can_last_is_cleared() {
+        let dir = scratch("pause_backwards");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+
+        let written_at = night().timestamp();
+        color_scheme_pause::write_to(
+            &dir,
+            &ColorSchemePause::for_seconds(
+                written_at,
+                color_scheme_pause::PAUSE_SECONDS,
+                PauseCause::Manual,
+            ),
+        )
+        .unwrap();
+
+        // The clock now reads an hour before the file was written.
+        assert!(!applier.pause_in_force(written_at - 3_600));
         assert!(color_scheme_pause::read_from(&dir).unwrap().is_none());
 
         let _ = fs::remove_dir_all(&dir);
