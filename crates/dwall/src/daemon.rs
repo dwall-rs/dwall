@@ -1299,10 +1299,7 @@ mod tests {
         let daemon = DaemonApplication::with_config_path(dir.join("config.toml"));
         let themes = daemon.list_available_themes(&config).unwrap();
 
-        assert_eq!(
-            themes,
-            vec!["Alpha".to_string(), "Legacy.old".to_string()]
-        );
+        assert_eq!(themes, vec!["Alpha".to_string(), "Legacy.old".to_string()]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

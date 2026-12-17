@@ -1901,10 +1901,7 @@ mod pause_tests {
 
     impl ColorSchemeProvider for UnreadableScheme {
         fn get_current_scheme(&self) -> DwallResult<ColorScheme> {
-            Err(crate::RegistryError::Query(
-                windows::Win32::Foundation::ERROR_ACCESS_DENIED,
-            )
-            .into())
+            Err(crate::RegistryError::Query(windows::Win32::Foundation::ERROR_ACCESS_DENIED).into())
         }
 
         fn set_color_scheme(&self, _scheme: ColorScheme) -> DwallResult<()> {
