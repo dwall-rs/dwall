@@ -571,12 +571,26 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         };
 
         if pause.is_active(now_seconds) {
-            debug!(
-                remaining_seconds = pause.remaining(now_seconds),
-                cause = ?pause.cause,
-                "Automatic colour switching is paused"
+            let remaining = pause.remaining(now_seconds);
+
+            // A pause cannot last longer than PAUSE_SECONDS, so a remainder beyond it
+            // means the file was written before the clock moved backwards — a dead CMOS
+            // battery, or a state file copied between profiles. Honouring it switched
+            // automatic light/dark off for the whole offset, days or years, with no log
+            // line and no way for the window to say why.
+            if remaining <= color_scheme_pause::PAUSE_SECONDS {
+                debug!(
+                    remaining_seconds = remaining,
+                    cause = ?pause.cause,
+                    "Automatic colour switching is paused"
+                );
+                return true;
+            }
+
+            warn!(
+                remaining_seconds = remaining,
+                "Ignoring a colour-scheme pause further in the future than a pause can last"
             );
-            return true;
         }
 
         // The truce is over, and forgetting it matters twice over: an uncleared pause
@@ -1679,6 +1693,37 @@ mod pause_tests {
     /// A theme changed *during* a pause is exactly what the pause was for: when it
     /// expires, that choice must not be read as a fresh manual change that starts
     /// another hour.
+    /// A clock that jumped backwards leaves the stored `until` weeks away; a pause can
+    /// never last longer than an hour, so the file must not switch automatic switching
+    /// off until the clock catches up.
+    #[test]
+    fn a_pause_from_a_clock_that_moved_backwards_is_expired() {
+        let dir = scratch("backwards");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+        pause_for(&dir, PauseCause::Manual, 3_600);
+
+        let thirty_days_earlier = OffsetDateTime::new(
+            2026,
+            Month::November,
+            21,
+            23,
+            0,
+            0,
+            "+00:00".parse().unwrap(),
+        )
+        .unwrap();
+        run(&applier, &thirty_days_earlier);
+
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark],
+            "the sun takes over again"
+        );
+        assert!(color_scheme_pause::read_from(&dir).unwrap().is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_change_during_the_pause_does_not_extend_it() {
         let dir = scratch("extend");
