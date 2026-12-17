@@ -151,7 +151,9 @@ describe("download store: failures", () => {
    */
   test("a second download is refused while one is in flight", async () => {
     mocks.onThemeDownloadProgress.mockResolvedValue(vi.fn());
-    mocks.downloadThemeAndExtract.mockImplementation(() => new Promise(() => {}));
+    mocks.downloadThemeAndExtract.mockImplementation(
+      () => new Promise(() => {}),
+    );
 
     const store = await freshStore();
     void store.downloadTheme("Big Sur");
