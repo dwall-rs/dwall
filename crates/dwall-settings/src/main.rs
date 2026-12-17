@@ -76,7 +76,6 @@ fn main() -> DwallSettingsResult<()> {
             commands::system::request_location_permission,
             commands::window::open_dir,
             commands::window::open_url,
-            commands::window::open_config_dir,
             commands::window::open_log_dir,
             commands::window::set_titlebar_color_mode,
             commands::system::move_directory_cmd,
