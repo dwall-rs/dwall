@@ -214,7 +214,62 @@ describe("settings store: the draft", () => {
     store.setPositionType("AUTOMATIC");
     expect(store.settingsStore.config?.position_source).toEqual({
       type: "AUTOMATIC",
-      cache_minutes: 120,
+      // The configured window is kept: only a machine that had never been on
+      // automatic gets the two-hour default.
+      cache_minutes: 30,
+    });
+  });
+
+  test("switching the position source and back keeps the manual coordinates", async () => {
+    const store = await loadedStore(
+      config({
+        position_source: {
+          type: "MANUAL",
+          latitude: 51.5,
+          longitude: -0.12,
+          altitude: 30,
+        },
+      }),
+    );
+
+    store.setPositionType("AUTOMATIC");
+    store.setPositionType("MANUAL");
+
+    // Regression: rebuilding the MANUAL variant seeded 0/0/875, and the next
+    // whole-draft save committed the placeholder over the user's coordinates.
+    expect(store.settingsStore.config?.position_source).toEqual({
+      type: "MANUAL",
+      latitude: 51.5,
+      longitude: -0.12,
+      altitude: 30,
+    });
+  });
+
+  test("a reload drops a memory that no longer matches the file", async () => {
+    mocks.readConfigFile.mockResolvedValue(
+      config({
+        position_source: {
+          type: "MANUAL",
+          latitude: 51.5,
+          longitude: -0.12,
+          altitude: 30,
+        },
+      }),
+    );
+
+    const store = await freshStore();
+    await store.load();
+    store.setPositionType("AUTOMATIC");
+
+    mocks.readConfigFile.mockResolvedValue(config());
+    await store.load();
+    store.setPositionType("MANUAL");
+
+    expect(store.settingsStore.config?.position_source).toEqual({
+      type: "MANUAL",
+      latitude: 0,
+      longitude: 0,
+      altitude: 875,
     });
   });
 
