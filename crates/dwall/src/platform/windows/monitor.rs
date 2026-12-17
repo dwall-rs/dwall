@@ -116,7 +116,10 @@ fn query_target_name(
         // The function returns the failure code directly; `GetLastError` is not part
         // of its contract (`Error::from_win32` was also renamed to `from_thread` in
         // the windows 0.62 line).
-        let win_error = WindowsError::from_hresult(HRESULT::from_nt(result));
+        // `DisplayConfigGetDeviceInfo` returns a Win32 error code, not an NTSTATUS:
+        // `from_nt` returns a non-negative value unchanged, so `ERROR_ACCESS_DENIED` (5)
+        // became an HRESULT with severity 0 and the log read like a success code.
+        let win_error = WindowsError::from_hresult(HRESULT::from_win32(result as u32));
         error!(error = ?win_error, "Failed to get target name, error code: {}", result);
         return Err(DisplayError::GetTargetName(win_error).into());
     }
