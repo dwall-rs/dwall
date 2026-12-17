@@ -294,6 +294,17 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
             parse_error
         })?;
 
+    // The manifest path rejects a theme with no frames (`NoSolarFrames`); this path
+    // accepted an empty array, so a theme whose `solar.json` was `[]` passed
+    // validation and then failed every cycle with "expected 0, found 0".
+    if solar_angles.is_empty() {
+        error!(
+            solar_config_path = %solar_config_path.display(),
+            "Solar configuration declares no frames"
+        );
+        return Err(ThemeError::NoSolarFrames.into());
+    }
+
     debug!(
         solar_angles_count = solar_angles.len(),
         "Successfully loaded solar configuration"
@@ -861,6 +872,27 @@ mode = "native"
 
     /// Real themes reuse one image for several sun positions, so a repeated frame
     /// index is not a defect.
+    /// The manifest path has rejected an empty frame list all along; the legacy
+    /// `solar.json` path accepted `[]`, so such a theme installed cleanly and then
+    /// failed every cycle in the daemon.
+    #[test]
+    fn validator_rejects_an_empty_solar_json() {
+        let dir = scratch("validator_empty_array");
+        let theme_dir = dir.join("EmptyArray");
+        fs::create_dir_all(theme_dir.join("jpg")).unwrap();
+        fs::write(theme_dir.join("solar.json"), "[]").unwrap();
+
+        let error = ThemeValidator::validate(&dir, "EmptyArray", false, &ImageFormat::Jpeg)
+            .expect_err("an empty frame list is not a theme");
+
+        assert!(
+            error.to_string().contains("no solar frames"),
+            "the error has to name the empty frame list: {error}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn validator_accepts_a_theme_with_repeated_frame_indices() {
         let dir = scratch("validator_repeated");
