@@ -1,11 +1,11 @@
 //! Windows implementation of [`ColorSchemeProvider`].
 
-use windows::core::w;
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD},
     UI::WindowsAndMessaging::{HWND_BROADCAST, SendNotifyMessageW, WM_SETTINGCHANGE},
 };
+use windows::core::w;
 
 use crate::{
     DwallResult,
