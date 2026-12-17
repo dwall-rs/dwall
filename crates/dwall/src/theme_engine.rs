@@ -494,6 +494,10 @@ where
     /// search evaluates the output a few thousand times — once per 30 seconds of the
     /// horizon. Doing that inside the probe made one schedule several thousand trips to
     /// the filesystem for an answer that cannot change between two probe instants.
+    ///
+    /// The result may be empty: a configuration that names no wallpaper still has the
+    /// light/dark switch to schedule, and answering `None` there dropped it back to the
+    /// configured interval.
     fn resolve_probe_targets(&self) -> Option<Vec<Rc<ThemeData>>> {
         let monitors = match self.monitor_provider.get_monitors() {
             Ok(monitors) => monitors,
@@ -531,10 +535,6 @@ where
                     }
                 })
                 .collect();
-
-        if targets.is_empty() {
-            return None;
-        }
 
         Some(targets)
     }
@@ -1884,6 +1884,30 @@ azimuth = 0.0
     /// theme means canonicalizing a directory and stat-ing the manifest: inside the
     /// search that was a few thousand filesystem round trips for an answer that cannot
     /// change between two instants. One resolution per monitor is the contract.
+    /// The light/dark switch is part of the schedule even when no monitor is configured
+    /// for a wallpaper — a fresh install, or the moment before a theme is applied. An
+    /// empty target list used to answer "nothing to schedule", so the switch waited for
+    /// the configured interval, up to an hour.
+    #[test]
+    fn the_scheme_is_scheduled_without_any_wallpaper() {
+        let fixture = Fixture::new("schedule_no_wallpaper", &["MON-A"], individual(&[]), &[]);
+        let engine = fixture.engine();
+        let now = summer_noon();
+
+        engine
+            .process_theme_cycle_at(&fixture.position, &now)
+            .unwrap();
+
+        assert!(
+            engine
+                .next_event_within(&now, Duration::from_secs(12 * 3600))
+                .is_some(),
+            "the light/dark switch is still due within twelve hours"
+        );
+
+        fixture.cleanup();
+    }
+
     /// A monitor whose theme directory was removed must not take the schedule down
     /// with it: the readable monitor still has frame changes worth waking for.
     #[test]
