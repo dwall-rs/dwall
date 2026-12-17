@@ -34,6 +34,14 @@ impl MirrorUrlResolver {
                 let owner = parts[0];
                 let repo = parts[1];
 
+                // A template that cannot express the asset is a configured mirror that
+                // silently sends every download to the host it was meant to avoid. The
+                // warning is once per process: it fires per download otherwise.
+                if !template_serves_release_assets(template) {
+                    warn_unusable_template(template);
+                    return github_url.to_owned();
+                }
+
                 if parts.len() >= 6 && parts[2] == "releases" && parts[3] == "download" {
                     let version = parts[4];
                     let asset = parts[5..].join("/");
@@ -106,6 +114,25 @@ impl MirrorUrlResolver {
 
         format!("{base}{raw_path}")
     }
+}
+
+/// Whether a template can build a release-asset URL (owner, repo and asset).
+fn template_serves_release_assets(template: &str) -> bool {
+    template_has_placeholders(template) && template.contains("<asset>")
+}
+
+/// Warns once that the configured mirror cannot serve a release asset.
+///
+/// The host alone is logged: a private mirror template can embed a token in the path.
+fn warn_unusable_template(template: &str) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+
+    WARNED.call_once(|| {
+        warn!(
+            host = %template.split('/').nth(2).unwrap_or("<unparsed>"),
+            "The mirror template cannot express a release asset; downloads stay on GitHub"
+        );
+    });
 }
 
 /// Whether the template carries the placeholders needed to build a real URL.
