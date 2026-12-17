@@ -39,9 +39,12 @@ fn command_matches(command: &str, executable: &Path) -> bool {
     let command = command.trim();
     let expected = executable.to_string_lossy();
 
-    command == expected
-        || command == command_line(executable)
-        || command == expected.trim_matches('"')
+    // Windows resolves these paths case-insensitively, and a value written by an older
+    // installer (or a folder the user renamed with different casing) still names the
+    // same file: a byte comparison reported a working registration as "not installed"
+    // and rewrote it on every visit to the settings page.
+    command.eq_ignore_ascii_case(&expected)
+        || command.eq_ignore_ascii_case(&command_line(executable))
 }
 
 /// The command line currently registered, if any.
@@ -137,6 +140,17 @@ mod tests {
         assert!(command_matches(r#""C:\Dwall\dwall.exe""#, &executable));
         assert!(command_matches(r"C:\Dwall\dwall.exe", &executable));
         assert!(command_matches(r#"  "C:\Dwall\dwall.exe"  "#, &executable));
+    }
+
+    /// The registry is compared as a Windows path, not as a byte string.
+    #[test]
+    fn matching_ignores_the_case_of_the_stored_path() {
+        let executable = PathBuf::from(r"C:\Program Files\Dwall\dwall.exe");
+
+        assert!(command_matches(
+            r#""c:\program files\dwall\DWALL.EXE""#,
+            &executable
+        ));
     }
 
     #[test]
