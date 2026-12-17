@@ -1,5 +1,6 @@
 //! Windows implementation of [`ColorSchemeProvider`].
 
+use windows::core::w;
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD},
@@ -10,7 +11,6 @@ use crate::{
     DwallResult,
     color_scheme::{ColorScheme, ColorSchemeProvider},
     platform::RegistryKey,
-    utils::WideStringExt,
 };
 
 /// Color scheme manager for Windows system theme management
@@ -149,14 +149,19 @@ fn verify_theme_change(expected: ColorScheme) -> DwallResult<bool> {
 fn notify_theme_change() -> DwallResult<()> {
     trace!("Broadcasting theme change notifications");
 
-    let lparam = Vec::from_str("ImmersiveColorSet");
+    // `SendNotifyMessageW` returns as soon as it has posted the message to the other
+    // threads, and the broadcast reaches every top-level window; the `lParam` therefore
+    // has to outlive the call. A stack `Vec<u16>` did not: receivers read the string
+    // after it had been freed. The macro yields a static, NUL-terminated literal, which
+    // is what the canonical examples pass.
+    let theme_changed = w!("ImmersiveColorSet");
 
     unsafe {
         SendNotifyMessageW(
             HWND_BROADCAST,
             WM_SETTINGCHANGE,
             WPARAM(0),
-            LPARAM(lparam.as_ptr() as isize),
+            LPARAM(theme_changed.as_ptr() as isize),
         )?;
     }
 
