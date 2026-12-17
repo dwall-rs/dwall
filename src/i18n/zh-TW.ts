@@ -6,6 +6,7 @@ export const dict: RawDictionary = {
     operationFailed: "操作失敗",
     cancel: "取消",
     done: "完成",
+    close: "關閉",
   },
 
   app: {
