@@ -260,7 +260,12 @@ impl ThemeDownloader {
                 // would abort on its first chunk and the wait would be pointless.
                 Err(e) if !is_retryable(&e) => return Err(e),
                 Err(e) if attempt < MAX_RETRIES - 1 => {
-                    warn!(error = %e, "Download failed, will retry");
+                    // Redacted: reqwest's Display appends the request URL, and a
+                    // private mirror template can carry a token in it.
+                    warn!(
+                        error = %crate::error::redact_urls(&e.to_string()),
+                        "Download failed, will retry"
+                    );
                 }
                 Err(e) => return Err(e),
             }
