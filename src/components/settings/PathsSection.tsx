@@ -93,7 +93,7 @@ export function PathsSection() {
                 variant="outline"
                 size="sm"
                 class="shadow-[inset_0_0_0_1px_var(--border-2)]"
-                disabled={settingsStore.saving}
+                disabled={settingsStore.saving || settingsStore.movingDirectory}
                 onClick={() => void chooseDir()}
               >
                 <FolderOpen class="size-3.5" />

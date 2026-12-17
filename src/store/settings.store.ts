@@ -39,6 +39,15 @@ interface SettingsState {
   config: Config | null;
   saved: Config | null;
   saving: boolean;
+  /**
+   * Whether a theme-directory move is in flight.
+   *
+   * Separate from `saving`: the move copies the whole theme tree, and a second one
+   * started before it finishes copies from the same source again — the first removes
+   * the source, the second fails after its copy is already in place, leaving a
+   * duplicate tree and a rolled-back configuration.
+   */
+  movingDirectory: boolean;
 }
 
 const [settingsStore, setSettingsStore] = createStore<SettingsState>({
@@ -48,6 +57,7 @@ const [settingsStore, setSettingsStore] = createStore<SettingsState>({
   config: null,
   saved: null,
   saving: false,
+  movingDirectory: false,
 });
 
 /**
@@ -184,7 +194,8 @@ const setPositionType = (t: PositionSource["type"]) => {
     t === "AUTOMATIC"
       ? {
           type: "AUTOMATIC",
-          cache_minutes: lastAutomatic?.cache_minutes ?? AUTOMATIC_CACHE_MINUTES,
+          cache_minutes:
+            lastAutomatic?.cache_minutes ?? AUTOMATIC_CACHE_MINUTES,
         }
       : {
           ...(lastManual ?? { latitude: 0, longitude: 0, altitude: 875 }),
@@ -413,11 +424,8 @@ const discard = () =>
     s.saved ? { config: snapshot(s.saved), saveError: null } : {},
   );
 
-/** Move the themes directory to `dir` (when it changed) and persist the config. */
-const changeThemesDirectory = async (dir: string) => {
-  const current = settingsStore.config?.themes_directory;
-  if (!current || current === dir) return;
-
+/** Moves an already-resolved directory and persists the configuration. */
+const moveThemesDirectoryNow = async (current: string, dir: string) => {
   try {
     await moveDirectory(current, dir);
   } catch (e) {
@@ -469,6 +477,29 @@ const changeThemesDirectory = async (dir: string) => {
       log.error("Failed to move the themes directory back", e);
       toast.error(t("common.operationFailed"), { description: String(e) });
     }
+  }
+};
+
+/**
+ * Move the themes directory to `dir` (when it changed) and persist the config.
+ *
+ * One move at a time: the copy takes as long as the theme tree is large, and a second
+ * move started meanwhile reads the same source (the patch happens only after the first
+ * finishes). The first then removes that source, the second fails after its own copy is
+ * already in place, and the window is left with a duplicate tree and a rollback that
+ * cannot succeed.
+ */
+const changeThemesDirectory = async (dir: string) => {
+  if (settingsStore.movingDirectory) return;
+
+  const current = settingsStore.config?.themes_directory;
+  if (!current || current === dir) return;
+
+  setSettingsStore("movingDirectory", true);
+  try {
+    await moveThemesDirectoryNow(current, dir);
+  } finally {
+    setSettingsStore("movingDirectory", false);
   }
 };
 

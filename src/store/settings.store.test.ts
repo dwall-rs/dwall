@@ -608,6 +608,40 @@ describe("settings store: moving the themes directory", () => {
     expect(store.isConfigDirty(store.settingsStore)).toBe(true);
   });
 
+  /**
+   * Two moves copy from the same source: the first removes it, the second fails after
+   * its copy is already in place, and the rollback cannot succeed either.
+   */
+  test("a second move is refused while the first is still running", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    let release: (() => void) | undefined;
+    mocks.moveDirectory.mockReturnValue(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    mocks.writeConfigFile.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.load();
+
+    const first = store.changeThemesDirectory("D:\\themes");
+    expect(store.settingsStore.movingDirectory).toBe(true);
+
+    await store.changeThemesDirectory("E:\\themes");
+    expect(mocks.moveDirectory).toHaveBeenCalledTimes(1);
+
+    release?.();
+    await first;
+
+    expect(mocks.moveDirectory).toHaveBeenCalledTimes(1);
+    expect(mocks.moveDirectory).toHaveBeenCalledWith(
+      "C:\\Users\\test\\AppData\\Roaming\\dwall\\themes",
+      "D:\\themes",
+    );
+    expect(store.settingsStore.movingDirectory).toBe(false);
+  });
+
   test("a failed save moves the themes directory back", async () => {
     mocks.readConfigFile.mockResolvedValue(config());
     mocks.moveDirectory.mockResolvedValue(undefined);
