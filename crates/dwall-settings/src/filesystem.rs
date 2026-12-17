@@ -104,6 +104,31 @@ pub fn validate_theme_roots(config: &dwall::Config) -> DwallSettingsResult<()> {
     Ok(())
 }
 
+/// Validates every theme id the configuration names.
+///
+/// The ids inside `wallpaper_mode` are joined onto the two roots by the daemon. The
+/// commands that persist a renderer-supplied configuration validated the roots but
+/// copied the ids through untouched, so an id with a traversal component or a
+/// separator reached `themes_directory.join(id)` and resolved outside it — the same
+/// escape `validate_theme_id` refuses on every command that takes an id directly.
+pub fn validate_theme_ids(config: &dwall::Config) -> DwallSettingsResult<()> {
+    if let dwall::config::WallpaperMode::Fixed {
+        monitor_specific_wallpapers,
+    } = config.wallpaper_mode()
+    {
+        match monitor_specific_wallpapers {
+            dwall::config::MonitorSpecificWallpapers::All(theme_id) => validate_theme_id(theme_id)?,
+            dwall::config::MonitorSpecificWallpapers::Individual(monitors) => {
+                for theme_id in monitors.values() {
+                    validate_theme_id(theme_id)?;
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
 // ── Generic operations ──────────────────────────────────────────────────────
 
 /// Creates directories if they don't exist
@@ -464,6 +489,56 @@ mod tests {
         let (themes, _) = absolute_pair();
 
         assert!(validate_theme_roots(&config_with_roots(&themes, "customize")).is_err());
+    }
+
+    fn config_with_mode(themes: &str, customized: &str, mode: &str) -> dwall::Config {
+        let json = format!(
+            r#"{{"themes_directory":{},"customized_themes_directory":{},"wallpaper_mode":{mode}}}"#,
+            serde_json::to_string(themes).unwrap(),
+            serde_json::to_string(customized).unwrap(),
+        );
+
+        serde_json::from_str(&json).unwrap()
+    }
+
+    /// The ids inside the mode are paths the daemon builds; a traversal component is
+    /// the same escape `validate_theme_id` refuses on the download path.
+    #[test]
+    fn validate_theme_ids_refuses_an_id_that_escapes_the_root() {
+        let (themes, customized) = absolute_pair();
+
+        for mode in [
+            r#"{"mode":"fixed","monitor_specific_wallpapers":"../escape"}"#,
+            r#"{"mode":"fixed","monitor_specific_wallpapers":{"MON-A":"..\\escape"}}"#,
+            r#"{"mode":"fixed","monitor_specific_wallpapers":"C:\\Windows"}"#,
+        ] {
+            assert!(
+                validate_theme_ids(&config_with_mode(&themes, &customized, mode)).is_err(),
+                "the mode {mode} names an id outside the roots"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_theme_ids_accepts_theme_directory_names() {
+        let (themes, customized) = absolute_pair();
+
+        assert!(
+            validate_theme_ids(&config_with_mode(
+                &themes,
+                &customized,
+                r#"{"mode":"fixed","monitor_specific_wallpapers":{"MON-A":"Big Sur"}}"#
+            ))
+            .is_ok()
+        );
+        assert!(
+            validate_theme_ids(&config_with_mode(
+                &themes,
+                &customized,
+                r#"{"mode":"random","pool":["Big Sur"]}"#
+            ))
+            .is_ok()
+        );
     }
 
     #[test]

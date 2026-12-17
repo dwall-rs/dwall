@@ -4,7 +4,7 @@ use dwall::config::{ConfigReader, ConfigWriter};
 use tauri::State;
 
 use crate::error::DwallSettingsResult;
-use crate::filesystem::validate_theme_roots;
+use crate::filesystem::{validate_theme_ids, validate_theme_roots};
 use crate::theme::downloader::ThemeDownloader;
 use crate::thumbnail::ThumbnailCache;
 
@@ -25,6 +25,7 @@ pub async fn write_config_file(
     // renderer sent before persisting it.
     config.validate()?;
     validate_theme_roots(&config)?;
+    validate_theme_ids(&config)?;
 
     // Not the whole configuration: it carries the user's coordinates, the proxy
     // address and the profile directory names.
