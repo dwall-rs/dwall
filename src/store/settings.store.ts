@@ -79,6 +79,11 @@ const load = async () => {
 
   try {
     const cfg = await readConfigFile();
+    // The file is the truth for this window: a value remembered from a previous
+    // configuration (a retry after an error, a reload) must not resurface.
+    lastManual = null;
+    lastAutomatic = null;
+    rememberPositionSource(cfg.position_source);
     setSettingsStore((prev) => ({
       ...prev,
       config: cfg,
@@ -148,22 +153,46 @@ export const normalizeDecimal = (
 /// 48, and a laptop that changed city is still corrected a few times a day.
 const AUTOMATIC_CACHE_MINUTES = 120;
 
+/**
+ * The last seen value of each `position_source` variant.
+ *
+ * The field is a tagged union, so the configuration file can only ever hold one of
+ * the two. Rebuilding the target variant from scratch therefore discarded the values
+ * that were not in the file — the manual coordinates, or the chosen refresh window —
+ * the moment the switch was flipped. The coordinates were then unrecoverable: switching
+ * back seeded 0/0, and the next whole-draft save (a row's save button, Ctrl+S, any
+ * toggle that calls `ok()`) committed them.
+ */
+let lastManual: PositionSourceManual | null = null;
+let lastAutomatic: Extract<PositionSource, { type: "AUTOMATIC" }> | null = null;
+
+const rememberPositionSource = (source: PositionSource) => {
+  if (source.type === "MANUAL") {
+    lastManual = { ...source };
+  } else {
+    lastAutomatic = { ...source };
+  }
+};
+
 const setPositionType = (t: PositionSource["type"]) => {
-  if (!settingsStore.config) return;
+  const config = settingsStore.config;
+  if (!config) return;
+
+  rememberPositionSource(config.position_source);
+
+  const positionSource: PositionSource =
+    t === "AUTOMATIC"
+      ? {
+          type: "AUTOMATIC",
+          cache_minutes: lastAutomatic?.cache_minutes ?? AUTOMATIC_CACHE_MINUTES,
+        }
+      : {
+          ...(lastManual ?? { latitude: 0, longitude: 0, altitude: 875 }),
+          type: "MANUAL",
+        };
 
   setSettingsStore("config", (prev) =>
-    prev
-      ? {
-          ...prev,
-          position_source:
-            t === "AUTOMATIC"
-              ? {
-                  type: "AUTOMATIC",
-                  cache_minutes: AUTOMATIC_CACHE_MINUTES,
-                }
-              : { type: "MANUAL", latitude: 0, longitude: 0, altitude: 875 },
-        }
-      : prev,
+    prev ? { ...prev, position_source: positionSource } : prev,
   );
 };
 
