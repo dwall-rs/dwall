@@ -52,10 +52,15 @@ const ACCESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Converts a [`Duration`] into a WinRT `TimeSpan` (100-nanosecond ticks).
 fn time_span(duration: Duration) -> TimeSpan {
+    // The cast saturates first: `as i64` wraps, so a duration above `i64::MAX` seconds
+    // produced a negative Timespan and WinRT rejected it with E_INVALIDARG — an
+    // overflow reported as an unrelated platform failure.
+    let seconds = i64::try_from(duration.as_secs()).unwrap_or(i64::MAX);
+
     TimeSpan {
         // Saturating: a Duration can name more seconds than a TimeSpan holds, and this
         // process aborts on a panic, so an overflow here must not be one.
-        Duration: (duration.as_secs() as i64).saturating_mul(10_000_000),
+        Duration: seconds.saturating_mul(10_000_000),
     }
 }
 
@@ -241,5 +246,8 @@ mod tests {
             time_span(Duration::from_secs(i64::MAX as u64)).Duration,
             i64::MAX
         );
+        // The cast has to saturate before the multiplication: `as i64` wraps, and the
+        // resulting negative Timespan is rejected by WinRT rather than waited on.
+        assert_eq!(time_span(Duration::MAX).Duration, i64::MAX);
     }
 }
