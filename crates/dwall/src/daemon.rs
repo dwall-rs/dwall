@@ -722,8 +722,20 @@ impl DaemonApplication {
             config.themes_directory(),
             config.customized_themes_directory(),
         ] {
-            let Ok(entries) = std::fs::read_dir(directory) else {
-                continue;
+            // A missing root is normal on a fresh install; anything else is not, and
+            // the caller's "no themes available" warning names neither the directory
+            // nor the reason.
+            let entries = match std::fs::read_dir(directory) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    warn!(
+                        directory = %directory.display(),
+                        error = %e,
+                        "Failed to list a themes directory"
+                    );
+                    continue;
+                }
             };
 
             for entry in entries.flatten() {
