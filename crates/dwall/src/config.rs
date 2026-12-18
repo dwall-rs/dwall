@@ -805,14 +805,24 @@ pub(crate) fn temporary_path(path: &Path) -> PathBuf {
 pub(crate) fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let temp_path = temporary_path(path);
 
-    let mut file = fs::File::create(&temp_path)?;
-    file.write_all(contents)?;
-    // The rename is only atomic with respect to the directory entry; without the
-    // sync a power loss can leave the new name pointing at unwritten blocks.
-    file.sync_all()?;
-    drop(file);
+    // Every step before the rename can fail (a full disk, a quota, an ACL that forbids
+    // `sync_all`), and each of those used to return early and leave the temporary file
+    // behind. The name is unique per attempt, so a caller that retries — the daemon
+    // retries a failing read every five seconds, and both binaries write these files —
+    // added another orphan each time, consuming the very space whose absence caused
+    // the failure.
+    let write = || -> std::io::Result<()> {
+        let mut file = fs::File::create(&temp_path)?;
+        file.write_all(contents)?;
+        // The rename is only atomic with respect to the directory entry; without the
+        // sync a power loss can leave the new name pointing at unwritten blocks.
+        file.sync_all()?;
+        drop(file);
 
-    if let Err(e) = fs::rename(&temp_path, path) {
+        fs::rename(&temp_path, path)
+    };
+
+    if let Err(e) = write() {
         let _ = fs::remove_file(&temp_path);
         return Err(e);
     }
@@ -931,6 +941,34 @@ mod tests {
     }
 
     // ── Integration tests for serialization/deserialization ────────────────────
+
+    /// A failed write must not leave `config.toml.<pid>.<seq>.tmp` behind: the name is
+    /// unique per attempt, so a caller that retries adds one orphan per attempt.
+    #[test]
+    fn a_failed_atomic_write_leaves_no_temporary_file() {
+        let dir = std::env::temp_dir().join("dwall_config_atomic_failure");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+
+        // A directory at the destination makes the rename fail after the temporary
+        // file has been written and synced.
+        fs::create_dir_all(&path).unwrap();
+
+        assert!(write_atomically(&path, b"interval = 45").is_err());
+
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "the temporary file has to be removed: {leftovers:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn write_atomically_replaces_existing_file() {

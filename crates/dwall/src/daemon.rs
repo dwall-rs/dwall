@@ -312,6 +312,15 @@ struct RandomModeState {
 /// chance.
 const RANDOM_REDRAW_AFTER_FAILURES: u32 = 3;
 
+/// Whether a directory name is a leftover of an interrupted download, not a theme.
+///
+/// The settings app collects these on start-up, but the daemon can run without it, and
+/// `<id>.staging` holds a complete extracted tree: without this check it entered the
+/// random pool under that name and was applied as if it were a theme.
+fn is_download_artifact(name: &str) -> bool {
+    name.ends_with(".staging") || name.ends_with(".old")
+}
+
 /// The candidate pool configured for random mode (`None` = every installed theme).
 fn random_pool(config: &Config) -> Option<&Vec<String>> {
     match config.wallpaper_mode() {
@@ -461,15 +470,25 @@ impl DaemonApplication {
     }
 
     /// Reads the configuration, creating a documented default file on first run.
-    fn load_config(&self) -> DwallResult<Config> {
-        let path = self.config_watcher.config_path();
+    fn load_config(&mut self) -> DwallResult<Config> {
+        let path = self.config_watcher.config_path().to_path_buf();
 
         if !path.exists() {
-            match ConfigWriter.write_default(path) {
-                Ok(()) => info!(
-                    path = %path.display(),
-                    "Created a default configuration file"
-                ),
+            match ConfigWriter.write_default(&path) {
+                Ok(()) => {
+                    info!(
+                        path = %path.display(),
+                        "Created a default configuration file"
+                    );
+
+                    // The baseline was taken before this write, so without re-stamping
+                    // the loop sees the daemon's own file as a change: it reloads at
+                    // once, builds a second engine (COM wallpaper manager, monitor
+                    // enumeration) and logs a change nobody made.
+                    if let Err(e) = self.config_watcher.update_stamp() {
+                        warn!(error = %e, "Failed to record the configuration file stamp");
+                    }
+                }
                 Err(e) => warn!(
                     error = %e,
                     path = %path.display(),
@@ -478,7 +497,7 @@ impl DaemonApplication {
             }
         }
 
-        ConfigReader::read_from_path(path)
+        ConfigReader::read_from_path(&path)
     }
 
     /// Applies the mode-specific preparation before a cycle.
@@ -708,12 +727,32 @@ impl DaemonApplication {
     fn list_available_themes(&self, config: &Config) -> DwallResult<Vec<String>> {
         let mut themes: Vec<String> = Vec::new();
 
-        for directory in [
+        // Only the downloads live under `themes_directory`. A custom theme's directory
+        // name is its id, so it may legitimately end in `.old` or `.staging`; the
+        // artifact filter below therefore applies to the first root alone.
+        for (index, directory) in [
             config.themes_directory(),
             config.customized_themes_directory(),
-        ] {
-            let Ok(entries) = std::fs::read_dir(directory) else {
-                continue;
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let is_download_root = index == 0;
+
+            // A missing root is normal on a fresh install; anything else is not, and
+            // the caller's "no themes available" warning names neither the directory
+            // nor the reason.
+            let entries = match std::fs::read_dir(directory) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    warn!(
+                        directory = %directory.display(),
+                        error = %e,
+                        "Failed to list a themes directory"
+                    );
+                    continue;
+                }
             };
 
             for entry in entries.flatten() {
@@ -727,6 +766,7 @@ impl DaemonApplication {
                 }
 
                 if let Some(name) = entry.file_name().to_str()
+                    && !(is_download_root && is_download_artifact(name))
                     && !themes.iter().any(|existing| existing == name)
                 {
                     themes.push(name.to_string());
@@ -897,6 +937,30 @@ impl Default for DaemonApplication {
 mod tests {
     use super::*;
     use crate::solar::GeolocationAccessError;
+
+    /// Creating the default file must not look like an external edit. The baseline in
+    /// `run` is taken before the first load, so the write it performs was detected as a
+    /// change and cost a second engine build plus a misleading log line.
+    #[test]
+    fn creating_the_default_configuration_is_not_a_change() {
+        let dir = std::env::temp_dir().join("dwall_daemon_first_run_stamp");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.toml");
+
+        let mut daemon = DaemonApplication::with_config_path(config_path.clone());
+        daemon.config_watcher.update_stamp().unwrap();
+
+        daemon.load_config().unwrap();
+
+        assert!(config_path.is_file(), "the default file was written");
+        assert!(
+            !daemon.config_watcher.has_changed().unwrap(),
+            "the daemon's own default file is not an external change"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn repeated_config_read_failures_are_reported_at_most_every_five_minutes() {
@@ -1213,6 +1277,33 @@ mod tests {
 
     /// Fixed mode drops any in-memory random state, so switching back to random draws
     /// afresh rather than reusing a theme chosen for another mode.
+    /// A crash during a download leaves `<id>.staging` / `<id>.old` holding a complete
+    /// theme; they are not installed themes and must not reach the random pool.
+    #[test]
+    fn download_leftovers_are_not_available_themes() {
+        let (config, _config_path, dir) =
+            random_config("artifacts", WallpaperMode::Random { pool: None });
+
+        for leftover in ["Alpha.staging", "Alpha.old"] {
+            let theme = dir.join("themes").join(leftover);
+            std::fs::create_dir_all(&theme).unwrap();
+            std::fs::write(theme.join("solar.json"), "[]").unwrap();
+        }
+
+        // A custom theme's directory name is its id, so this one is legitimate even
+        // though it ends in an artifact suffix.
+        let custom = dir.join("customized").join("Legacy.old");
+        std::fs::create_dir_all(&custom).unwrap();
+        std::fs::write(custom.join("solar.json"), "[]").unwrap();
+
+        let daemon = DaemonApplication::with_config_path(dir.join("config.toml"));
+        let themes = daemon.list_available_themes(&config).unwrap();
+
+        assert_eq!(themes, vec!["Alpha".to_string(), "Legacy.old".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn fixed_mode_clears_the_random_state() {
         let mut daemon = DaemonApplication::with_config_path(

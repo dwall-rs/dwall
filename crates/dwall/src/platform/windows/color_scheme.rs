@@ -1,16 +1,18 @@
 //! Windows implementation of [`ColorSchemeProvider`].
 
 use windows::Win32::{
-    Foundation::{LPARAM, WPARAM},
+    Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM},
     System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD},
-    UI::WindowsAndMessaging::{HWND_BROADCAST, SendNotifyMessageW, WM_SETTINGCHANGE},
+    UI::WindowsAndMessaging::{
+        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+    },
 };
+use windows::core::w;
 
 use crate::{
     DwallResult,
     color_scheme::{ColorScheme, ColorSchemeProvider},
-    platform::RegistryKey,
-    utils::WideStringExt,
+    platform::{RegistryError, RegistryKey},
 };
 
 /// Color scheme manager for Windows system theme management
@@ -39,7 +41,7 @@ impl ColorSchemeScheduler {
         &self,
         registry_key: &RegistryKey,
         value_name: &str,
-    ) -> DwallResult<ColorScheme> {
+    ) -> Result<ColorScheme, RegistryError> {
         let mut data: u32 = 0;
         let mut data_size = std::mem::size_of_val(&data) as u32;
         let mut data_type = REG_DWORD;
@@ -66,7 +68,19 @@ impl ColorSchemeScheduler {
     /// then repairs it instead of failing the whole cycle over one absent value.
     fn current_schemes(&self) -> DwallResult<(ColorScheme, ColorScheme)> {
         let registry_key = RegistryKey::open(Self::PERSONALIZE_KEY_PATH, KEY_QUERY_VALUE)?;
-        let apps = self.read_scheme(&registry_key, Self::APPS_THEME_VALUE)?;
+        // An absent value is a state the write path can repair — a profile that never
+        // opened Personalization, a policy-managed image — and it used to fail every
+        // cycle, so the write that would have repaired it never ran. Any other failure
+        // is a failed observation: reporting that as Dark would look like a manual
+        // switch to `someone_else_changed` and start a pause on nothing.
+        let apps = match self.read_scheme(&registry_key, Self::APPS_THEME_VALUE) {
+            Ok(scheme) => scheme,
+            Err(RegistryError::Query(ERROR_FILE_NOT_FOUND)) => {
+                warn!("The apps theme value is absent; assuming dark until it is written");
+                ColorScheme::Dark
+            }
+            Err(e) => return Err(e.into()),
+        };
         let system = self
             .read_scheme(&registry_key, Self::SYSTEM_THEME_VALUE)
             .unwrap_or_else(|e| {
@@ -138,15 +152,34 @@ fn verify_theme_change(expected: ColorScheme) -> DwallResult<bool> {
 fn notify_theme_change() -> DwallResult<()> {
     trace!("Broadcasting theme change notifications");
 
-    let lparam = Vec::from_str("ImmersiveColorSet");
+    // A broadcast of `WM_SETTINGCHANGE` with a string is what Windows itself sends for
+    // a theme change, and `SendMessageTimeoutW` is the API for it: delivery is
+    // synchronous, bounded, and gives up on a hung shell instead of leaving the daemon
+    // waiting. `SendNotifyMessageW` returns as soon as the message is posted to a
+    // window owned by another thread, so a receiver could read the string after the
+    // call returned. The macro yields a static, NUL-terminated literal, which keeps the
+    // pointer valid for the whole delivery either way.
+    let theme_changed = w!("ImmersiveColorSet");
 
-    unsafe {
-        SendNotifyMessageW(
+    let sent = unsafe {
+        SendMessageTimeoutW(
             HWND_BROADCAST,
             WM_SETTINGCHANGE,
             WPARAM(0),
-            LPARAM(lparam.as_ptr() as isize),
-        )?;
+            LPARAM(theme_changed.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            1_000,
+            None,
+        )
+    };
+
+    if sent.0 == 0 {
+        // The values are written; a shell that did not answer is worth a line, but not
+        // a failed cycle, and the next cycle's equality fast path would not retry it.
+        warn!(
+            error = ?std::io::Error::last_os_error(),
+            "Timed out broadcasting the theme change; the values are written"
+        );
     }
 
     debug!("Notified system about theme change");

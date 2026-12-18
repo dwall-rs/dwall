@@ -379,6 +379,15 @@ pub(crate) struct CachedDaylightState {
     pub(crate) state: DaylightState,
 }
 
+/// How far past a full pause a stored expiry may be before it is read as a clock that
+/// moved backwards.
+///
+/// The settings window can write a pause while a cycle is already running, so that
+/// cycle's (older) timestamp sees the pause up to one cycle-duration further away. No
+/// cycle comes close to five minutes, so this absorbs the race while still catching a
+/// clock that jumped by an hour or a day.
+const PAUSE_CLOCK_SLACK: u64 = 5 * 60;
+
 /// How long a derived value may stay cached before it is recomputed.
 ///
 /// The inputs are checked on every read, so this is only a ceiling for a value whose
@@ -554,6 +563,11 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
     }
 
     /// Whether a pause is in force at `now`, clearing one that has run out.
+    ///
+    /// A pause written by the settings window while this cycle is already running is
+    /// legitimately up to a cycle-duration further away than a full pause, so the bound
+    /// below allows for that instead of reading the fresh pause as a clock that moved
+    /// backwards — which deleted it and resumed switching.
     fn pause_in_force(&self, now_seconds: u64) -> bool {
         let pause = match color_scheme_pause::read_from(&self.state_dir) {
             Ok(pause) => pause,
@@ -571,12 +585,27 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         };
 
         if pause.is_active(now_seconds) {
-            debug!(
-                remaining_seconds = pause.remaining(now_seconds),
-                cause = ?pause.cause,
-                "Automatic colour switching is paused"
+            let remaining = pause.remaining(now_seconds);
+
+            // A pause cannot last longer than PAUSE_SECONDS plus the time this cycle has
+            // already been running, so a remainder beyond that means the file was
+            // written before the clock moved backwards — a dead CMOS battery, or a state
+            // file copied between profiles. Honouring it switched automatic light/dark
+            // off for the whole offset, days or years, with no log line and no way for
+            // the window to say why.
+            if remaining <= color_scheme_pause::PAUSE_SECONDS + PAUSE_CLOCK_SLACK {
+                debug!(
+                    remaining_seconds = remaining,
+                    cause = ?pause.cause,
+                    "Automatic colour switching is paused"
+                );
+                return true;
+            }
+
+            warn!(
+                remaining_seconds = remaining,
+                "Ignoring a colour-scheme pause further in the future than a pause can last"
             );
-            return true;
         }
 
         // The truce is over, and forgetting it matters twice over: an uncleared pause
@@ -648,7 +677,32 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
             return Ok(());
         }
 
-        if self.pause_in_force(now.timestamp()) {
+        let now_seconds = now.timestamp();
+        if self.pause_in_force(now_seconds) {
+            return Ok(());
+        }
+
+        // The same check the AC path makes: the battery wallpaper cycle runs on its
+        // own, without a solar position, but "dark on battery" is still this
+        // applier's policy rather than permission to overrule a switch the user just
+        // made by hand. Without this, the choice was flipped back on the next cycle
+        // (the battery wallpaper path runs every interval) and no pause was written,
+        // so the settings window could not even show that the daemon had noticed.
+        //
+        // A scheme that cannot be read is not a reason to skip the wallpaper: this
+        // runs before the monitors are touched, and the previous code logged the same
+        // failure from apply() and carried on with the cycle.
+        let current_color_scheme = match self.color_scheme_provider.get_current_scheme() {
+            Ok(scheme) => scheme,
+            Err(e) => {
+                warn!(
+                    error = %e,
+                    "Could not read the colour scheme; leaving it alone for this cycle"
+                );
+                return Ok(());
+            }
+        };
+        if self.someone_else_changed(current_color_scheme, now_seconds) {
             return Ok(());
         }
 
@@ -1667,6 +1721,95 @@ mod pause_tests {
     /// A theme changed *during* a pause is exactly what the pause was for: when it
     /// expires, that choice must not be read as a fresh manual change that starts
     /// another hour.
+    /// A clock that jumped backwards leaves the stored `until` weeks away; a pause can
+    /// never last longer than an hour, so the file must not switch automatic switching
+    /// off until the clock catches up.
+    #[test]
+    fn a_pause_from_a_clock_that_moved_backwards_is_expired() {
+        let dir = scratch("backwards");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+        pause_for(&dir, PauseCause::Manual, 3_600);
+
+        let thirty_days_earlier = OffsetDateTime::new(
+            2026,
+            Month::November,
+            21,
+            23,
+            0,
+            0,
+            "+00:00".parse().unwrap(),
+        )
+        .unwrap();
+        run(&applier, &thirty_days_earlier);
+
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark],
+            "the sun takes over again"
+        );
+        assert!(color_scheme_pause::read_from(&dir).unwrap().is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The settings window can write a pause while a cycle is doing its monitor work.
+    /// The cycle's timestamp then predates the pause, and judging the pause by it made
+    /// a fresh request look like one written before a backward clock jump — so the
+    /// cycle deleted it and resumed switching.
+    #[test]
+    fn a_pause_written_while_the_cycle_was_running_is_kept() {
+        let dir = scratch("pause_race");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+
+        // The cycle started, then the settings window wrote a pause two minutes later.
+        let cycle_start = night().timestamp();
+        color_scheme_pause::write_to(
+            &dir,
+            &ColorSchemePause::for_seconds(
+                cycle_start + 120,
+                color_scheme_pause::PAUSE_SECONDS,
+                PauseCause::Manual,
+            ),
+        )
+        .unwrap();
+
+        assert!(
+            applier.pause_in_force(cycle_start),
+            "a pause written after the cycle started is still in force"
+        );
+        assert!(
+            color_scheme_pause::read_from(&dir).unwrap().is_some(),
+            "and must not be cleared"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The other half of the same bound: a pause more than a full pause (plus the cycle
+    /// slack) ahead of the clock really was written before the clock moved backwards.
+    #[test]
+    fn a_pause_further_ahead_than_a_pause_can_last_is_cleared() {
+        let dir = scratch("pause_backwards");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+
+        let written_at = night().timestamp();
+        color_scheme_pause::write_to(
+            &dir,
+            &ColorSchemePause::for_seconds(
+                written_at,
+                color_scheme_pause::PAUSE_SECONDS,
+                PauseCause::Manual,
+            ),
+        )
+        .unwrap();
+
+        // The clock now reads an hour before the file was written.
+        assert!(!applier.pause_in_force(written_at - 3_600));
+        assert!(color_scheme_pause::read_from(&dir).unwrap().is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_change_during_the_pause_does_not_extend_it() {
         let dir = scratch("extend");
@@ -1717,8 +1860,71 @@ mod pause_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The battery wallpaper cycle takes the other colour path; it has to honour the
-    /// same pause, or "do not switch" would only hold while on AC.
+    /// The battery wallpaper cycle is a second colour path: it used to skip the
+    /// manual-change check the AC path makes, so the user's switch survived on AC but
+    /// was flipped back within one interval whenever a battery wallpaper was configured.
+    #[test]
+    fn a_manual_switch_also_holds_the_battery_wallpaper_cycle() {
+        let dir = scratch("battery_wallpaper_manual");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+
+        applier.apply_battery_scheme(&config(), &night()).unwrap();
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark]
+        );
+
+        applier
+            .color_scheme_provider
+            .switched_by_hand_to(ColorScheme::Light);
+        applier.apply_battery_scheme(&config(), &night()).unwrap();
+
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark],
+            "the forced dark must not overwrite the manual switch"
+        );
+        assert_eq!(
+            applier.color_scheme_provider.current.get(),
+            ColorScheme::Light
+        );
+        let pause = color_scheme_pause::read_from(&dir)
+            .unwrap()
+            .expect("the change has to be recorded as a pause");
+        assert_eq!(pause.cause, PauseCause::External);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A provider whose current scheme cannot be read, like an inaccessible key.
+    struct UnreadableScheme;
+
+    impl ColorSchemeProvider for UnreadableScheme {
+        fn get_current_scheme(&self) -> DwallResult<ColorScheme> {
+            Err(crate::RegistryError::Query(windows::Win32::Foundation::ERROR_ACCESS_DENIED).into())
+        }
+
+        fn set_color_scheme(&self, _scheme: ColorScheme) -> DwallResult<()> {
+            Ok(())
+        }
+    }
+
+    /// This is a battery-wallpaper cycle: a scheme that cannot be read must leave the
+    /// scheme alone, not keep the image off the screen.
+    #[test]
+    fn an_unreadable_scheme_does_not_fail_the_battery_cycle() {
+        let dir = scratch("battery_unreadable");
+        let applier = ColorSchemeApplier::new(UnreadableScheme, &dir);
+
+        applier
+            .apply_battery_scheme(&config(), &night())
+            .expect("a scheme read failure must not fail the cycle");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The battery wallpaper cycle has to honour the same pause, or "do not switch"
+    /// would only hold while on AC.
     #[test]
     fn a_pause_also_holds_the_battery_override() {
         let dir = scratch("battery");

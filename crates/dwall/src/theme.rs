@@ -268,7 +268,10 @@ fn read_theme_data(theme_dir: &Path) -> DwallResult<ThemeData> {
 fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
     let solar_config_path = theme_dir.join(SOLAR_CONFIG_FILENAME);
     if !solar_config_path.exists() {
-        error!(
+        // Debug rather than error: the engine reports this once per failure (see
+        // `ThemeEngine::report_failures`), and a broken theme is retried every
+        // cycle — one error line per cycle rotated the log within days.
+        debug!(
             solar_config_path = %solar_config_path.display(),
             "Solar configuration file is missing"
         );
@@ -276,7 +279,7 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
     }
 
     let solar_config_content = fs::read_to_string(&solar_config_path).map_err(|read_error| {
-        error!(
+        debug!(
             solar_config_path = %solar_config_path.display(),
             error = ?read_error,
             "Failed to read solar configuration file"
@@ -286,13 +289,24 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
 
     let solar_angles: Vec<SolarAngle> =
         serde_json::from_str(&solar_config_content).map_err(|parse_error| {
-            error!(
+            debug!(
                 solar_config_path = %solar_config_path.display(),
                 error = ?parse_error,
                 "Failed to parse solar configuration JSON"
             );
             parse_error
         })?;
+
+    // The manifest path rejects a theme with no frames (`NoSolarFrames`); this path
+    // accepted an empty array, so a theme whose `solar.json` was `[]` passed
+    // validation and then failed every cycle with "expected 0, found 0".
+    if solar_angles.is_empty() {
+        error!(
+            solar_config_path = %solar_config_path.display(),
+            "Solar configuration declares no frames"
+        );
+        return Err(ThemeError::NoSolarFrames.into());
+    }
 
     debug!(
         solar_angles_count = solar_angles.len(),
@@ -861,6 +875,27 @@ mode = "native"
 
     /// Real themes reuse one image for several sun positions, so a repeated frame
     /// index is not a defect.
+    /// The manifest path has rejected an empty frame list all along; the legacy
+    /// `solar.json` path accepted `[]`, so such a theme installed cleanly and then
+    /// failed every cycle in the daemon.
+    #[test]
+    fn validator_rejects_an_empty_solar_json() {
+        let dir = scratch("validator_empty_array");
+        let theme_dir = dir.join("EmptyArray");
+        fs::create_dir_all(theme_dir.join("jpg")).unwrap();
+        fs::write(theme_dir.join("solar.json"), "[]").unwrap();
+
+        let error = ThemeValidator::validate(&dir, "EmptyArray", false, &ImageFormat::Jpeg)
+            .expect_err("an empty frame list is not a theme");
+
+        assert!(
+            error.to_string().contains("no solar frames"),
+            "the error has to name the empty frame list: {error}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn validator_accepts_a_theme_with_repeated_frame_indices() {
         let dir = scratch("validator_repeated");
@@ -975,8 +1010,9 @@ mode = "native"
 
         assert_eq!(load_cached_theme_data(&theme_dir).unwrap().angles.len(), 2);
 
-        // A re-download replaces the frames under the same directory.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        // A re-download replaces the frames under the same directory. No sleep: the
+        // frame count changes too, so the length half of the stamp catches it either
+        // way, and a wall-clock wait is the only flakiness in this suite.
         fs::write(
             theme_dir.join(SOLAR_CONFIG_FILENAME),
             solar_json(&[(0, -30.0, 0.0), (1, 0.0, 90.0), (2, 30.0, 180.0)]),
@@ -1086,7 +1122,8 @@ mode = "native"
         let legacy = load_cached_theme_data(&theme_dir).unwrap();
         assert!(legacy.image_format.is_none());
 
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        // The source file changes (solar.json to theme.toml), so the stamp cannot
+        // match even inside one filesystem clock tick; no sleep is needed.
         write_manifest_themed(&dir, "Theme", &[(0, -30.0, 0.0), (1, 30.0, 180.0)], "png");
 
         let manifest = load_cached_theme_data(&theme_dir).unwrap();

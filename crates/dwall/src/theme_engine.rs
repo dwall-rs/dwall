@@ -1,6 +1,6 @@
 //! Theme update engine: applies wallpapers and color scheme for a single cycle.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -63,6 +63,15 @@ where
     /// clears that, and the comparison would otherwise skip it until the theme's frame
     /// changes — hours later.
     reapply_lock_screen: Cell<bool>,
+    /// The failures the last cycle reported, as one comparable signature.
+    ///
+    /// A theme that cannot be applied fails on every cycle (a deleted frame, a
+    /// manifest that no longer parses), and a partial failure does not take the
+    /// daemon's backoff — `process_theme_cycle_at` only errors when every configured
+    /// monitor failed. Repeating the same warning every interval rotated the log
+    /// through its whole budget, so repeats are demoted to `debug!` until the
+    /// failure changes or a cycle succeeds.
+    last_failures: RefCell<Option<String>>,
 }
 
 impl<'a, M, W, C, P> ThemeEngine<'a, M, W, C, P>
@@ -98,6 +107,7 @@ where
             power_status,
             empty_cycle_reported: Cell::new(false),
             reapply_lock_screen: Cell::new(false),
+            last_failures: RefCell::new(None),
         }
     }
 
@@ -247,6 +257,7 @@ where
         // configured theme instead would let the lock screen change every cycle when
         // each monitor maps to a different theme.
         let mut lock_screen_theme = None;
+        let mut failures = Vec::new();
         let outcome = apply_monitor_targets(
             monitor_targets(
                 self.config.monitor_specific_wallpapers(),
@@ -260,7 +271,9 @@ where
 
                 result
             },
+            &mut failures,
         );
+        self.report_failures(&failures);
 
         if let Some(theme_id) = lock_screen_theme.as_deref()
             && let Err(e) = self.process_lock_screen(&solar_position, theme_id)
@@ -315,6 +328,46 @@ where
         }
 
         Ok(())
+    }
+
+    /// Reports this cycle's failures, demoting a repeat of the previous cycle's set.
+    fn report_failures(&self, failures: &[MonitorFailure]) {
+        if failures.is_empty() {
+            self.last_failures.replace(None);
+            return;
+        }
+
+        let signature = failures
+            .iter()
+            .map(|failure| {
+                format!(
+                    "{}\u{1}{}\u{1}{}",
+                    failure.monitor_id, failure.theme_id, failure.error
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\u{2}");
+        let repeated = self.last_failures.borrow().as_deref() == Some(signature.as_str());
+
+        for failure in failures {
+            if repeated {
+                debug!(
+                    error = %failure.error,
+                    monitor_id = %failure.monitor_id,
+                    theme_id = %failure.theme_id,
+                    "Wallpaper still failing for monitor"
+                );
+            } else {
+                warn!(
+                    error = %failure.error,
+                    monitor_id = %failure.monitor_id,
+                    theme_id = %failure.theme_id,
+                    "Failed to apply wallpaper for monitor"
+                );
+            }
+        }
+
+        self.last_failures.replace(Some(signature));
     }
 
     fn process_single(
@@ -441,15 +494,49 @@ where
     /// search evaluates the output a few thousand times — once per 30 seconds of the
     /// horizon. Doing that inside the probe made one schedule several thousand trips to
     /// the filesystem for an answer that cannot change between two probe instants.
+    ///
+    /// The result may be empty: a configuration that names no wallpaper still has the
+    /// light/dark switch to schedule, and answering `None` there dropped it back to the
+    /// configured interval.
     fn resolve_probe_targets(&self) -> Option<Vec<Rc<ThemeData>>> {
-        let monitors = self.monitor_provider.get_monitors().ok()?;
+        let monitors = match self.monitor_provider.get_monitors() {
+            Ok(monitors) => monitors,
+            Err(e) => {
+                // Debug rather than warn: a display list that cannot be read is
+                // reported by `reload_if_monitors_changed`, which runs every cycle.
+                debug!(
+                    error = %e,
+                    "Cannot resolve the schedule targets without the display list"
+                );
+                return None;
+            }
+        };
 
-        monitor_targets(self.config.monitor_specific_wallpapers(), &monitors)
-            .map(|(_, theme_id)| {
-                let (theme_dir, _) = get_theme_directory_path(self.config, theme_id);
-                load_cached_theme_data(&theme_dir).ok()
-            })
-            .collect()
+        // One unreadable theme must not disable the schedule for the monitors that
+        // are fine. Collecting into `Option<Vec<_>>` did exactly that: a single
+        // deleted theme made `next_event_within` answer Nothing, so every frame
+        // switch on every other display waited for the configured interval.
+        let targets: Vec<Rc<ThemeData>> =
+            monitor_targets(self.config.monitor_specific_wallpapers(), &monitors)
+                .filter_map(|(monitor_id, theme_id)| {
+                    let (theme_dir, _) = get_theme_directory_path(self.config, theme_id);
+
+                    match load_cached_theme_data(&theme_dir) {
+                        Ok(data) => Some(data),
+                        Err(e) => {
+                            debug!(
+                                error = %e,
+                                monitor_id = monitor_id,
+                                theme_id = theme_id,
+                                "Skipping an unreadable theme in the schedule probe"
+                            );
+                            None
+                        }
+                    }
+                })
+                .collect();
+
+        Some(targets)
     }
 
     /// The image index every configured monitor would show at `solar_position`.
@@ -621,8 +708,23 @@ fn monitor_targets<'a>(
     })
 }
 
-/// Applies `apply` to every target, counting successes and failures.
-fn apply_monitor_targets<'a, I, F>(targets: I, mut apply: F) -> MonitorPassOutcome
+/// One configured monitor whose wallpaper could not be applied in this cycle.
+struct MonitorFailure {
+    monitor_id: String,
+    theme_id: String,
+    error: String,
+}
+
+/// Applies `apply` to every target, counting successes and collecting failures.
+///
+/// The reason is collected rather than logged here so the caller can decide how often
+/// to repeat it: a monitor whose theme is broken fails on every cycle, and a warning
+/// per monitor per interval is what rotated the log.
+fn apply_monitor_targets<'a, I, F>(
+    targets: I,
+    mut apply: F,
+    failures: &mut Vec<MonitorFailure>,
+) -> MonitorPassOutcome
 where
     I: IntoIterator<Item = (&'a str, &'a str)>,
     F: FnMut(&str, &str) -> DwallResult<()>,
@@ -632,15 +734,12 @@ where
     for (monitor_id, theme_id) in targets {
         match apply(monitor_id, theme_id) {
             Ok(()) => outcome.applied += 1,
-            // Surface the reason: without this the only symptom of a broken theme
-            // is that the wallpaper stops changing.
             Err(e) => {
-                warn!(
-                    error = %e,
-                    monitor_id = monitor_id,
-                    theme_id = theme_id,
-                    "Failed to apply wallpaper for monitor"
-                );
+                failures.push(MonitorFailure {
+                    monitor_id: monitor_id.to_string(),
+                    theme_id: theme_id.to_string(),
+                    error: e.to_string(),
+                });
                 outcome.failed += 1;
             }
         }
@@ -1158,11 +1257,15 @@ mod tests {
 
     #[test]
     fn every_configured_monitor_failure_is_counted() {
-        let outcome = apply_monitor_targets([("MON-A", "Broken"), ("MON-B", "Broken")], |_, _| {
-            Err(crate::error::DwallError::ThemeProcessing(
-                ThemeError::ThemeDirectoryNotFound("Broken".to_string()),
-            ))
-        });
+        let outcome = apply_monitor_targets(
+            [("MON-A", "Broken"), ("MON-B", "Broken")],
+            |_, _| {
+                Err(crate::error::DwallError::ThemeProcessing(
+                    ThemeError::ThemeDirectoryNotFound("Broken".to_string()),
+                ))
+            },
+            &mut Vec::new(),
+        );
 
         assert_eq!(
             outcome,
@@ -1176,8 +1279,9 @@ mod tests {
 
     #[test]
     fn one_successful_monitor_keeps_the_cycle_from_failing() {
-        let outcome =
-            apply_monitor_targets([("MON-A", "Broken"), ("MON-B", "Fine")], |_, theme| {
+        let outcome = apply_monitor_targets(
+            [("MON-A", "Broken"), ("MON-B", "Fine")],
+            |_, theme| {
                 if theme == "Fine" {
                     Ok(())
                 } else {
@@ -1185,7 +1289,9 @@ mod tests {
                         ThemeError::ThemeDirectoryNotFound(theme.to_string()),
                     ))
                 }
-            });
+            },
+            &mut Vec::new(),
+        );
 
         assert_eq!(
             outcome,
@@ -1201,11 +1307,11 @@ mod tests {
     fn nothing_to_do_is_not_a_failure() {
         // An empty monitor map, or a configuration that names none, must not fail
         // the cycle: `dwall --once` exits 0 in both cases.
-        let empty = apply_monitor_targets([], |_, _| Ok(()));
+        let empty = apply_monitor_targets([], |_, _| Ok(()), &mut Vec::new());
         assert_eq!(empty, MonitorPassOutcome::default());
         assert!(!empty.every_configured_monitor_failed());
 
-        let applied = apply_monitor_targets([("MON-A", "Big Sur")], |_, _| Ok(()));
+        let applied = apply_monitor_targets([("MON-A", "Big Sur")], |_, _| Ok(()), &mut Vec::new());
         assert_eq!(
             applied,
             MonitorPassOutcome {
@@ -1778,6 +1884,57 @@ azimuth = 0.0
     /// theme means canonicalizing a directory and stat-ing the manifest: inside the
     /// search that was a few thousand filesystem round trips for an answer that cannot
     /// change between two instants. One resolution per monitor is the contract.
+    /// The light/dark switch is part of the schedule even when no monitor is configured
+    /// for a wallpaper — a fresh install, or the moment before a theme is applied. An
+    /// empty target list used to answer "nothing to schedule", so the switch waited for
+    /// the configured interval, up to an hour.
+    #[test]
+    fn the_scheme_is_scheduled_without_any_wallpaper() {
+        let fixture = Fixture::new("schedule_no_wallpaper", &["MON-A"], individual(&[]), &[]);
+        let engine = fixture.engine();
+        let now = summer_noon();
+
+        engine
+            .process_theme_cycle_at(&fixture.position, &now)
+            .unwrap();
+
+        assert!(
+            engine
+                .next_event_within(&now, Duration::from_secs(12 * 3600))
+                .is_some(),
+            "the light/dark switch is still due within twelve hours"
+        );
+
+        fixture.cleanup();
+    }
+
+    /// A monitor whose theme directory was removed must not take the schedule down
+    /// with it: the readable monitor still has frame changes worth waking for.
+    #[test]
+    fn one_unreadable_theme_does_not_disable_the_schedule() {
+        let fixture = Fixture::new(
+            "schedule_broken_target",
+            &["MON-A", "MON-B"],
+            individual(&[("MON-A", "Big Sur"), ("MON-B", "Gone")]),
+            &[("Big Sur", &[1, 2])],
+        );
+        let engine = fixture.engine();
+        let now = summer_noon();
+
+        engine
+            .process_theme_cycle_at(&fixture.position, &now)
+            .unwrap();
+
+        assert!(
+            engine
+                .next_event_within(&now, Duration::from_secs(12 * 3600))
+                .is_some(),
+            "the readable monitor's frame changes must still be scheduled"
+        );
+
+        fixture.cleanup();
+    }
+
     #[test]
     fn the_schedule_resolves_each_theme_once_per_probe() {
         let fixture = Fixture::new(

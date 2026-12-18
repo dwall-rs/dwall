@@ -99,6 +99,17 @@ impl LogFile {
         };
 
         let now = Instant::now();
+
+        // A rotation closes the handle before renaming, and the reopen can fail (the
+        // directory vanished, an ACL denies create). The slot then stayed empty and
+        // every later line was dropped for the life of the process — and this is the
+        // logger, so it could not even say so. Retry, at most once a minute.
+        if file.is_none() && self.rotation_is_due(now) {
+            match Self::open_append(&self.path) {
+                Ok(handle) => *file = Some(handle),
+                Err(_) => self.defer_rotation(now),
+            }
+        }
         if self.written.load(Ordering::Relaxed) >= MAX_LOG_BYTES && self.rotation_is_due(now) {
             self.rotate(&mut file, now);
         }
@@ -107,6 +118,13 @@ impl LogFile {
             let _ = writeln!(file, "{line}");
             self.written
                 .fetch_add(line.len() as u64 + 1, Ordering::Relaxed);
+        }
+    }
+
+    /// Records when a refused rotation (or a failed reopen) may be tried again.
+    fn defer_rotation(&self, now: Instant) {
+        if let Ok(mut retry_at) = self.rotation_retry_at.lock() {
+            *retry_at = Some(now + ROTATION_RETRY_INTERVAL);
         }
     }
 
@@ -137,12 +155,13 @@ impl LogFile {
             if let Ok(mut retry_at) = self.rotation_retry_at.lock() {
                 *retry_at = None;
             }
-        } else if let Ok(mut retry_at) = self.rotation_retry_at.lock() {
-            *retry_at = Some(now + ROTATION_RETRY_INTERVAL);
+        } else {
+            self.defer_rotation(now);
         }
 
-        if let Ok(file) = Self::open_append(&self.path) {
-            *slot = Some(file);
+        match Self::open_append(&self.path) {
+            Ok(file) => *slot = Some(file),
+            Err(_) => self.defer_rotation(now),
         }
     }
 
@@ -212,19 +231,21 @@ impl Logger {
 
     #[cfg(not(debug_assertions))]
     pub fn with_file_path(mut self, path: std::path::PathBuf) -> std::io::Result<Self> {
-        use std::fs::OpenOptions;
+        // A refused rotation is normal on Windows — a log viewer or a scanner holds
+        // the file open without delete sharing — and the runtime rotation already
+        // tolerates it. Failing here instead turned that into a daemon that refuses
+        // to start at sign-in, with no window to show the reason.
+        let rotated = match rotate_log_file(&path) {
+            Ok(()) => true,
+            Err(e) => {
+                // The logger is not installed yet, so `eprintln!` is the only channel
+                // left; this mirrors the runtime rotation's own failure handling.
+                eprintln!("dwall: could not rotate {}: {e}", path.display());
+                false
+            }
+        };
 
-        rotate_log_file(&path)?;
-
-        // The previous file was just rotated into `backup/`, so this starts a fresh
-        // log; `truncate` states that intent (without it, a file that survived the
-        // rename for any reason would be overwritten from offset 0 and keep the
-        // tail of the previous run).
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&path)?;
+        let file = open_log_file(&path, rotated)?;
 
         self.output = ProductionOutput::File(LogFile::new(path, file));
         Ok(self)
@@ -415,6 +436,25 @@ fn strip_ansi_escapes(text: &str) -> String {
     }
 
     stripped
+}
+
+/// Opens the live log for writing.
+///
+/// After a rotation the previous file is gone, so the new one starts empty. When the
+/// rotation was refused the old file is still there and has to be kept: truncating it
+/// would destroy the history that explains why the rotation was refused.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn open_log_file(path: &Path, rotated: bool) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true);
+
+    if rotated {
+        options.truncate(true);
+    } else {
+        options.append(true);
+    }
+
+    options.open(path)
 }
 
 impl Default for Logger {
@@ -659,6 +699,57 @@ mod tests {
         names.sort();
 
         names
+    }
+
+    /// A refused rotation leaves the old file in place on purpose; opening it for
+    /// writing has to append, or the history that explains the failure is truncated.
+    #[test]
+    fn a_refused_rotation_appends_instead_of_truncating() {
+        let dir = scratch("append_after_refusal");
+        let log_path = dir.join("dwall.log");
+        std::fs::write(&log_path, "previous run\n").unwrap();
+
+        drop(open_log_file(&log_path, false).unwrap());
+
+        assert_eq!(
+            std::fs::read_to_string(&log_path).unwrap(),
+            "previous run\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_completed_rotation_starts_an_empty_log() {
+        let dir = scratch("truncate_after_rotation");
+        let log_path = dir.join("dwall.log");
+        std::fs::write(&log_path, "previous run\n").unwrap();
+
+        drop(open_log_file(&log_path, true).unwrap());
+
+        assert_eq!(std::fs::read_to_string(&log_path).unwrap(), "");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The handle is closed before a rotation renames the file; if the reopen fails
+    /// the next line has to try again instead of dropping the record forever.
+    #[test]
+    fn a_dropped_handle_is_reopened_on_the_next_line() {
+        let dir = scratch("reopen");
+        let log_path = dir.join("dwall.log");
+        let log = LogFile::open(&log_path).unwrap();
+
+        *log.file.lock().unwrap() = None;
+
+        log.write_line("after the failure");
+
+        assert_eq!(
+            std::fs::read_to_string(&log_path).unwrap(),
+            "after the failure\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
