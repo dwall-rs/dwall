@@ -63,6 +63,7 @@ export function SunPathPanel(props: Props) {
   // midnight, and when the window comes back from being hidden: a laptop that slept
   // through midnight never ran the timer.
   onMount(() => {
+    let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const scheduleMidnight = () => {
@@ -77,7 +78,10 @@ export function SunPathPanel(props: Props) {
       timer = setTimeout(
         async () => {
           await refetch();
-          scheduleMidnight();
+          // The panel may have been unmounted while the refetch was in flight; the
+          // cleanup then cleared a timer that had already fired, and this would
+          // install a new one on a disposed resource.
+          if (!disposed) scheduleMidnight();
         },
         nextMidnight - now.getTime() + 1_000,
       );
@@ -91,6 +95,7 @@ export function SunPathPanel(props: Props) {
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     onCleanup(() => {
+      disposed = true;
       if (timer !== undefined) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     });
