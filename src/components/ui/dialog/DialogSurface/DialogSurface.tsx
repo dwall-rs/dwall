@@ -1,10 +1,4 @@
-import {
-  Show,
-  createEffect,
-  createSignal,
-  onCleanup,
-  splitProps,
-} from "solid-js";
+import { createEffect, createSignal, omit, Show } from "solid-js";
 import type { DialogSurfaceProps } from "./DialogSurface.types";
 import { DialogPortal } from "../DialogPortal";
 import { DialogOverlay } from "../DialogOverlay";
@@ -16,36 +10,37 @@ import { useDialogFocus } from "./useDialogFocus";
 export function DialogSurface(props: DialogSurfaceProps) {
   const { show, open, setShow } = useDialogContext();
 
-  const [local, events, others] = splitProps(
+  const others = omit(
     props,
-    [
-      "role",
-      "dismissOnOverlayClick",
-      "overlayClass",
-      "class",
-      "classList",
-      "children",
-    ],
-    ["onKeyDown"],
+    "role",
+    "dismissOnOverlayClick",
+    "overlayClass",
+    "class",
+    "children",
+    "onKeyDown",
   );
 
   const { handleKeyDown } = useDialogFocus(open);
 
   const [titleID, setTitleID] = createSignal<string>();
   const [descriptionID, setDescriptionID] = createSignal<string>();
+  const contentContext = { setTitleID, setDescriptionID };
   let surfaceRef: HTMLElement | undefined;
 
-  createEffect(() => {
-    if (!open()) return;
-    const frame = requestAnimationFrame(() => {
-      surfaceRef?.focus({ preventScroll: true });
-    });
-    onCleanup(() => cancelAnimationFrame(frame));
-  });
+  createEffect(
+    () => open(),
+    (isOpen) => {
+      if (!isOpen) return;
+      const frame = requestAnimationFrame(() => {
+        surfaceRef?.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    },
+  );
 
   return (
     <Show when={show()}>
-      <DialogContentContext.Provider value={{ setTitleID, setDescriptionID }}>
+      <DialogContentContext value={contentContext}>
         <DialogPortal>
           <div
             role="presentation"
@@ -53,26 +48,25 @@ export function DialogSurface(props: DialogSurfaceProps) {
             aria-hidden="true"
           />
           <DialogOverlay
-            dismissOnOverlayClick={local.dismissOnOverlayClick}
-            class={local.overlayClass}
+            dismissOnOverlayClick={props.dismissOnOverlayClick}
+            class={props.overlayClass}
           />
           <span data-type="inside" class="sr-only" aria-hidden="true" />
-          {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: role 为 dialog/alertdialog，二者都支持 aria-labelledby/aria-describedby */}
+          {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: this surface is role="dialog"/"alertdialog", both of which support aria-modal, aria-labelledby and aria-describedby */}
           <div
             ref={(el) => {
               surfaceRef = el;
             }}
-            role={local.role ?? "dialog"}
+            role={props.role ?? "dialog"}
             aria-modal="true"
             tabindex={-1}
             data-dialog-surface=""
-            data-open={open()}
-            class={local.class}
-            classList={local.classList}
+            data-open={open() ? "true" : "false"}
+            class={props.class}
             aria-labelledby={titleID()}
             aria-describedby={descriptionID()}
             onKeyDown={(event) => {
-              callEventHandler(events.onKeyDown, event);
+              callEventHandler(props.onKeyDown, event);
               if (!event.defaultPrevented) handleKeyDown(event);
             }}
             onAnimationEnd={() => {
@@ -81,11 +75,11 @@ export function DialogSurface(props: DialogSurfaceProps) {
             }}
             {...others}
           >
-            {local.children}
+            {props.children}
           </div>
           <span data-type="inside" class="sr-only" aria-hidden="true" />
         </DialogPortal>
-      </DialogContentContext.Provider>
+      </DialogContentContext>
     </Show>
   );
 }

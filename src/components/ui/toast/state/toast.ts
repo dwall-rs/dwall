@@ -1,4 +1,5 @@
-import { createUniqueId, type JSXElement } from "solid-js";
+import { createUniqueId } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type {
   ExternalToast,
   PromiseData,
@@ -14,23 +15,23 @@ import {
   useSonner,
 } from "./store";
 
-const toastFunction = (message: JSXElement, data?: ExternalToast) =>
+const toastFunction = (message: JSX.Element, data?: ExternalToast) =>
   createToast({ ...data, message });
 
 export const toast = Object.assign(toastFunction, {
-  success: (message: JSXElement, data?: ExternalToast) =>
+  success: (message: JSX.Element, data?: ExternalToast) =>
     createToast({ ...data, type: "success", message }),
-  info: (message: JSXElement, data?: ExternalToast) =>
+  info: (message: JSX.Element, data?: ExternalToast) =>
     createToast({ ...data, type: "info", message }),
-  warning: (message: JSXElement, data?: ExternalToast) =>
+  warning: (message: JSX.Element, data?: ExternalToast) =>
     createToast({ ...data, type: "warning", message }),
-  error: (message: JSXElement, data?: ExternalToast) =>
+  error: (message: JSX.Element, data?: ExternalToast) =>
     createToast({ ...data, type: "error", message }),
-  loading: (message: JSXElement, data?: ExternalToast) =>
+  loading: (message: JSX.Element, data?: ExternalToast) =>
     createToast({ ...data, type: "loading", message }),
-  message: (message: JSXElement, data?: ExternalToast) =>
+  message: (message: JSX.Element, data?: ExternalToast) =>
     createToast({ ...data, message }),
-  custom: (jsx: (id: string) => JSXElement, data?: ExternalToast) => {
+  custom: (jsx: (id: string) => JSX.Element, data?: ExternalToast) => {
     const id = data?.id ?? createUniqueId();
     return createToast({ ...data, id, jsx: jsx(id) });
   },

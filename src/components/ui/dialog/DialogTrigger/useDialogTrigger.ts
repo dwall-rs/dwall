@@ -1,4 +1,4 @@
-import { onCleanup, type ValidComponent } from "solid-js";
+import type { ValidComponent } from "@solidjs/web";
 import { useDialogContext } from "../Dialog";
 import type { DialogTriggerProps } from "./DialogTrigger.types";
 
@@ -6,7 +6,7 @@ export interface UseDialogTriggerResult {
   open: () => boolean;
   isDisabled: () => boolean;
 
-  attachListeners: (el: Element) => void;
+  handleClick: () => void;
 }
 
 export function useDialogTrigger<T extends ValidComponent>(
@@ -16,19 +16,11 @@ export function useDialogTrigger<T extends ValidComponent>(
 
   const isDisabled = () => !!props().disabled;
 
-  const attachListeners = (el: Element) => {
-    const onClick = () => {
-      if (isDisabled()) return;
-      if (open()) return;
-      setOpen(true);
-    };
-
-    el.addEventListener("click", onClick);
-
-    onCleanup(() => {
-      el.removeEventListener("click", onClick);
-    });
+  const handleClick = () => {
+    if (isDisabled()) return;
+    if (open()) return;
+    setOpen(true);
   };
 
-  return { open, isDisabled, attachListeners };
+  return { open, isDisabled, handleClick };
 }

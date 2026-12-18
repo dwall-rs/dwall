@@ -1,7 +1,7 @@
 /**
  * Invoke a user-supplied event handler.
  *
- * `splitProps` surfaces Solid's `EventHandlerUnion`, which cannot be called
+ * A handler prop may be Solid's `EventHandlerUnion`, which cannot be called
  * directly: it is either a plain handler or a bound `[data, handler]` tuple.
  *
  * Components that need to run their own logic *and* respect a consumer-supplied

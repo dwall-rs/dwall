@@ -1,27 +1,22 @@
-import { mergeProps, splitProps } from "solid-js";
+import { merge, omit } from "solid-js";
 import { clsx } from "~/utils";
 import type { FieldProps } from "./Field.types";
 import { fieldVariants } from "./Field.styles";
 
 export const Field = (props: FieldProps) => {
-  const merged = mergeProps({ orientation: "vertical" } as const, props);
+  const merged = merge({ orientation: "vertical" } as const, props);
 
-  const [local, others] = splitProps(merged, [
-    "orientation",
-    "class",
-    "classList",
-  ]);
+  const others = omit(merged, "orientation", "class");
 
   return (
     <div
       role="group"
       data-slot="field"
-      data-orientation={local.orientation}
+      data-orientation={merged.orientation}
       class={clsx(
-        fieldVariants({ orientation: local.orientation }),
-        local.class,
+        fieldVariants({ orientation: merged.orientation }),
+        merged.class,
       )}
-      classList={local.classList}
       {...others}
     />
   );

@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { clsx } from "~/utils";
 import { useScrollEdges } from "~/hooks/useScrollEdges";
 import { ScrollArrowButton } from "./ScrollArrowButton";

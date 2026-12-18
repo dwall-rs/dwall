@@ -1,10 +1,4 @@
-import {
-  type Accessor,
-  createEffect,
-  createSignal,
-  onCleanup,
-  onMount,
-} from "solid-js";
+import { type Accessor, createEffect, createSignal, onSettled } from "solid-js";
 import { createHoldableTimer } from "~/lib/holdable-timer";
 import type { ToastT } from "./Toast.types";
 
@@ -27,31 +21,69 @@ export interface ToastLifecycle {
   release: () => void;
 }
 
+/** The committed facts one exit needs. They are read in an effect's compute
+ *  phase, because the apply phase is untracked and reading the store there
+ *  would only ever see the value the compute phase already saw. */
+interface ToastSnapshot {
+  toast: ToastT;
+  id: string;
+  deleted: boolean;
+  onDismiss: ToastT["onDismiss"];
+}
+
 export function useToastLifecycle(
   options: UseToastLifecycleOptions,
 ): ToastLifecycle {
   const [animationState, setAnimationState] = createSignal<"open" | "closed">(
     "closed",
   );
+  // Signal writes are staged until the flush, so `animationState()` cannot judge
+  // "already closing": two closes in one tick would each dismiss and queue a
+  // removal. This plain flag is written synchronously with the signal, so it can.
+  let entered = false;
 
-  onMount(() => {
-    const raf = requestAnimationFrame(() => setAnimationState("open"));
-    onCleanup(() => cancelAnimationFrame(raf));
+  onSettled(() => {
+    const raf = requestAnimationFrame(() => {
+      entered = true;
+      setAnimationState("open");
+    });
+    return () => cancelAnimationFrame(raf);
   });
 
-  const close = () => {
-    if (animationState() !== "open") return;
-
-    setAnimationState("closed");
-    options.toast().onDismiss?.(options.toast());
-    setTimeout(() => options.onRemove(options.toast().id), EXIT_ANIMATION_MS);
+  const snapshotToast = (): ToastSnapshot => {
+    const toast = options.toast();
+    return {
+      toast,
+      id: toast.id,
+      deleted: toast.delete === true,
+      onDismiss: toast.onDismiss,
+    };
   };
 
-  createEffect(() => {
-    if (options.toast().delete && animationState() === "open") {
-      close();
-    }
-  });
+  const finishClose = (snapshot: ToastSnapshot) => {
+    entered = false;
+    setAnimationState("closed");
+    snapshot.onDismiss?.(snapshot.toast);
+    setTimeout(() => options.onRemove(snapshot.id), EXIT_ANIMATION_MS);
+  };
+
+  const close = () => {
+    if (!entered) return;
+
+    finishClose(snapshotToast());
+  };
+
+  // External dismiss (`toast.delete`): the compute phase reads the marker and the
+  // entry state (a marker set before the toast entered must still close it), the
+  // apply phase decides on the synchronous flag and runs the exit.
+  createEffect(
+    () => ({ ...snapshotToast(), state: animationState() }),
+    (snapshot) => {
+      if (snapshot.deleted && snapshot.state === "open" && entered) {
+        finishClose(snapshot);
+      }
+    },
+  );
 
   const autoClose = createHoldableTimer(() => {
     const current = options.toast();
@@ -59,21 +91,32 @@ export function useToastLifecycle(
     close();
   });
 
-  createEffect(() => {
-    const current = options.toast();
-    if (
-      current.delete ||
-      current.type === "loading" ||
-      current.duration === Infinity ||
-      current.duration === 0
-    ) {
-      autoClose.stop();
-      return;
-    }
+  // Auto-close timer: the compute phase reads the delete marker, the type, the
+  // duration and the Toaster-level fallback; the apply phase arms or stops the
+  // holdable timer and returns its disposal. It deliberately does not read
+  // `animationState`, otherwise entering the toast would restart the countdown.
+  createEffect(
+    () => {
+      const current = options.toast();
+      return {
+        permanent:
+          current.delete === true ||
+          current.type === "loading" ||
+          current.duration === Infinity ||
+          current.duration === 0,
+        duration: current.duration ?? options.duration() ?? TOAST_LIFETIME,
+      };
+    },
+    ({ permanent, duration }) => {
+      if (permanent) {
+        autoClose.stop();
+        return;
+      }
 
-    autoClose.start(current.duration ?? options.duration() ?? TOAST_LIFETIME);
-    onCleanup(autoClose.stop);
-  });
+      autoClose.start(duration);
+      return autoClose.stop;
+    },
+  );
 
   return {
     animationState,

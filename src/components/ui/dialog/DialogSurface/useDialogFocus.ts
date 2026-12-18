@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, onCleanup } from "solid-js";
+import { type Accessor, createEffect } from "solid-js";
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -30,12 +30,15 @@ export function useDialogFocus(open: Accessor<boolean>) {
     }
   };
 
-  createEffect(() => {
-    if (!open()) return;
+  createEffect(
+    () => open(),
+    (isOpen) => {
+      if (!isOpen) return;
 
-    previousFocus = (document.activeElement ?? document.body) as HTMLElement;
-    onCleanup(restoreFocus);
-  });
+      previousFocus = (document.activeElement ?? document.body) as HTMLElement;
+      return restoreFocus;
+    },
+  );
 
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Tab") return;

@@ -1,4 +1,4 @@
-import { mergeProps, splitProps } from "solid-js";
+import { merge, omit } from "solid-js";
 import type { TabsListProps } from "./TabsList.types";
 import { clsx } from "~/utils";
 import { tabsListVariants } from "./TabsList.styles";
@@ -8,38 +8,40 @@ import { callEventHandler } from "~/utils";
 import { TabsListContext } from "./TabsList.context";
 
 export const TabsList = (props: TabsListProps) => {
-  const merged = mergeProps(
+  const merged = merge(
     { variant: "secondary", activateOnFocus: false } as const,
     props,
   );
-  const [local, events, others] = splitProps(
+  const others = omit(
     merged,
-    ["variant", "class", "classList", "activateOnFocus"],
-    ["onKeyDown"],
+    "variant",
+    "class",
+    "activateOnFocus",
+    "onKeyDown",
   );
 
   const ctx = useTabsContext();
   const { handleKeyDown } = useTabsKeyboard(ctx);
 
   return (
-    <TabsListContext.Provider
-      value={{ activateOnFocus: local.activateOnFocus }}
-    >
+    <TabsListContext value={{ activateOnFocus: merged.activateOnFocus }}>
       <div
         role="tablist"
         data-slot="tabs-list"
-        data-variant={local.variant}
+        data-variant={merged.variant}
         aria-orientation={
           ctx.orientation() === "vertical" ? "vertical" : undefined
         }
-        class={clsx(tabsListVariants({ variant: local.variant }), local.class)}
-        classList={local.classList}
+        class={clsx(
+          tabsListVariants({ variant: merged.variant }),
+          merged.class,
+        )}
         {...others}
         onKeyDown={(e) => {
-          callEventHandler(events.onKeyDown, e);
+          callEventHandler(merged.onKeyDown, e);
           if (!e.defaultPrevented) handleKeyDown(e);
         }}
       />
-    </TabsListContext.Provider>
+    </TabsListContext>
   );
 };

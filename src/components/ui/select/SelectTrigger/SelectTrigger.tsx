@@ -1,10 +1,11 @@
-import type { ValidComponent } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { omit } from "solid-js";
+import { dynamic, type ValidComponent } from "@solidjs/web";
 import { useSelectTrigger } from "./useSelectTrigger";
 import type { SelectTriggerProps } from "./SelectTrigger.types";
 import { clsx, mergeRefs } from "~/utils";
 import { Button } from "~/components/ui/button";
-import { ChevronDown } from "lucide-solid";
+import { ChevronDown } from "@lucide/solid";
+import { createRefEffect } from "../ref-effect";
 
 export const SelectTrigger = <
   T extends ValidComponent = typeof Button<"button">,
@@ -12,16 +13,26 @@ export const SelectTrigger = <
   props: SelectTriggerProps<T>,
 ) => {
   const { ctx, isDisabled, attachListeners } = useSelectTrigger(() => props);
+  const attachRef = createRefEffect(attachListeners);
+
+  const Component = dynamic(
+    () => (props.component as ValidComponent) ?? Button<"button">,
+  );
+
+  const others = omit(
+    props as unknown as Record<string, unknown>,
+    "component",
+    "ref",
+  );
 
   return (
-    <Dynamic
-      {...props}
+    <Component
+      {...others}
       disabled={isDisabled()}
       icon={<ChevronDown />}
       iconPosition="right"
-      component={(props.component as ValidComponent) ?? Button<"button">}
       variant={props.variant ?? "outline"}
-      ref={mergeRefs(ctx.setReference, props.ref, attachListeners)}
+      ref={mergeRefs(ctx.setReference, props.ref, attachRef)}
       role="combobox"
       aria-haspopup="listbox"
       aria-expanded={ctx.open()}

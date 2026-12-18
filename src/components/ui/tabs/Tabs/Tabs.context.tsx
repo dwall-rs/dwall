@@ -2,11 +2,12 @@ import {
   createContext,
   createEffect,
   createSignal,
+  createStore,
   type Accessor,
   type ParentProps,
+  untrack,
   useContext,
 } from "solid-js";
-import { createStore } from "solid-js/store";
 import type { TabsValue } from "./Tabs.types";
 
 interface TriggerEntry {
@@ -53,8 +54,10 @@ export function TabsProvider(
     loop: boolean;
   },
 ) {
+  // The uncontrolled seed is read once: after the user picks a tab, a later
+  // `defaultValue` change must not overwrite the local selection.
   const [internalValue, setInternalValue] = createSignal<TabsValue | undefined>(
-    props.defaultValue,
+    untrack(() => props.defaultValue),
   );
   const [highlightedValue, setHighlightedValue] = createSignal<
     TabsValue | undefined
@@ -78,14 +81,16 @@ export function TabsProvider(
 
   const isSelected = (v: TabsValue) => value() === v;
 
-  createEffect(() => {
-    const current = value();
-    if (current === undefined) return;
-    const active = document.activeElement as HTMLElement | null;
-    if (active?.getAttribute("role") !== "tab") {
-      setHighlightedValue(current);
-    }
-  });
+  createEffect(
+    () => value(),
+    (current) => {
+      if (current === undefined) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active?.getAttribute("role") !== "tab") {
+        setHighlightedValue(current);
+      }
+    },
+  );
 
   const registerTrigger = (entry: TriggerEntry) => {
     setTriggerOrder((prev) => [...prev, entry]);
@@ -102,10 +107,14 @@ export function TabsProvider(
     triggerOrder().some((t) => t.value === v && !t.disabled());
 
   const setTriggerId = (v: TabsValue, id: string) =>
-    setIds("trigger", String(v), id);
+    setIds((draft) => {
+      draft.trigger[String(v)] = id;
+    });
   const getTriggerId = (v: TabsValue) => ids.trigger[String(v)];
   const setContentId = (v: TabsValue, id: string) =>
-    setIds("content", String(v), id);
+    setIds((draft) => {
+      draft.content[String(v)] = id;
+    });
   const getContentId = (v: TabsValue) => ids.content[String(v)];
 
   const contextValue: TabsContextValue = {
@@ -127,11 +136,7 @@ export function TabsProvider(
     getContentId,
   };
 
-  return (
-    <TabsContext.Provider value={contextValue}>
-      {props.children}
-    </TabsContext.Provider>
-  );
+  return <TabsContext value={contextValue}>{props.children}</TabsContext>;
 }
 
 export const useTabsContext = () => {

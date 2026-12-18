@@ -1,10 +1,11 @@
-import { onCleanup, splitProps, createMemo, createEffect } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createEffect, createMemo, omit } from "solid-js";
+import { Portal } from "@solidjs/web";
 import { useSelectContent } from "./useSelectContent";
 import { ScrollArrows } from "~/components/ui/scroll-arrows";
 import type { SelectContentProps } from "./SelectContent.types";
 import { clsx } from "~/utils";
 import { getAlignment, getSide } from "~/lib";
+import { createRefEffect } from "../ref-effect";
 
 export function SelectContent(props: SelectContentProps) {
   const {
@@ -19,7 +20,8 @@ export function SelectContent(props: SelectContentProps) {
     setContentElement,
   } = useSelectContent(() => props);
 
-  const [local, rest] = splitProps(props, [
+  const rest = omit(
+    props,
     "side",
     "align",
     "sideOffset",
@@ -30,7 +32,7 @@ export function SelectContent(props: SelectContentProps) {
     "class",
     "style",
     "children",
-  ]);
+  );
 
   const dataAttrs = createMemo(() => ({
     "data-placement": placement(),
@@ -76,51 +78,58 @@ export function SelectContent(props: SelectContentProps) {
     }
   };
 
-  createEffect(() => {
-    if (!ctx.open()) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (
-        !ctx.reference()?.contains(target) &&
-        !ctx.floating()?.contains(target)
-      ) {
-        ctx.setOpen(false);
-        e.stopPropagation();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown, { capture: true });
-    onCleanup(() =>
-      document.removeEventListener("pointerdown", onPointerDown, {
+  createEffect(
+    () => ctx.open(),
+    (isOpen) => {
+      if (!isOpen) return;
+      const onPointerDown = (e: PointerEvent) => {
+        const target = e.target as Node;
+        if (
+          !ctx.reference()?.contains(target) &&
+          !ctx.floating()?.contains(target)
+        ) {
+          ctx.setOpen(false);
+          e.stopPropagation();
+        }
+      };
+      document.addEventListener("pointerdown", onPointerDown, {
         capture: true,
-      }),
-    );
-  });
+      });
+      return () =>
+        document.removeEventListener("pointerdown", onPointerDown, {
+          capture: true,
+        });
+    },
+  );
 
-  createEffect(() => {
-    if (!ctx.open()) return;
-    document.addEventListener("keydown", onKeyDown);
-    onCleanup(() => document.removeEventListener("keydown", onKeyDown));
-  });
+  createEffect(
+    () => ctx.open(),
+    (isOpen) => {
+      if (!isOpen) return;
+      document.addEventListener("keydown", onKeyDown);
+      return () => document.removeEventListener("keydown", onKeyDown);
+    },
+  );
 
-  createEffect(() => {
-    const active = ctx.activeValue();
-    const el = contentElement();
-    if (!active || !el) return;
-    el.querySelector<HTMLElement>(
-      `[data-value="${CSS.escape(String(active))}"]`,
-    )?.scrollIntoView({ block: "nearest" });
-  });
+  createEffect(
+    () => ({ active: ctx.activeValue(), el: contentElement() }),
+    ({ active, el }) => {
+      if (!active || !el) return;
+      el.querySelector<HTMLElement>(
+        `[data-value="${CSS.escape(String(active))}"]`,
+      )?.scrollIntoView({ block: "nearest" });
+    },
+  );
 
   return (
     <Portal>
       <div
         data-slot="select-content"
         {...dataAttrs()}
-        ref={(el) => {
+        ref={createRefEffect((el) => {
           ctx.setFloating(el);
-
-          onCleanup(() => ctx.setFloating(undefined));
-        }}
+          return () => ctx.setFloating(undefined);
+        })}
         style={{
           ...pos.floatingStyles(),
           "z-index": 1000,
@@ -141,7 +150,7 @@ export function SelectContent(props: SelectContentProps) {
               : undefined,
             "max-height": maxHeight() ? `${maxHeight()}px` : undefined,
             overflow: "auto",
-            ...(typeof local.style === "object" ? local.style : undefined),
+            ...(typeof props.style === "object" ? props.style : undefined),
           }}
           class={clsx(
             "min-w-36 max-w-[calc(100vw-1rem)] overscroll-contain",
@@ -149,11 +158,11 @@ export function SelectContent(props: SelectContentProps) {
             "rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100",
 
             "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
-            local.class,
+            props.class,
           )}
           {...rest}
         >
-          {local.children}
+          {props.children}
         </div>
         <ScrollArrows
           target={contentElement}

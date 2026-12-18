@@ -1,4 +1,4 @@
-import { Show, createMemo, splitProps } from "solid-js";
+import { Show, createMemo } from "solid-js";
 import { clsx } from "~/utils";
 import { toastVariants } from "./Toast.styles";
 import type {
@@ -15,40 +15,23 @@ import { ToastIcon } from "./ToastIcon";
 import { useToastLifecycle } from "./useToastLifecycle";
 
 export function Toast(props: ToastProps) {
-  const [local] = splitProps(props, [
-    "toast",
-    "closeButton",
-    "duration",
-    "class",
-    "icons",
-    "closeButtonAriaLabel",
-    "variant",
-    "defaultRichColors",
-    "onRemove",
-    "index",
-    "total",
-    "expanded",
-    "position",
-    "gap",
-  ]);
-
-  const toast = () => local.toast;
+  const toast = () => props.toast;
   const toastType = createMemo(() => toast().type ?? "default");
   const richColors = createMemo(
-    () => toast().richColors ?? local.defaultRichColors ?? false,
+    () => toast().richColors ?? props.defaultRichColors ?? false,
   );
 
   const variant = createMemo<ToastVariant>(
     () =>
       toast().variant ??
-      local.variant ??
+      props.variant ??
       (richColors() ? "semantic" : "popover"),
   );
 
   const { animationState, close, hold, release } = useToastLifecycle({
     toast,
-    duration: () => local.duration,
-    onRemove: (id) => local.onRemove(id),
+    duration: () => props.duration,
+    onRemove: (id) => props.onRemove(id),
   });
 
   let heldByPointer = false;
@@ -64,18 +47,18 @@ export function Toast(props: ToastProps) {
   const toastStyle = () =>
     getToastStyle({
       toast: toast(),
-      index: local.index,
-      total: local.total,
-      expanded: local.expanded,
-      position: local.position,
-      gap: local.gap,
+      index: props.index,
+      total: props.total,
+      expanded: props.expanded,
+      position: props.position,
+      gap: props.gap,
     });
 
   const animationClasses = () =>
     getAnimationClasses({
-      index: local.index,
-      expanded: local.expanded,
-      position: local.position,
+      index: props.index,
+      expanded: props.expanded,
+      position: props.position,
     });
 
   return (
@@ -111,9 +94,9 @@ export function Toast(props: ToastProps) {
           type: toastType(),
           variant: variant(),
         }),
-        local.closeButton && "pr-8",
+        props.closeButton && "pr-8",
         animationClasses(),
-        local.class,
+        props.class,
         toast().class,
         toast().classes?.toast,
         toast().classes?.[toastType()],
@@ -125,9 +108,9 @@ export function Toast(props: ToastProps) {
         fallback={
           <ToastBody
             toast={toast()}
-            icons={local.icons}
-            closeButton={local.closeButton}
-            closeButtonAriaLabel={local.closeButtonAriaLabel}
+            icons={props.icons}
+            closeButton={props.closeButton}
+            closeButtonAriaLabel={props.closeButtonAriaLabel}
             onClose={close}
           />
         }

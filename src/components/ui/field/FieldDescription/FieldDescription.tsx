@@ -1,9 +1,9 @@
-import { splitProps } from "solid-js";
+import { omit } from "solid-js";
 import { clsx } from "~/utils";
 import type { FieldDescriptionProps } from "./FieldDescription.types";
 
 export const FieldDescription = (props: FieldDescriptionProps) => {
-  const [local, others] = splitProps(props, ["class", "classList"]);
+  const others = omit(props, "class");
 
   return (
     <p
@@ -12,9 +12,8 @@ export const FieldDescription = (props: FieldDescriptionProps) => {
         "text-left text-sm leading-normal font-normal text-muted-foreground group-has-data-horizontal/field:text-balance [[data-variant=legend]+&]:-mt-1.5",
         "last:mt-0 nth-last-2:-mt-1",
         "[&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
-        local.class,
+        props.class,
       )}
-      classList={local.classList}
       {...others}
     />
   );

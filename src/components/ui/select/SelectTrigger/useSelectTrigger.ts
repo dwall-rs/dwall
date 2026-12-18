@@ -1,4 +1,4 @@
-import { onCleanup, type ValidComponent } from "solid-js";
+import type { ValidComponent } from "@solidjs/web";
 import { useSelectContext } from "../Select/Select.context";
 import type { SelectTriggerProps } from "./SelectTrigger.types";
 
@@ -6,7 +6,7 @@ export interface UseSelectTriggerResult {
   ctx: ReturnType<typeof useSelectContext>;
   isDisabled: () => boolean;
 
-  attachListeners: (el: Element) => void;
+  attachListeners: (el: Element) => () => void;
 }
 
 export function useSelectTrigger<T extends ValidComponent>(
@@ -53,10 +53,10 @@ export function useSelectTrigger<T extends ValidComponent>(
     el.addEventListener("click", onClick);
     el.addEventListener("keydown", onKeyDown);
 
-    onCleanup(() => {
+    return () => {
       el.removeEventListener("click", onClick);
       el.removeEventListener("keydown", onKeyDown);
-    });
+    };
   };
 
   return { ctx, isDisabled, attachListeners };

@@ -1,5 +1,5 @@
-import { Show, onCleanup, splitProps } from "solid-js";
-import { Portal } from "solid-js/web";
+import { Show, omit, onSettled } from "solid-js";
+import { Portal } from "@solidjs/web";
 import { useTooltipContent } from "./useTooltipContent";
 import { TooltipContentContext } from "./TooltipContent.context";
 import { getTransformOrigin } from "./TooltipContent.utils";
@@ -18,7 +18,10 @@ export function TooltipContent(props: TooltipContentProps) {
     slideStyle,
   } = useTooltipContent(() => props);
 
-  const [local, rest] = splitProps(props, [
+  // Solid 2 replaced splitProps with omit; the omitted values stay reactive reads on
+  // `props` (never destructured), the rest is spread onto the inner element unchanged.
+  const rest = omit(
+    props,
     "side",
     "align",
     "sideOffset",
@@ -27,17 +30,17 @@ export function TooltipContent(props: TooltipContentProps) {
     "class",
     "style",
     "children",
-  ]);
+  );
+
+  // The floating element must be released when this component goes away; a ref
+  // callback owns no scope in Solid 2, so the cleanup is registered with onSettled.
+  onSettled(() => () => ctx.setFloating(undefined));
 
   return (
     <Show when={mounted()}>
       <Portal>
         <div
-          ref={(el) => {
-            ctx.setFloating(el);
-
-            onCleanup(() => ctx.setFloating(undefined));
-          }}
+          ref={(el) => ctx.setFloating(el)}
           data-placement={pos.placement()}
           style={{
             ...pos.floatingStyles(),
@@ -57,7 +60,7 @@ export function TooltipContent(props: TooltipContentProps) {
               onMouseLeave={ctx.requestClose}
               style={{
                 "transform-origin": getTransformOrigin(pos.placement()),
-                ...(typeof local.style === "object" ? local.style : undefined),
+                ...(typeof props.style === "object" ? props.style : undefined),
               }}
               class={clsx(
                 "inline-flex w-fit max-w-xs items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs text-background",
@@ -69,11 +72,11 @@ export function TooltipContent(props: TooltipContentProps) {
                 "data-[side=bottom]:slide-in-from-top-2",
                 "data-[side=left]:slide-in-from-right-2",
                 "data-[side=right]:slide-in-from-left-2",
-                local.class,
+                props.class,
               )}
               {...rest}
             >
-              <TooltipContentContext.Provider
+              <TooltipContentContext
                 value={{
                   middlewareData: pos.middlewareData,
                   reference: ctx.reference,
@@ -82,8 +85,8 @@ export function TooltipContent(props: TooltipContentProps) {
                   animationState,
                 }}
               >
-                {local.children}
-              </TooltipContentContext.Provider>
+                {props.children}
+              </TooltipContentContext>
             </div>
           </div>
         </div>

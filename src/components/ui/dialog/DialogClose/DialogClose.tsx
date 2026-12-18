@@ -1,16 +1,16 @@
-import { mergeProps, Show } from "solid-js";
+import { merge, Show } from "solid-js";
 import type { DialogCloseProps } from "./DialogClose.types";
 import { Button } from "~/components/ui/button";
 import { callEventHandler, clsx } from "~/utils";
 import { classes } from "./DialogClose.styles";
-import { X } from "lucide-solid";
+import { X } from "@lucide/solid";
 import { t } from "~/i18n";
 import { useDialogContext } from "../Dialog";
 
 export const DialogClose = (props: DialogCloseProps) => {
   const { setOpen } = useDialogContext();
 
-  const merged = mergeProps(
+  const merged = merge(
     {
       variant: "ghost",
       size: "sm",

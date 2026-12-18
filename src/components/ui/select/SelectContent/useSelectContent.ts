@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 import {
   createPositioner,
   toPlacement,
@@ -81,24 +81,30 @@ export function useSelectContent(
     () => ctx.open() && !pos.middlewareData().hide?.referenceHidden,
   );
 
-  createEffect(() => {
-    if (ctx.open()) {
-      pos.update();
-    }
-  });
+  createEffect(
+    () => ctx.open(),
+    (isOpen) => {
+      if (isOpen) {
+        pos.update();
+      }
+    },
+  );
 
   const [animationState, setAnimationState] = createSignal<"open" | "closed">(
     "closed",
   );
 
-  createEffect(() => {
-    if (isVisible()) {
+  createEffect(
+    () => isVisible(),
+    (visible) => {
+      if (!visible) {
+        setAnimationState("closed");
+        return;
+      }
       const raf = requestAnimationFrame(() => setAnimationState("open"));
-      onCleanup(() => cancelAnimationFrame(raf));
-    } else {
-      setAnimationState("closed");
-    }
-  });
+      return () => cancelAnimationFrame(raf);
+    },
+  );
 
   const mounted = isVisible;
 
