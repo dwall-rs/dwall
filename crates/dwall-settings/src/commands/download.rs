@@ -3,7 +3,7 @@
 use tauri::State;
 
 use crate::error::DwallSettingsResult;
-use crate::filesystem::{validate_theme_id, validate_theme_roots};
+use crate::filesystem::{validate_download_theme_id, validate_theme_roots};
 use crate::network::progress::ProgressEmitter;
 use crate::theme::downloader::ThemeDownloader;
 
@@ -14,8 +14,9 @@ pub async fn download_theme_cmd<R: tauri::Runtime>(
     config: dwall::Config,
     theme_id: &str,
 ) -> DwallSettingsResult<()> {
-    // The id becomes a directory name and the downloader clears it before writing.
-    validate_theme_id(theme_id)?;
+    // The id becomes a directory name and the downloader clears it before writing;
+    // the staging and transfer names append a suffix, so the bound accounts for it.
+    validate_download_theme_id(theme_id)?;
 
     // The roots become the parent directories of `remove_dir_all` and the
     // extraction target, so they get the same validation as every other command

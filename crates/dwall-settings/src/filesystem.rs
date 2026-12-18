@@ -67,6 +67,27 @@ pub fn validate_theme_id(theme_id: &str) -> DwallSettingsResult<()> {
 /// Longest theme id Windows keeps as one path component, in UTF-16 code units.
 const MAX_THEME_ID_UNITS: usize = 255;
 
+/// Longest suffix the downloader appends to a theme id: `.staging` or `.zip.tmp`.
+const DOWNLOAD_SUFFIX_UNITS: usize = 8;
+
+/// Validates a theme id that is about to be downloaded.
+///
+/// A downloaded theme is stored as `<id>.staging` and `<id>.zip.tmp` before it becomes
+/// `<id>`, so an id at the 255-unit limit would compose a component Windows cannot
+/// create and the download would fail on its first write. The custom-directory limit
+/// stays at 255: those ids are never given a suffix.
+pub fn validate_download_theme_id(theme_id: &str) -> DwallSettingsResult<()> {
+    validate_theme_id(theme_id)?;
+
+    if theme_id.encode_utf16().count() + DOWNLOAD_SUFFIX_UNITS > MAX_THEME_ID_UNITS {
+        return Err(DwallSettingsError::Other(format!(
+            "Invalid theme id: '{theme_id}' leaves no room for the download suffixes"
+        )));
+    }
+
+    Ok(())
+}
+
 // ── Windows name rules ──────────────────────────────────────────────────────
 
 /// Whether Windows refuses to write `name` as an ordinary file in a directory.
@@ -427,6 +448,16 @@ mod tests {
     fn validate_theme_id_rejects_overlong_names() {
         assert!(validate_theme_id(&"a".repeat(255)).is_ok());
         assert!(validate_theme_id(&"a".repeat(256)).is_err());
+    }
+
+    /// The download composes `<id>.staging` / `<id>.zip.tmp`; an id that leaves no
+    /// room for the suffix would fail on the first write, not on the id's own length.
+    #[test]
+    fn a_download_id_leaves_room_for_the_artifact_suffix() {
+        assert!(validate_download_theme_id(&"a".repeat(247)).is_ok());
+        assert!(validate_download_theme_id(&"a".repeat(248)).is_err());
+        // The custom-directory limit is unaffected.
+        assert!(validate_theme_id(&"a".repeat(255)).is_ok());
     }
 
     /// Windows measures a component in UTF-16 units: a legal CJK name above 128 bytes
