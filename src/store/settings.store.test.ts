@@ -19,7 +19,7 @@ vi.mock("@/ipc", () => ({
   moveDirectory: mocks.moveDirectory,
 }));
 
-vi.mock("@/components/ui/toast", () => ({
+vi.mock("@neut/ui/components/toast", () => ({
   toast: { error: mocks.toastError, success: vi.fn(), info: vi.fn() },
 }));
 

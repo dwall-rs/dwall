@@ -1,7 +1,7 @@
 // Responsibility: the engine's live state and its one action — start, or stop after a
 // confirmation. Lives in the sidebar so the answer to "is it running?" is never a page away.
 import { createMemo, createSignal, Loading, Show } from "solid-js";
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import {
   Dialog,
   DialogContent,
@@ -9,7 +9,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
+} from "@neut/ui/components/dialog";
 import { t } from "@/i18n";
 import { engineStore, start as startDaemon, stop } from "@/store/engine.store";
 import { modeStore } from "@/store/mode.store";
@@ -18,7 +18,7 @@ import { useSolarPosition } from "@/hooks/useSolarPosition";
 import { resourceValue } from "@/lib/resource";
 import { clsx, formatAngle } from "@/utils";
 import { openPrivacyLocationSettings } from "@/ipc";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@neut/ui/components/toast";
 import {
   LoaderCircle,
   MapPin,

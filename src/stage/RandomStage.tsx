@@ -19,7 +19,7 @@ import { useSolarPosition } from "@/hooks/useSolarPosition";
 import { availableThemes, themeById } from "@/store/catalog.selectors";
 import { randomStore } from "@/store/random.store";
 import { setView } from "@/store/ui.store";
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import { clsx } from "@/utils";
 import { ThemeThumbnail } from "@/scene/ThemeThumbnail";
 import { PreviewPlate } from "./PreviewPlate";

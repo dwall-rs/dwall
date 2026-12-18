@@ -2,14 +2,14 @@
 import { Match, Show, Switch } from "solid-js";
 import { t } from "@/i18n";
 import { check, install, restart, updateStore } from "@/store/update.store";
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog";
+} from "@neut/ui/components/dialog";
 import {
   Check,
   Download,

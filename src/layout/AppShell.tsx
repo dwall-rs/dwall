@@ -2,8 +2,8 @@
 // surface, global navigation shortcuts, and the overlays that belong to the window
 // rather than to a page.
 import { Match, Switch, createEffect, onSettled } from "solid-js";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { Toaster } from "@/components/ui/toast";
+import { TooltipProvider } from "@neut/ui/components/tooltip";
+import { Toaster } from "@neut/ui/components/toast";
 import { useThemeEngine } from "@/hooks/useThemeEngine";
 import { showsTitlebarBorder } from "@/store/ui.selectors";
 import { setView, uiStore } from "@/store/ui.store";

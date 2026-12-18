@@ -1,1 +1,0 @@
-export { FieldLegend } from "./FieldLegend";

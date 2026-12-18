@@ -12,7 +12,7 @@ vi.mock("@/ipc", () => ({
   relaunchApp: mocks.relaunchApp,
 }));
 
-vi.mock("@/components/ui/toast", () => ({
+vi.mock("@neut/ui/components/toast", () => ({
   toast: {
     info: mocks.toastInfo,
     error: mocks.toastError,

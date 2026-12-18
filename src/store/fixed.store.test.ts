@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/ipc", () => ({
   resolveMonitorThemes: mocks.resolveMonitorThemes,
 }));
-vi.mock("@/components/ui/toast", () => ({
+vi.mock("@neut/ui/components/toast", () => ({
   toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() },
 }));
 vi.mock("@/i18n", () => ({ t: (key: string) => key }));

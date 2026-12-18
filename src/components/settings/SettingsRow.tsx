@@ -9,7 +9,7 @@ import {
   FieldContent,
   FieldDescription,
   FieldTitle,
-} from "@/components/ui/field";
+} from "@neut/ui/components/field";
 import { clsx } from "@/utils";
 
 interface Props {

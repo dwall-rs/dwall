@@ -3,7 +3,7 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { assetUrl } from "@/ipc";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@neut/ui/components/skeleton";
 import { clsx } from "@/utils";
 
 /** Only surface the skeleton once loading takes longer than this, to avoid flashing on instant/cached images. */

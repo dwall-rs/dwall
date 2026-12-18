@@ -1,6 +1,6 @@
 // Responsibility: random-mode commit — pool size, unsaved state, and the save that
 // writes it to the engine. Only rendered while there is something to commit.
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import { t } from "@/i18n";
 import { randomStore, isDirty, save, discard } from "@/store/random.store";
 import { availableThemes } from "@/store/catalog.selectors";

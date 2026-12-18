@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   logError: vi.fn(),
 }));
 
-vi.mock("@/components/ui/toast", () => ({
+vi.mock("@neut/ui/components/toast", () => ({
   toast: { error: mocks.toastError },
 }));
 vi.mock("@/i18n", () => ({ t: (key: string) => key }));

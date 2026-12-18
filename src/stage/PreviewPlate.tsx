@@ -11,7 +11,7 @@ import {
 import type { Wallpaper } from "@/models/types";
 import { t } from "@/i18n";
 import { ThemeThumbnail } from "@/scene/ThemeThumbnail";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@neut/ui/components/dialog";
 import { formatAngle } from "@/utils";
 import { ChevronLeft, ChevronRight, Maximize2, Sparkles } from "@lucide/solid";
 import {

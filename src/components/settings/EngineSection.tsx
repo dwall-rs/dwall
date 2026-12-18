@@ -1,6 +1,6 @@
 // Responsibility: Engine & solar-angle matching group — launch at startup / check interval / coordinates (automatic or manual) / lock screen.
-import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
+import { Button } from "@neut/ui/components/button";
+import { Switch } from "@neut/ui/components/switch";
 import {
   patch,
   patchAutomatic,
@@ -21,7 +21,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@neut/ui/components/select";
 import { SettingsRow } from "./SettingsRow";
 import { useSaveFlash } from "./useSaveFlash";
 import { t } from "@/i18n";
@@ -40,9 +40,9 @@ import {
   InputGroupButton,
   InputGroupInput,
   InputGroupText,
-} from "../ui/input-group";
-import { Field, FieldGroup, FieldLabel } from "../ui/field";
-import { Input } from "../ui/input";
+} from "@neut/ui/components/input-group";
+import { Field, FieldGroup, FieldLabel } from "@neut/ui/components/field";
+import { Input } from "@neut/ui/components/input";
 import {
   checkAutoStart,
   disableAutoStart,
@@ -50,7 +50,7 @@ import {
   pickImage,
 } from "@/ipc";
 import { colorSchemePauseStore } from "@/store/color-scheme-pause.store";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@neut/ui/components/toast";
 
 export function EngineSection() {
   const { flash, ok } = useSaveFlash();
@@ -400,7 +400,7 @@ export function EngineSection() {
           }
         />
       </Show>
-      <div class="border-b border-border px-[18px] py-4">
+      <div class="border-b border-border px-4.5 py-4">
         <div class="text-[14.5px] font-bold!">
           {t("settings.engine.onBattery")}
         </div>

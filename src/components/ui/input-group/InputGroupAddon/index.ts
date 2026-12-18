@@ -1,1 +1,0 @@
-export { InputGroupAddon } from "./InputGroupAddon";

@@ -5,7 +5,7 @@ import { createStore } from "solid-js";
 import { getMonitors, getThemeCatalog } from "@/ipc";
 import type { CatalogTheme, DisplayMonitor } from "@/ipc";
 import { sortMonitors } from "@/models/monitors";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@neut/ui/components/toast";
 import { t } from "@/i18n";
 import { logger } from "@/utils";
 

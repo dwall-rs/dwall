@@ -10,7 +10,7 @@ vi.mock("@/ipc", () => ({
   getColorSchemePause: mocks.getColorSchemePause,
   setColorSchemePause: mocks.setColorSchemePause,
 }));
-vi.mock("@/components/ui/toast", () => ({
+vi.mock("@neut/ui/components/toast", () => ({
   toast: { error: mocks.toastError, success: vi.fn(), info: vi.fn() },
 }));
 vi.mock("@/i18n", () => ({ t: (key: string) => key }));

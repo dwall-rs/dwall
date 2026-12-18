@@ -3,7 +3,7 @@ import { Show } from "solid-js";
 
 import { Download, X } from "@lucide/solid";
 
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import { t } from "@/i18n";
 import { clsx } from "@/utils";
 import {

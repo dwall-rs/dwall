@@ -3,7 +3,7 @@ import { themeStore, setMode } from "@/store/theme.store";
 import type { ThemeMode } from "@/models/types";
 import { t } from "@/i18n";
 import { Monitor, Moon, Sun } from "@lucide/solid";
-import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@neut/ui/components/tabs";
 import { For } from "solid-js";
 
 const ITEMS: {

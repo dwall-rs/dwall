@@ -56,7 +56,7 @@ export function ThemeCard(props: Props) {
     <div
       class={clsx(
         "group relative overflow-hidden rounded-[14px] border bg-card transition-colors",
-        "has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
+        "has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
         selected()
           ? fixed()
             ? "border-primary/60"
@@ -76,7 +76,7 @@ export function ThemeCard(props: Props) {
         )}
       />
 
-      <div class="relative aspect-[16/10] overflow-hidden bg-muted">
+      <div class="relative aspect-16/10 overflow-hidden bg-muted">
         <ThemeThumbnail
           themeId={props.id}
           class="transition-transform duration-500 group-hover:scale-[1.025]"
