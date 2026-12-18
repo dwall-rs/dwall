@@ -16,9 +16,13 @@ on:
       - ".scripts/**"
       - ".packaging/**"
       - "docs/**"
-      # Root-level Markdown (AGENTS.md, README) changes nothing a job builds, but a
-      # pull request that starts no run cannot be merged through the label.
+      # Root-level files (AGENTS.md, README, LICENSE, the dotfiles) change nothing a
+      # job builds, but a pull request that starts no run cannot be merged through the
+      # label.
       - "*.md"
+      - ".gitattributes"
+      - ".gitignore"
+      - "LICENSE"
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"

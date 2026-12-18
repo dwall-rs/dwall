@@ -1,8 +1,9 @@
 name: Auto-merge a labelled pull request
 
-# `pr-check` does not re-run when a label is added, so its own `auto-merge` job only
-# ever sees a label that was already there when its run started. A pull request that
-# was checked first and labelled `automerge` afterwards therefore sat open for ever.
+# `pr-check` does not re-run when a label is added. Its own `auto-merge` job reads the
+# label through the API, so it does see a label added while its run is still going; a
+# pull request that was checked first and labelled `automerge` after that run finished
+# had nothing left to merge it, and therefore sat open for ever.
 #
 # This is the second way in, and it deliberately does not repeat the checks: it reads
 # the `pr-check` run that already happened. When that run is still going, its own
