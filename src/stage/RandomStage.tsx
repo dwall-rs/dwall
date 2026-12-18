@@ -3,11 +3,12 @@
 import {
   createEffect,
   createMemo,
-  createResource,
   createSignal,
+  Errored,
   For,
-  onCleanup,
-  onMount,
+  Loading,
+  onSettled,
+  refresh,
   Show,
 } from "solid-js";
 import type { Wallpaper } from "@/models/types";
@@ -25,43 +26,93 @@ import { PreviewPlate } from "./PreviewPlate";
 import { StageError } from "./StageError";
 import { SunPathPanel } from "./SunPathPanel";
 import { RandomCommitRow } from "./RandomCommitRow";
-import { CalendarDays, Images, Plus } from "lucide-solid";
+import { CalendarDays, Images, Plus } from "@lucide/solid";
+
+/** Shown while the daemon has not drawn a theme yet — and while the first draw is in flight. */
+function NoThemeCard() {
+  return (
+    <div class="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-[18px] border border-dashed border-border-2 bg-card/50 text-center">
+      <CalendarDays class="size-8 text-muted-foreground/50" />
+      <div class="font-display text-[16px] font-semibold">
+        {t("workspace.noThemeYet")}
+      </div>
+      <p class="max-w-[42ch] px-4 text-[12px] leading-relaxed text-muted-foreground">
+        {t("workspace.noThemeDesc")}
+      </p>
+      <Button size="sm" onClick={() => setView("themes")}>
+        <Images class="size-3.5" />
+        {t("workspace.editPool")}
+      </Button>
+    </div>
+  );
+}
 
 export function RandomStage() {
-  const [selection, { refetch: refetchSelection }] =
-    createResource(getRandomSelection);
-  const todayId = createMemo(() =>
-    selection.error ? undefined : (selection()?.theme_id ?? undefined),
-  );
-  const theme = createMemo(() =>
-    todayId() ? themeById(todayId()) : undefined,
-  );
-  const [previewIndex, setPreviewIndex] = createSignal<number | null>(null);
+  // The drawing and the frames of the theme it landed on are one answer: they are
+  // fetched together so the stage never shows a theme with another theme's frames.
+  const selection = createMemo(async () => {
+    const selected = await getRandomSelection();
+    const id = selected?.theme_id ?? null;
+    const angles = id ? await getThemeWallpapers(id) : [];
+    const wallpapers: Wallpaper[] = angles.map((a) => ({
+      index: a.index,
+      solar: { altitude: a.altitude, azimuth: a.azimuth },
+    }));
+    return { id, wallpapers };
+  });
 
-  const [wallpapers, { refetch: refetchWallpapers }] = createResource(
-    todayId,
-    async (id): Promise<Wallpaper[]> => {
-      if (!id) return [];
-      const angles = await getThemeWallpapers(id);
-      return angles.map((a) => ({
-        index: a.index,
-        solar: { altitude: a.altitude, azimuth: a.azimuth },
-      }));
-    },
-  );
+  const todayId = createMemo(() => selection()?.id);
+  const theme = createMemo(() => {
+    const id = todayId();
+    return id ? themeById(id) : undefined;
+  });
+  const list = createMemo(() => selection()?.wallpapers ?? []);
+  const [previewIndex, setPreviewIndex] = createSignal<number | null>(null);
 
   const { position: current } = useSolarPosition({ pollMs: 60_000 });
 
-  const [matchedEntry] = createResource(
+  // The sun match trails the position reading and must not hold the stage: it re-runs
+  // whenever a new reading lands, and the previous answer stays on screen meanwhile.
+  // "pending" suppresses that stale answer for a newly drawn theme.
+  const [match, setMatch] = createSignal<{
+    pending: boolean;
+    entry: number | null;
+  }>({ pending: false, entry: null });
+
+  createEffect(
     () => {
       const cur = resourceValue(current);
       const id = todayId();
-      return id && cur ? { id, cur } : null;
+      return id && cur
+        ? { id, altitude: cur.altitude, azimuth: cur.azimuth }
+        : null;
     },
-    async ({ id, cur }) => await matchWallpaper(id, cur.altitude, cur.azimuth),
+    {
+      effect: (query) => {
+        if (!query) {
+          setMatch({ pending: false, entry: null });
+          return;
+        }
+        let cancelled = false;
+        setMatch((prev) => ({ pending: true, entry: prev.entry }));
+        matchWallpaper(query.id, query.altitude, query.azimuth).then(
+          (entry) => {
+            if (!cancelled) setMatch({ pending: false, entry });
+          },
+          () => {
+            if (!cancelled) setMatch({ pending: false, entry: null });
+          },
+        );
+        return () => {
+          cancelled = true;
+        };
+      },
+      error: () => {
+        setMatch({ pending: false, entry: null });
+      },
+    },
   );
 
-  const list = createMemo(() => resourceValue(wallpapers) ?? []);
   const unique = createMemo(() => {
     const seen = new Set<number>();
     const result: Wallpaper[] = [];
@@ -74,39 +125,49 @@ export function RandomStage() {
     return result;
   });
 
-  // While the matcher is re-running for a newly selected theme, its previous answer
+  // While the matcher is re-running for a newly drawn theme, its previous answer
   // describes a different theme; do not mark that frame as matched.
+  const matchedEntry = createMemo(() =>
+    match().pending ? null : match().entry,
+  );
+
   const matchedIndex = createMemo(() => {
-    const entry = matchedEntry.loading ? null : resourceValue(matchedEntry);
+    const entry = matchedEntry();
     return entry != null ? (list()[entry]?.index ?? null) : null;
   });
 
-  createEffect(() => {
-    todayId();
-    setPreviewIndex(null);
+  createEffect(() => todayId(), {
+    effect: () => {
+      setPreviewIndex(null);
+    },
+    error: () => {
+      setPreviewIndex(null);
+    },
   });
 
   // Saving a new pool can make the daemon draw a different theme; give the restart a
   // moment, then ask again instead of showing yesterday's card until the next reload.
-  createEffect(() => {
-    const savedAt = randomStore.savedAt;
-    if (!savedAt) return;
-    const timer = setTimeout(() => void refetchSelection(), 1200);
-    onCleanup(() => clearTimeout(timer));
-  });
+  createEffect(
+    () => randomStore.savedAt,
+    (savedAt) => {
+      if (!savedAt) return;
+      const timer = setTimeout(() => refresh(selection), 1200);
+      return () => clearTimeout(timer);
+    },
+  );
 
   // The daemon can draw a new theme when the local day changes while this window stays
   // open. Poll slowly, and refresh immediately when the user returns to the window.
-  onMount(() => {
-    const refresh = () => {
-      if (document.visibilityState === "visible") void refetchSelection();
+  onSettled(() => {
+    const reload = () => {
+      if (document.visibilityState === "visible") refresh(selection);
     };
-    const timer = setInterval(refresh, 10 * 60_000);
-    document.addEventListener("visibilitychange", refresh);
-    onCleanup(() => {
+    const timer = setInterval(reload, 10 * 60_000);
+    document.addEventListener("visibilitychange", reload);
+    return () => {
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    });
+      document.removeEventListener("visibilitychange", reload);
+    };
   });
 
   const active = createMemo(() => {
@@ -114,8 +175,20 @@ export function RandomStage() {
     if (previewIndex() != null) {
       return items.find((w) => w.index === previewIndex()) ?? null;
     }
-    const entry = matchedEntry.loading ? null : resourceValue(matchedEntry);
+    const entry = matchedEntry();
     return entry != null ? (items[entry] ?? null) : (items[0] ?? null);
+  });
+
+  // The pool card sits outside the stage's loading boundary, so it reads a settled
+  // snapshot of today's theme instead of suspending on the drawing.
+  const [todayName, setTodayName] = createSignal<string | null>(null);
+  createEffect(() => theme()?.name ?? null, {
+    effect: (name) => {
+      setTodayName(name);
+    },
+    error: () => {
+      setTodayName(null);
+    },
   });
 
   const pool = createMemo(() =>
@@ -125,61 +198,38 @@ export function RandomStage() {
   );
   const total = createMemo(() => availableThemes().length);
 
+  const retrySelection = (reset: () => void) => {
+    refresh(selection);
+    reset();
+  };
+
   return (
     <div class="grid items-start gap-5 min-[1400px]:grid-cols-[minmax(0,1fr)_360px]">
       <div class="flex min-w-0 flex-col gap-4">
-        <Show
-          when={!selection.error}
-          fallback={
+        <Errored
+          fallback={(error, reset) => (
             <StageError
-              message={String(selection.error)}
-              onRetry={() => void refetchSelection()}
+              message={String(error())}
+              onRetry={() => retrySelection(reset)}
             />
-          }
+          )}
         >
-          <Show
-            when={theme()}
-            fallback={
-              <div class="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-[18px] border border-dashed border-border-2 bg-card/50 text-center">
-                <CalendarDays class="size-8 text-muted-foreground/50" />
-                <div class="font-display text-[16px] font-semibold">
-                  {t("workspace.noThemeYet")}
-                </div>
-                <p class="max-w-[42ch] px-4 text-[12px] leading-relaxed text-muted-foreground">
-                  {t("workspace.noThemeDesc")}
-                </p>
-                <Button size="sm" onClick={() => setView("themes")}>
-                  <Images class="size-3.5" />
-                  {t("workspace.editPool")}
-                </Button>
-              </div>
-            }
-          >
-            {(today) => (
-              <Show
-                when={wallpapers.error}
-                fallback={
-                  <PreviewPlate
-                    themeId={today().id}
-                    themeName={today().name}
-                    scopeName={t("workspace.today")}
-                    wallpapers={unique()}
-                    wallpaper={active()}
-                    matchedIndex={matchedIndex()}
-                    onSelect={setPreviewIndex}
-                  />
-                }
-              >
-                {(error) => (
-                  <StageError
-                    message={String(error())}
-                    onRetry={() => void refetchWallpapers()}
-                  />
-                )}
-              </Show>
-            )}
-          </Show>
-        </Show>
+          <Loading fallback={<NoThemeCard />}>
+            <Show when={theme()} fallback={<NoThemeCard />}>
+              {(today) => (
+                <PreviewPlate
+                  themeId={today().id}
+                  themeName={today().name}
+                  scopeName={t("workspace.today")}
+                  wallpapers={unique()}
+                  wallpaper={active()}
+                  matchedIndex={matchedIndex()}
+                  onSelect={setPreviewIndex}
+                />
+              )}
+            </Show>
+          </Loading>
+        </Errored>
 
         <section class="min-w-0">
           <div class="mb-2.5 flex items-baseline justify-between gap-3">
@@ -256,13 +306,13 @@ export function RandomStage() {
                 {t("workspace.today")}
               </div>
               <div class="mt-1 truncate text-[12px] font-medium">
-                {theme()?.name ?? t("workspace.noThemeYet")}
+                {todayName() ?? t("workspace.noThemeYet")}
               </div>
             </div>
             <span
               class={clsx(
                 "ml-2 size-1.5 shrink-0 rounded-full",
-                theme() ? "bg-success" : "bg-muted-foreground",
+                todayName() ? "bg-success" : "bg-muted-foreground",
               )}
             />
           </div>
@@ -274,18 +324,24 @@ export function RandomStage() {
           </Show>
         </section>
 
-        <Show when={resourceValue(current)}>
-          {(cur) => (
-            <Show when={unique().length > 0}>
-              <SunPathPanel
-                wallpapers={list()}
-                current={cur()}
-                matchedEntry={resourceValue(matchedEntry) ?? null}
-                fullWidth
-              />
+        {/* The aside repeats the stage's reads, so a backend failure that the stage
+            already reports must not escape here as an unhandled error. */}
+        <Errored fallback={null}>
+          <Loading fallback={null}>
+            <Show when={resourceValue(current)}>
+              {(cur) => (
+                <Show when={unique().length > 0}>
+                  <SunPathPanel
+                    wallpapers={list()}
+                    current={cur()}
+                    matchedEntry={matchedEntry()}
+                    fullWidth
+                  />
+                </Show>
+              )}
             </Show>
-          )}
-        </Show>
+          </Loading>
+        </Errored>
 
         <RandomCommitRow />
       </aside>

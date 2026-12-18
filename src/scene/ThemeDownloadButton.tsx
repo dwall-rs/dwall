@@ -1,7 +1,7 @@
 // Responsibility: compact install control for one theme that is not on disk — start the download, show its percent, cancel it, retry after a failure. Used wherever a theme is listed (library tile, random pool collage), so both modes install themes the same way.
 import { Show } from "solid-js";
 
-import { Download, X } from "lucide-solid";
+import { Download, X } from "@lucide/solid";
 
 import { t } from "@/i18n";
 import { clsx } from "@/utils";

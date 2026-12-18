@@ -5,7 +5,7 @@ import { t } from "@/i18n";
 import { randomStore, isDirty, save, discard } from "@/store/random.store";
 import { availableThemes } from "@/store/catalog.selectors";
 import { createMemo, Show } from "solid-js";
-import { LoaderCircle, Save } from "lucide-solid";
+import { LoaderCircle, Save } from "@lucide/solid";
 
 export function RandomCommitRow() {
   const dirty = createMemo(() => isDirty(randomStore));

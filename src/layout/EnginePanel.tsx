@@ -1,6 +1,6 @@
 // Responsibility: the engine's live state and its one action — start, or stop after a
 // confirmation. Lives in the sidebar so the answer to "is it running?" is never a page away.
-import { createMemo, createSignal, Show } from "solid-js";
+import { createMemo, createSignal, Loading, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,7 +25,7 @@ import {
   Power,
   Square,
   TriangleAlert,
-} from "lucide-solid";
+} from "@lucide/solid";
 
 export function EnginePanel() {
   const [confirmOpen, setConfirmOpen] = createSignal(false);
@@ -102,34 +102,36 @@ export function EnginePanel() {
 
         <Show when={engineStore.running}>
           <div class="mt-2.5 flex items-center gap-2 rounded-lg bg-muted/55 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
-            <Show when={p()} fallback={<span>—</span>}>
-              {(pos) => (
-                <>
-                  <span
-                    class={
-                      pos().altitude < 0
-                        ? "text-muted-foreground"
-                        : "text-solar"
-                    }
-                  >
-                    {pos().altitude < 0 ? "☾" : "☀"}
-                  </span>
-                  <span>
-                    {t("app.engine.altitude")}{" "}
-                    <span class="text-foreground">
-                      {formatAngle(pos().altitude)}°
+            <Loading fallback={<span>—</span>}>
+              <Show when={p()} fallback={<span>—</span>}>
+                {(pos) => (
+                  <>
+                    <span
+                      class={
+                        pos().altitude < 0
+                          ? "text-muted-foreground"
+                          : "text-solar"
+                      }
+                    >
+                      {pos().altitude < 0 ? "☾" : "☀"}
                     </span>
-                  </span>
-                  <span class="text-border-2">|</span>
-                  <span>
-                    {t("app.engine.azimuth")}{" "}
-                    <span class="text-foreground">
-                      {formatAngle(pos().azimuth)}°
+                    <span>
+                      {t("app.engine.altitude")}{" "}
+                      <span class="text-foreground">
+                        {formatAngle(pos().altitude)}°
+                      </span>
                     </span>
-                  </span>
-                </>
-              )}
-            </Show>
+                    <span class="text-border-2">|</span>
+                    <span>
+                      {t("app.engine.azimuth")}{" "}
+                      <span class="text-foreground">
+                        {formatAngle(pos().azimuth)}°
+                      </span>
+                    </span>
+                  </>
+                )}
+              </Show>
+            </Loading>
           </div>
         </Show>
 

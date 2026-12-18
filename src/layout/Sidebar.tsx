@@ -17,7 +17,7 @@ import {
   Sun,
   SunMedium,
   SunMoon,
-} from "lucide-solid";
+} from "@lucide/solid";
 import Logo from "@/assets/dwall.svg";
 import { EnginePanel } from "./EnginePanel";
 
@@ -162,7 +162,7 @@ export function Sidebar() {
                     <button
                       type="button"
                       aria-label={t(item.key)}
-                      aria-pressed={active()}
+                      aria-pressed={active() ? "true" : "false"}
                       title={t(item.key)}
                       onClick={() => setMode(item.value)}
                       class={clsx(

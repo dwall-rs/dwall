@@ -1,13 +1,7 @@
 // Responsibility: Wallpaper image (local file). Shows a placeholder when path is empty (customizable),
 //               and a delayed skeleton while the image is still decoding.
-import {
-  createEffect,
-  createSignal,
-  type JSXElement,
-  on,
-  onCleanup,
-  Show,
-} from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { assetUrl } from "@/ipc";
 import { Skeleton } from "@/components/ui/skeleton";
 import { clsx } from "@/utils";
@@ -19,7 +13,7 @@ interface Props {
   path: string | null;
   fit?: "cover" | "contain";
   class?: string;
-  fallback?: JSXElement;
+  fallback?: JSX.Element;
   /** Fired after the `<img>` has decoded; used by the preview crossfade. */
   onLoad?: () => void;
 }
@@ -31,23 +25,24 @@ export function WallpaperImage(props: Props) {
 
   // Reset when the source changes so a new image shows its loading state again.
   createEffect(
-    on(
-      () => props.path,
-      () => {
-        setLoaded(false);
-        setErrored(false);
-      },
-    ),
+    () => props.path,
+    () => {
+      setLoaded(false);
+      setErrored(false);
+    },
   );
 
-  createEffect(() => {
-    if (loaded() || errored()) {
-      setShowSkeleton(false);
-      return;
-    }
-    const timer = setTimeout(() => setShowSkeleton(true), SKELETON_DELAY_MS);
-    onCleanup(() => clearTimeout(timer));
-  });
+  createEffect(
+    () => loaded() || errored(),
+    (settled) => {
+      if (settled) {
+        setShowSkeleton(false);
+        return;
+      }
+      const timer = setTimeout(() => setShowSkeleton(true), SKELETON_DELAY_MS);
+      return () => clearTimeout(timer);
+    },
+  );
 
   const placeholder = () =>
     props.fallback ?? (
