@@ -249,15 +249,15 @@ gh pr create --base main --fill
   history stays linear and the diff stays reviewable.
 - **No direct pushes, no force-pushes to `main`, no `--no-verify`.** An urgent one-line fix
   is still a pull request; it is merged as soon as the checks that cover it are green and a
-  round is recorded.
+  clean round is recorded.
 - **Add the `automerge` label when the pull request is ready.** Ready means the latest
   isolated review round is clean and recorded on the pull request (see below). Adding the
-  label runs `automerge-on-label.yml`, which merges the pull request with a merge commit
-  once the `pr-check` run for the head being merged is green — a skipped check is fine, a
-  failed one is not. (`pr-check`'s own `auto-merge` job only sees a label that was already
-  present when its run started, which is the rarer order.) Root-level files such as
-  `AGENTS.md` are in the path filter, so a docs-only change still has a run for the
-  label-triggered job to consult. Without the label the pull request waits for a human.
+  label merges the pull request with a merge commit once the `pr-check` run for the head
+  being merged is green — a skipped check is fine, a failed one is not — either through
+  `automerge-on-label.yml` (the run has finished, which is the usual order) or through
+  `pr-check`'s own `auto-merge` job, which reads the label live while its run is still
+  going. Root-level files are in the path filter, so a docs-only change still has a run for
+  either job to consult. Without the label the pull request waits for a human.
 - **Label the pull request by its type.** There is no `test`, `ci` or `chore` label, so map
   the commit type onto the labels that exist: `fix` → `fix`, `feat` → `feature`, `perf` →
   `performance`, `refactor` → `refactor`, `style` → `style`, `ci` → `github_actions`,
@@ -305,10 +305,9 @@ or by hand — is of exactly the head that was reviewed.
   review by a **new** subagent. Reusing the previous reviewer's context is not an isolated
   review.
 - **Answer, do not ignore.** Every `blocking` finding is fixed, or rebutted on the pull
-  request with the code that shows it does not apply and accepted by the reviewer in a later
-  round or by the maintainer in the thread. Every `nit` is fixed or answered. A round is
-  clean only when the reviewer's verdict is clean, and the record lists each finding's
-  disposition.
+  request with the code that shows it does not apply and confirmed by the reviewer in a
+  later round. Every `nit` is fixed or answered. A round is clean only when the reviewer's
+  verdict is clean, and the record lists each finding's disposition.
 - **Record the round on the pull request.** Post the reviewer's report verbatim — its
   `verdict:` line, findings and what it verified — as a comment in English, then add your
   own notes in a separate paragraph: the reviewed head SHA, the reviewer agent, and each
