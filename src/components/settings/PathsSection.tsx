@@ -1,5 +1,5 @@
 // Responsibility: Directories & download sources group — themes directory (select / migrate) + network (mirror template / SOCKS5).
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import {
   changeThemesDirectory,
   type NetworkType,
@@ -13,7 +13,7 @@ import {
 } from "@/store/settings.store";
 import { isSocks5 } from "@/models/config";
 import { t } from "@/i18n";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@neut/ui/components/toast";
 import { openDir, openUrl, pickDirectory } from "@/ipc";
 import { runExternalAction } from "@/lib/external-action";
 import { SettingsGroup } from "./SettingsGroup";
@@ -31,10 +31,10 @@ import {
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
-} from "../ui/input-group";
-import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
-import { Field, FieldGroup, FieldLabel } from "../ui/field";
-import { Input } from "../ui/input";
+} from "@neut/ui/components/input-group";
+import { Tabs, TabsList, TabsTrigger } from "@neut/ui/components/tabs";
+import { Field, FieldGroup, FieldLabel } from "@neut/ui/components/field";
+import { Input } from "@neut/ui/components/input";
 
 const MIRROR_TEMPLATES_URL =
   "https://github.com/dwall-rs/dwall/blob/main/docs/mirror-templates.md";

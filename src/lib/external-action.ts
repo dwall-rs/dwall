@@ -1,6 +1,6 @@
 // Responsibility: run a "open this in Explorer/browser" action and report a rejection
 // instead of leaving an unhandled promise rejection.
-import { toast } from "@/components/ui/toast";
+import { toast } from "@neut/ui/components/toast";
 import { t } from "@/i18n";
 import { logger } from "@/utils";
 

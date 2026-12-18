@@ -8,7 +8,7 @@ import {
   startEngine,
   stopEngine,
 } from "@/ipc";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@neut/ui/components/toast";
 import { t } from "@/i18n";
 import { queueConfigWrite } from "./config-write-queue";
 import { syncStoppedSettings } from "./settings-refresh";

@@ -3,7 +3,7 @@
 import { For, Show } from "solid-js";
 import { PageHeader } from "@/layout/PageHeader";
 import { ModeToggle } from "@/layout/ModeToggle";
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import { t } from "@/i18n";
 import { modeStore } from "@/store/mode.store";
 import { fixedStore, selectMon, toggleUnified } from "@/store/fixed.store";

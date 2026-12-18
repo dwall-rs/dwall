@@ -1,6 +1,7 @@
 /* @refresh reload */
 import { render } from "@solidjs/web";
 
+import "@neut/ui/ui.css";
 import "./index.css";
 
 import App from "./App";

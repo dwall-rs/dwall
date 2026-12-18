@@ -3,7 +3,7 @@
 //       notices a theme change it did not make, so the window polls instead of owning it.
 import { createSignal } from "solid-js";
 
-import { toast } from "@/components/ui/toast";
+import { toast } from "@neut/ui/components/toast";
 import { t } from "@/i18n";
 import { getColorSchemePause, setColorSchemePause } from "@/ipc";
 import type { ColorSchemePause } from "@/ipc";

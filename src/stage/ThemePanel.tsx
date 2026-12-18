@@ -1,7 +1,7 @@
 // Responsibility: the fixed-mode control deck — what is selected, whether it is
 // live, and the one commit action for this scope.
 import { createSignal, Show } from "solid-js";
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import { t } from "@/i18n";
 import type { Theme } from "@/models/types";
 import {

@@ -136,6 +136,12 @@ bun run build   # release: vite build + daemon release + tauri bundle
 - **i18n** uses `@solid-primitives/i18n`. When adding UI strings, update every
   locale file under `src/i18n/` (`en-US`, `zh-CN`, `zh-HK`, `zh-TW`, `ja-JP`,
   `ko-KR`).
+- **UI primitives come from `@neut/ui`.** Button, Dialog, Select, Tabs, Toast, Tooltip,
+  Field, Input, Switch and the rest are the published package, not a local fork; import
+  them from `@neut/ui/components/<name>` and do not reintroduce a copy under
+  `src/components`. The package ships precompiled Solid 2 code and one full stylesheet:
+  import `@neut/ui/ui.css` **before** `./index.css` in the entry point, so the app's
+  design tokens win over the library defaults.
 - **Feature-first structure.** Organize UI by capability (`stage/`, `scope/`,
   `library/`, `scene/`, `views/`, `layout/`, `components/settings/`); shared
   infrastructure lives in `store/`, `hooks/`, `lib/`, `utils/`, `types/`.

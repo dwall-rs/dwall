@@ -1,1 +1,0 @@
-export { InputGroupText } from "./InputGroupText";

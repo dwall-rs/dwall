@@ -2,7 +2,7 @@
 // gives the page the standard Ctrl+S shortcut. Rendered by the shell so it does not
 // scroll away with the section that was edited.
 import { createEffect, createMemo, Show } from "solid-js";
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import { t } from "@/i18n";
 import {
   discard,

@@ -17,7 +17,7 @@ import {
   readConfigFile,
   writeConfigFile,
 } from "@/ipc";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@neut/ui/components/toast";
 import { t } from "@/i18n";
 import { logger } from "@/utils";
 import { queueConfigWrite } from "./config-write-queue";

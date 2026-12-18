@@ -3,8 +3,8 @@
 import { For, Show, createMemo } from "solid-js";
 import { PageHeader } from "@/layout/PageHeader";
 import { ModeToggle } from "@/layout/ModeToggle";
-import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
+import { Button } from "@neut/ui/components/button";
+import { Switch } from "@neut/ui/components/switch";
 import { t } from "@/i18n";
 import { reloadCatalog } from "@/store/bootstrap";
 import { catalogStore } from "@/store/catalog.store";

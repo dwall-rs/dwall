@@ -3,7 +3,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { ThemeSegmented } from "./ThemeSegmented";
 import { LanguageRow } from "./LanguageRow";
-import { Switch } from "@/components/ui/switch";
+import { Switch } from "@neut/ui/components/switch";
 import { patch, settingsStore } from "@/store/settings.store";
 import { setTitlebarBorder, uiStore } from "@/store/ui.store";
 import { titleBarMatchesContent } from "@/store/ui.selectors";

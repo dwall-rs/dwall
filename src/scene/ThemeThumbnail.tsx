@@ -8,7 +8,7 @@ import type { JSX } from "@solidjs/web";
 import { getOrSaveCachedThumbnails, mirrorUrl } from "@/ipc";
 import { catalogStore } from "@/store/catalog.store";
 import { settingsStore } from "@/store/settings.store";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@neut/ui/components/skeleton";
 import { WallpaperImage } from "./WallpaperImage";
 
 /** Only surface the skeleton once loading takes longer than this, to avoid flashing on cached thumbnails. */

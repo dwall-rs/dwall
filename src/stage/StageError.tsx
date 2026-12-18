@@ -2,7 +2,7 @@
 // "could not load" is not rendered as "not installed" or "no theme drawn yet".
 import { RefreshCw } from "@lucide/solid";
 
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import { t } from "@/i18n";
 
 interface Props {

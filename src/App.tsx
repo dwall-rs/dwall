@@ -1,7 +1,7 @@
 // Responsibility: root component, renders the shell only; holds no business state (state lives in the individual stores).
 import { AppShell } from "@/layout/AppShell";
 import { Errored, onSettled } from "solid-js";
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import { applySystemLocale, t } from "@/i18n";
 import { bootstrap } from "./store/bootstrap";
 import { refresh as refreshEngine } from "./store/engine.store";

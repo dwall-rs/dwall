@@ -15,7 +15,7 @@ vi.mock("@/ipc", () => ({
   cancelThemeDownload: mocks.cancelThemeDownload,
 }));
 
-vi.mock("@/components/ui/toast", () => ({
+vi.mock("@neut/ui/components/toast", () => ({
   toast: { error: mocks.toastError, info: vi.fn(), success: vi.fn() },
 }));
 

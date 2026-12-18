@@ -5,7 +5,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@neut/ui/components/select";
 import { LANGUAGES, locale, setLocale, type Locale } from "@/i18n";
 import { For } from "solid-js";
 

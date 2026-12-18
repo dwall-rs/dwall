@@ -2,7 +2,7 @@
 // section stays mounted so in-page links and the update notification can reach it.
 import { For, Show, createEffect, createSignal } from "solid-js";
 import { PageHeader } from "@/layout/PageHeader";
-import { Button } from "@/components/ui/button";
+import { Button } from "@neut/ui/components/button";
 import { AppearanceSection } from "@/components/settings/AppearanceSection";
 import { EngineSection } from "@/components/settings/EngineSection";
 import { PathsSection } from "@/components/settings/PathsSection";

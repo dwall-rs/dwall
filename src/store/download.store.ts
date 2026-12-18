@@ -8,7 +8,7 @@ import {
 } from "@/ipc";
 import { downloadPercent, isCancellation } from "@/models/download";
 import { t } from "@/i18n";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@neut/ui/components/toast";
 import { logger } from "@/utils";
 import { markInstalled } from "./catalog.store";
 import { settingsStore } from "./settings.store";

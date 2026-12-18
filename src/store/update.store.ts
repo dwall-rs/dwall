@@ -2,7 +2,7 @@
 
 import { createStore } from "solid-js";
 
-import { toast } from "@/components/ui/toast";
+import { toast } from "@neut/ui/components/toast";
 import { t } from "@/i18n";
 import { checkForUpdates, type Update, relaunchApp } from "@/ipc";
 import { logger } from "@/utils";
