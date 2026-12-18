@@ -10,7 +10,7 @@
 
 | 项 | 结果 |
 | --- | --- |
-| `cargo clippy --all-targets -- -D warnings` | exit 0；仅 Cargo 自身的 `unused field authors` 警告（见 L18） |
+| `cargo clippy`（debug / release / 发布特性 `build-script,log-max-level-info` 三档，均 `-D warnings`） | exit 0；仅 Cargo 自身的 `unused field authors` 警告（见 L18） |
 | `cargo test -p dwall --all-features` | 369 passed（lib 342 + bin 14 + 集成 13） |
 | `cargo test -p dwall-settings --bins` | 238 passed |
 | `cargo test -p logging -p time` | 20 + 95 passed |
@@ -49,7 +49,7 @@
 | M9 | 中 | `src/stage/ThemeDownload.tsx:30` | 另一主题下载中时按钮仍可点，点了静默无效 |
 | M10 | 中 | `src/stage/SunPathPanel.tsx:47` | 日轨只按位置源取一次，窗口跨午夜后仍画昨天的弧线 |
 
-低风险与打磨项见正文 L 系列（共 23 条）。
+低风险与打磨项见正文 L 系列（共 24 条）。
 
 ## 2. 功能实现
 
@@ -86,7 +86,7 @@
   后果与 AGENTS.md 的 GitCode 规则不一致。建议只把"非空模板"或 SOCKS5 视为 GitHub 通路。
 - **M6 更新检查无超时**（`commands/system.rs:151-158`）：全 crate 没有 `.timeout(`；`tauri-plugin-updater` 2.14.1
   只在显式设置时才加超时（`updater.rs:591`、`:849`）。握手成功但不再发送数据的代理会让 `check()` 永久挂起，
-  前端 `status === "checking"` 又拒绝重试，控件永远停在"检查中"。建议 `builder.timeout(30s)` 并给 `Update.timeout` 赋值。
+  前端 `status === "checking"` 又拒绝重试，控件永远停在"检查中"。建议 `builder.timeout(60s)` 并给 `Update.timeout` 赋值（慢链路也要能下完安装包，实现取 60 s）。
 - **M7 阻塞 IO 在 async worker 上**：`downloader.rs:177` 的 `verify_staged_theme` → `ThemeValidator::validate_uncached`
   （同步 stat/parse 每个帧图），以及 `commands/theme.rs` 的 `validate_theme_cmd` / `get_customized_themes_cmd`。
   同一个 crate 在 `commands/catalog.rs:91`、`:284` 已经用 `spawn_blocking` 包了同类调用，属于不一致。
@@ -145,7 +145,7 @@
 统一的 `focus-visible:ring-3` 焦点环、克制的状态点。键盘可达性整体到位（导航是 `<button>`、
 `Ctrl+K` / `Ctrl+,` / `Alt+1..4`、Dialog 焦点陷阱与 Escape、Tabs 的 roving tabindex）。
 
-- **L18 字号阶梯失控**：`src/**/*.tsx` 里有 24 种不同的 `text-[Npx]`、共 138 处；最小的是 7.5 / 8.5 / 9 px（18 处，
+- **L24 字号阶梯失控**：`src/**/*.tsx` 里有 24 种不同的 `text-[Npx]`、共 138 处；最小的是 7.5 / 8.5 / 9 px（18 处，
   多为图片角标与日轨刻度）。在 125% / 150% Windows 缩放下这些字会偏糊，低视力用户几乎无法阅读，
   而且没有统一的 type scale 可维护。建议收敛到 7-8 档 token（如 10/11/12/13/15/17/22/34），角标不低于 10 px。
 - **L19 reduced-motion 覆盖不完整**（`src/styles/index.css:127-137`）：块内没有 `--animate-in` / `--animate-out`，
@@ -179,12 +179,12 @@ UI 能回显守护进程最后一条错误、`ConfigFailureLog` / `empty_cycle_r
 （`settings` / `theme` / `fixed` / `random` / `catalog` / `download` / `update` / `engine` / `ui`，
 写配置只有一个队列）。以下是可以再切一刀的地方：
 
-1. **`crates/dwall/src/theme.rs`（1302 行）承担五件事**：主题目录解析、数据读取与 LRU 缓存、校验、
+1. **`crates/dwall/src/theme.rs`（1561 行，含测试）承担五件事**：主题目录解析、数据读取与 LRU 缓存、校验、
    池过滤、随机选择（`SimpleRng` + `DailyRandomThemeSelector`）。建议拆成 `theme/load.rs`、`theme/validate.rs`、
    `theme/random.rs` 三个子模块（仍在 feature 目录内，不违反 AGENTS 的"按能力不按层"）。
-2. **`theme_engine.rs`（1731 行，约 550 行非测试）** 同时是循环编排、显示器排序、锁屏选择与调度探测；
+2. **`theme_engine.rs`（2005 行，约 680 行非测试）** 同时是循环编排、显示器排序、锁屏选择与调度探测；
    调度部分与已有的 `schedule.rs` 是同一职责，可把 `next_event_within` / `output_at` / `resolve_probe_targets` 移过去。
-3. **`config.rs`（1600 行）** 混合类型、默认值、迁移、校验、读写、watcher 与原子写；`ConfigWatcher` 可以独立成模块。
+3. **`config.rs`（1843 行）** 混合类型、默认值、迁移、校验、读写、watcher 与原子写；`ConfigWatcher` 可以独立成模块。
 4. **`commands/system.rs`** 是杂物间：系统语言、自启动、定位权限、移动目录、更新检查、打开隐私设置。
    建议按域拆分（`commands/update.rs`、`commands/autostart.rs`），更新检查尤其值得独立，因为它同时持有版本选择与 HTTP 细节。
 5. **`theme.rs` 的公开面过宽**：`DailyRandomThemeSelector`、`filter_themes_by_pool`、`is_theme_directory` 只被守护进程使用，
@@ -265,20 +265,27 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 
 ## 10. 修复状态（2026-12-17 当日）
 
-本轮的高风险与多数中风险项已修复，按领域拆成三个分支/PR：`fix/review-daemon`（守护进程与日志）、
-`fix/review-settings`（设置后端）、`fix/review-frontend`（前端与状态）。领域内每个改动各占一个提交，并补了对应测试。
+本轮的高风险与多数中风险项已由一个或多个 PR 修复。下表按**实际合并状态**记录，而不是"已提交"：
 
-- **高**：电池周期先比较当前色板并记录 pause；位置源切换保留手动坐标与缓存窗口；主题目录移动单飞；
-  调度探测逐项过滤；错误与日志中的 URL 脱敏。
-- **中**：同一主题失败只报一次；空帧集拒绝；启动轮转失败时继续追加；缺失 apps 值按 dark 处理；
-  空镜像模板不当作 GitHub 通路；更新器 60 s 超时；主题校验移出 async worker；下载残留回收并排除出随机池；
-  舞台下载按钮全局门控；日轨午夜与回前台刷新。
-- **其余**：pause 时钟回拨、日志重开重试、广播字符串生命周期、HRESULT 映射、自启动大小写、TimeSpan 饱和、
-  原子写残留、首跑自触发、读目录告警、配置内 theme id 校验、镜像不可用提示、选择器失败提示、`onCleanup` 时机、
-  reduced-motion 进场动画、关闭按钮文案、死代码清理。
+| PR | 状态 | 内容 |
+| --- | --- | --- |
+| #951 `fix/review-daemon` | 已合并（`04e5107`） | 守护进程与日志：H1、H4、M1–M4、L1–L9 等 |
+| #952 `fix/review-settings` | 已合并（`47e4a6c`） | 设置后端：H5、M5–M8、L10–L13、L21 等 |
+| #955 `fix/pause-read-clock` | 已合并（`c1d4665`） | pause 改为"读完文件后取时钟"，替代 #951 的分钟余量方案 |
+| #956 `docs/isolated-review-rule` | 已合并（`feb9494`） | AGENTS.md：隔离审查、已有审查评论必须分析 |
+| #957 `docs/fix-review-gate-wording` | 已合并（`196c831`） | 修正"工具会校验被审 head"的错误说法 |
+| #953 `fix/review-frontend` | 开放（首轮审查后补了 4 个提交） | H2、H3、M9、M10、L15–L17、L19、L20、死代码 |
+| #954 `docs/review-2026-12` | 本 PR | 本文档 |
+
+- **已在 main 上核对**：电池色板先比对并记录 pause、调度探测逐项过滤、空帧集拒绝、失败日志去重、
+  启动轮转降级、缺失 apps 值按 dark、空镜像模板、更新器超时、主题校验移出 async worker、
+  下载残留按标记回收、URL 脱敏、配置内 theme id 校验。
+- **前端项（H2、H3、M9、M10、L15–L17、L19、L20、死代码）在 #953 合并前不计为已修复**；本文档不把它们
+  写成已修复，也不把它们从下轮清单里去掉。
+- pause 时钟回拨的最终实现来自 #955，不在最初拆出的三个分支里；上一版"三个分支"的表述已作废。
 
 **未修复（需要单独决定或需要硬件环境）**：L2 显示器接口索引（需多接口显示器验证）、L11 asset scope 只增不减、
-L13 解压期间取消、L14 固定模式丢弃随机池（产品语义）、L18 字号阶梯、RawConfig 未知键策略、DST 日午夜等待、
+L13 解压期间取消、L14 固定模式丢弃随机池（产品语义）、L24 字号阶梯、RawConfig 未知键策略、DST 日午夜等待、
 第 5 节的模块拆分与公开面收窄、24 h 快照的 oracle、`Cargo.toml` 的 `authors` 告警。
 
 ## 11. 复核过、确认无问题的部分（便于下轮不重复）
