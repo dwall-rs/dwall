@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { isAction, type ToastT } from "./Toast.types";
 import { getToastAction } from "./Toast.utils";
 import { ToastActionButton } from "./ToastActionButton";

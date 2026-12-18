@@ -1,7 +1,7 @@
 // Responsibility: the window shell — one persistent sidebar, one scrollable work
 // surface, global navigation shortcuts, and the overlays that belong to the window
 // rather than to a page.
-import { Match, Switch, createEffect, on, onCleanup, onMount } from "solid-js";
+import { Match, Switch, createEffect, onSettled } from "solid-js";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/toast";
 import { useThemeEngine } from "@/hooks/useThemeEngine";
@@ -24,22 +24,23 @@ export function AppShell() {
   // The shell owns one scroll container, so a surface would otherwise open at the
   // scroll offset the previous one left behind.
   createEffect(
-    on(
-      () => uiStore.view,
-      () => {
-        requestAnimationFrame(() => {
-          if (main) main.scrollTop = 0;
-        });
-      },
-    ),
+    () => uiStore.view,
+    () => {
+      requestAnimationFrame(() => {
+        if (main) main.scrollTop = 0;
+      });
+    },
   );
 
   // A successful fixed-mode apply must not leave the random pool looking applied.
-  createEffect(() => {
-    setRandomApplied(settingsStore.saved?.wallpaper_mode?.mode === "random");
-  });
+  createEffect(
+    () => settingsStore.saved?.wallpaper_mode?.mode,
+    (mode) => {
+      setRandomApplied(mode === "random");
+    },
+  );
 
-  onMount(() => {
+  onSettled(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey;
 
@@ -71,7 +72,7 @@ export function AppShell() {
     };
 
     document.addEventListener("keydown", onKeyDown);
-    onCleanup(() => document.removeEventListener("keydown", onKeyDown));
+    return () => document.removeEventListener("keydown", onKeyDown);
   });
 
   return (

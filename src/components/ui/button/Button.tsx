@@ -1,13 +1,6 @@
-import {
-  children,
-  createMemo,
-  createUniqueId,
-  type JSXElement,
-  mergeProps,
-  splitProps,
-  type ValidComponent,
-} from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { children, createMemo, createUniqueId, merge, omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { Dynamic, type ValidComponent } from "@solidjs/web";
 import { clsx, logger } from "~/utils";
 import s from "./Button.styles";
 import type { ButtonProps, ButtonValidElement } from "./Button.types";
@@ -17,7 +10,7 @@ const log = logger.child("Button");
 export const Button = <T extends ButtonValidElement = "button">(
   props: ButtonProps<T>,
 ) => {
-  const merged = mergeProps(
+  const merged = merge(
     {
       variant: "primary",
       size: "md",
@@ -27,22 +20,22 @@ export const Button = <T extends ButtonValidElement = "button">(
     props,
   );
 
-  const [local, others] = splitProps(merged, [
+  const others = omit(
+    merged,
     "component",
     "variant",
     "size",
     "icon",
     "iconPosition",
     "class",
-    "classList",
     "children",
     "onClick",
-  ]);
+  );
 
-  const iconOnly = createMemo(() => !!local.icon && !local.children);
+  const iconOnly = createMemo(() => !!merged.icon && !merged.children);
 
   const iconWithAttr = (
-    icon: JSXElement,
+    icon: JSX.Element,
     position: "inline-start" | "inline-end",
   ) => <span data-icon={position}>{icon}</span>;
 
@@ -51,44 +44,43 @@ export const Button = <T extends ButtonValidElement = "button">(
       log.warn("icon-only button must have an aria-label");
     }
 
-    return local.icon ? (
+    return merged.icon ? (
       iconOnly() ? (
         <>
-          {local.icon}
+          {merged.icon}
           <span class="sr-only">{others["aria-label"]}</span>
         </>
       ) : (
         <>
-          {(!local.iconPosition || local.iconPosition === "left") &&
-            iconWithAttr(local.icon, "inline-start")}
-          {local.children}
-          {local.iconPosition === "right" &&
-            iconWithAttr(local.icon, "inline-end")}
+          {(!merged.iconPosition || merged.iconPosition === "left") &&
+            iconWithAttr(merged.icon, "inline-start")}
+          {merged.children}
+          {merged.iconPosition === "right" &&
+            iconWithAttr(merged.icon, "inline-end")}
         </>
       )
     ) : (
-      local.children
+      merged.children
     );
   });
 
   return (
     <Dynamic
       data-slot="button"
-      data-size={local.size}
-      component={local.component as ValidComponent}
+      data-size={merged.size}
+      component={merged.component as ValidComponent}
       type={
-        local.component === "button" ? (others.type ?? "button") : undefined
+        merged.component === "button" ? (others.type ?? "button") : undefined
       }
-      onClick={local.onClick}
+      onClick={merged.onClick}
       class={clsx(
         s({
-          variant: local.variant,
-          size: iconOnly() ? undefined : local.size,
-          iconSize: iconOnly() ? local.size : undefined,
+          variant: merged.variant,
+          size: iconOnly() ? undefined : merged.size,
+          iconSize: iconOnly() ? merged.size : undefined,
         }),
-        local.class,
+        merged.class,
       )}
-      classList={local.classList}
       {...others}
     >
       {resolved()}

@@ -12,7 +12,7 @@ import { setView } from "@/store/ui.store";
 import { clsx } from "@/utils";
 import { FixedStage } from "@/stage/FixedStage";
 import { RandomStage } from "@/stage/RandomStage";
-import { Images, Monitor } from "lucide-solid";
+import { Images, Monitor } from "@lucide/solid";
 
 export function WallpaperView() {
   const fixed = () => modeStore.mode === "fixed";
@@ -40,7 +40,7 @@ export function WallpaperView() {
 
           <button
             type="button"
-            aria-pressed={fixedStore.allUnified}
+            aria-pressed={fixedStore.allUnified ? "true" : "false"}
             onClick={() => {
               if (!fixedStore.allUnified) toggleUnified();
             }}
@@ -62,7 +62,7 @@ export function WallpaperView() {
               return (
                 <button
                   type="button"
-                  aria-pressed={active()}
+                  aria-pressed={active() ? "true" : "false"}
                   onClick={() => {
                     if (fixedStore.allUnified) toggleUnified();
                     selectMon(monitor.id);

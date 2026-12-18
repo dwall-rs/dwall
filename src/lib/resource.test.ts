@@ -3,21 +3,16 @@ import { describe, expect, test } from "vitest";
 import { resourceValue } from "./resource";
 
 describe("resourceValue", () => {
-  test("returns the value of a healthy resource", () => {
-    const resource = Object.assign((): string | undefined => "value", {
-      error: undefined,
-    });
+  test("returns the value of a healthy read", () => {
+    const resource = (): string | undefined => "value";
 
     expect(resourceValue(resource)).toBe("value");
   });
 
-  test("returns undefined instead of throwing when the resource errored", () => {
-    const resource = Object.assign(
-      (): string | undefined => {
-        throw new Error("boom");
-      },
-      { error: new Error("boom") },
-    );
+  test("returns undefined instead of throwing when the read failed", () => {
+    const resource = (): string | undefined => {
+      throw new Error("boom");
+    };
 
     expect(resourceValue(resource)).toBeUndefined();
   });

@@ -1,15 +1,15 @@
 // Responsibility: one settings section — heading plus a single shared surface.
 // The surface belongs to the group, so rows divide with rules instead of each becoming
 // an identical card.
-import type { JSXElement } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { clsx } from "@/utils";
 
 interface Props {
-  icon: JSXElement;
+  icon: JSX.Element;
   title: string;
   id?: string;
   bare?: boolean;
-  children: JSXElement;
+  children: JSX.Element;
 }
 
 export function SettingsGroup(props: Props) {

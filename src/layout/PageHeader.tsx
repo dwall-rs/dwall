@@ -1,10 +1,10 @@
 // Responsibility: the single page-title treatment used by every top-level surface.
-import type { JSXElement } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 interface Props {
   title: string;
   subtitle?: string;
-  children?: JSXElement;
+  children?: JSX.Element;
 }
 
 export function PageHeader(props: Props) {

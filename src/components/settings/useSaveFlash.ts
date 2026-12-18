@@ -1,6 +1,6 @@
 // Responsibility: the "saved" tick next to a settings row — shown only after a write
 // actually succeeded, and long enough to be seen.
-import { createSignal, onCleanup } from "solid-js";
+import { createSignal, onSettled } from "solid-js";
 
 import { save } from "@/store/settings.store";
 
@@ -26,7 +26,9 @@ export function useSaveFlash() {
     timer = setTimeout(() => setFlash(null), FLASH_MS);
   };
 
-  onCleanup(() => {
+  // Component-level teardown: in 2.0 setup and cleanup are one `onSettled` call that
+  // returns the cleanup.
+  onSettled(() => () => {
     if (timer !== undefined) clearTimeout(timer);
   });
 

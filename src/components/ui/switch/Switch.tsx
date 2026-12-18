@@ -1,51 +1,49 @@
-import { createMemo, createSignal, mergeProps, splitProps } from "solid-js";
+import { createMemo, createSignal, merge, omit, untrack } from "solid-js";
 import type { SwitchProps } from "./Switch.types";
 import { callEventHandler, clsx } from "~/utils";
 import { classes } from "./Switch.styles";
 
 export const Switch = (props: SwitchProps) => {
-  const merged = mergeProps({ size: "md" } as const, props);
+  const merged = merge({ size: "md" } as const, props);
 
-  const [local, events, others] = splitProps(
+  const others = omit(
     merged,
-    [
-      "id",
-      "checked",
-      "defaultChecked",
-      "onCheckedChange",
-      "size",
-      "disabled",
-      "class",
-      "classList",
-    ],
-    ["onClick", "onKeyDown"],
+    "id",
+    "checked",
+    "defaultChecked",
+    "onCheckedChange",
+    "size",
+    "disabled",
+    "class",
+    "onClick",
+    "onKeyDown",
   );
 
   const [internalChecked, setInternalChecked] = createSignal(
-    local.defaultChecked ?? false,
+    untrack(() => merged.defaultChecked ?? false),
   );
 
   const toggle = () => {
-    if (local.checked !== undefined) {
-      setInternalChecked(local.checked);
-      local.onCheckedChange?.(!local.checked);
+    if (merged.checked !== undefined) {
+      setInternalChecked(merged.checked);
+      merged.onCheckedChange?.(!merged.checked);
       return;
     }
 
     const newChecked = !internalChecked();
     setInternalChecked(newChecked);
-    local.onCheckedChange?.(newChecked);
+    merged.onCheckedChange?.(newChecked);
   };
 
   const handleClick = (event: MouseEvent) => {
-    callEventHandler(events.onClick, event);
-    if (local.disabled) return;
+    callEventHandler(merged.onClick, event);
+    if (merged.disabled) return;
     toggle();
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
-    callEventHandler(events.onKeyDown, event);
-    if (event.defaultPrevented || local.disabled) return;
+    callEventHandler(merged.onKeyDown, event);
+    if (event.defaultPrevented || merged.disabled) return;
     if (event.key !== " " && event.key !== "Enter") return;
 
     event.preventDefault();
@@ -54,21 +52,20 @@ export const Switch = (props: SwitchProps) => {
   };
 
   const checked = createMemo(() =>
-    local.checked !== undefined ? local.checked : internalChecked(),
+    merged.checked !== undefined ? merged.checked : internalChecked(),
   );
 
   return (
     <span
       data-slot="switch"
-      data-size={local.size}
-      data-checked={checked()}
-      data-disabled={local.disabled}
+      data-size={merged.size}
+      data-checked={checked() ? "true" : "false"}
+      data-disabled={merged.disabled ? "true" : undefined}
       role="switch"
-      tabIndex={local.disabled ? -1 : 0}
-      aria-checked={checked()}
-      aria-disabled={local.disabled}
-      class={clsx(classes.switch, local.class)}
-      classList={local.classList}
+      tabindex={merged.disabled ? -1 : 0}
+      aria-checked={checked() ? "true" : "false"}
+      aria-disabled={merged.disabled ? "true" : undefined}
+      class={clsx(classes.switch, merged.class)}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       {...others}
@@ -76,16 +73,16 @@ export const Switch = (props: SwitchProps) => {
       <span
         data-slot="switch-thumb"
         class={classes.thumb}
-        data-checked={checked()}
+        data-checked={checked() ? "true" : "false"}
       />
       <input
-        id={local.id}
-        tabIndex={-1}
+        id={merged.id}
+        tabindex={-1}
         aria-hidden="true"
         type="checkbox"
         checked={checked()}
         class="sr-only"
-        disabled={local.disabled}
+        disabled={merged.disabled}
       />
     </span>
   );

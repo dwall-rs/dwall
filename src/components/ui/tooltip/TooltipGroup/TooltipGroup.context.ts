@@ -13,8 +13,9 @@ export interface TooltipGroupContextValue {
   claim: () => Rect | undefined;
 }
 
-export const TooltipGroupContext = createContext<TooltipGroupContextValue>();
+export const TooltipGroupContext =
+  createContext<TooltipGroupContextValue | null>(null);
 
 export function useTooltipGroupContext(): TooltipGroupContextValue | undefined {
-  return useContext(TooltipGroupContext);
+  return useContext(TooltipGroupContext) ?? undefined;
 }

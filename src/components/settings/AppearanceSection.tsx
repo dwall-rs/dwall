@@ -8,7 +8,7 @@ import { patch, settingsStore } from "@/store/settings.store";
 import { setTitlebarBorder, uiStore } from "@/store/ui.store";
 import { titleBarMatchesContent } from "@/store/ui.selectors";
 import { t } from "@/i18n";
-import { Sparkles } from "lucide-solid";
+import { Sparkles } from "@lucide/solid";
 import { Show } from "solid-js";
 import { useSaveFlash } from "./useSaveFlash";
 

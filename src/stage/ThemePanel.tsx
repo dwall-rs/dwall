@@ -19,7 +19,7 @@ import {
   LoaderCircle,
   Monitor,
   Square,
-} from "lucide-solid";
+} from "@lucide/solid";
 
 interface Props {
   theme: Theme;

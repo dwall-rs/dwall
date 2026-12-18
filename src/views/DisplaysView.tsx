@@ -28,7 +28,7 @@ import {
   MonitorOff,
   RefreshCw,
   Square,
-} from "lucide-solid";
+} from "@lucide/solid";
 
 export function DisplaysView() {
   const monitors = createMemo(() =>
@@ -86,8 +86,10 @@ export function DisplaysView() {
       </Show>
 
       <section
-        class="mb-6 overflow-hidden rounded-[16px] border border-border bg-card"
-        classList={{ hidden: catalogStore.status === "error" }}
+        class={clsx(
+          "mb-6 overflow-hidden rounded-[16px] border border-border bg-card",
+          { hidden: catalogStore.status === "error" },
+        )}
       >
         <div class="flex flex-wrap items-center gap-4 px-4 py-4">
           <div class="grid size-9 shrink-0 place-items-center rounded-[10px] bg-accent text-primary">
@@ -172,8 +174,9 @@ export function DisplaysView() {
       </section>
 
       <div
-        class="mb-3 flex items-baseline justify-between"
-        classList={{ hidden: catalogStore.status === "error" }}
+        class={clsx("mb-3 flex items-baseline justify-between", {
+          hidden: catalogStore.status === "error",
+        })}
       >
         <h2 class="text-[12px] font-semibold">{t("displays.individual")}</h2>
         <span class="font-mono text-[10px] text-muted-foreground">
@@ -185,8 +188,10 @@ export function DisplaysView() {
         when={monitors().length > 0}
         fallback={
           <div
-            class="flex flex-col items-center justify-center gap-2 rounded-[16px] border border-dashed border-border-2 py-16 text-center"
-            classList={{ hidden: catalogStore.status === "error" }}
+            class={clsx(
+              "flex flex-col items-center justify-center gap-2 rounded-[16px] border border-dashed border-border-2 py-16 text-center",
+              { hidden: catalogStore.status === "error" },
+            )}
           >
             <MonitorOff class="size-8 text-muted-foreground/40" />
             <p class="font-display text-[15px] font-semibold">
@@ -199,8 +204,9 @@ export function DisplaysView() {
         }
       >
         <div
-          class="grid gap-3 min-[1100px]:grid-cols-2"
-          classList={{ hidden: catalogStore.status === "error" }}
+          class={clsx("grid gap-3 min-[1100px]:grid-cols-2", {
+            hidden: catalogStore.status === "error",
+          })}
         >
           <For each={monitors()}>
             {(monitor) => {

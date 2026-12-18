@@ -1,7 +1,7 @@
 // Responsibility: install affordance for a theme that is not on disk yet — start the download, show its progress, cancel it, or report a failure and retry. The stage picks the result up from the catalog's install revision.
 import { Show } from "solid-js";
 
-import { Download, X } from "lucide-solid";
+import { Download, X } from "@lucide/solid";
 
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";

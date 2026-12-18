@@ -2,21 +2,19 @@
 // observer, with the theme's frames placed on it and the live sun on top. It is dark
 // in both appearances on purpose: it is an instrument, not another card.
 import type { SolarPosition, Wallpaper } from "@/models/types";
-import { getSolarPath } from "@/ipc";
-import { resourceValue } from "@/lib/resource";
+import { getSolarPath, type SolarPath } from "@/ipc";
 import { t } from "@/i18n";
 import { settingsStore } from "@/store/settings.store";
 import { clsx, formatAngle } from "@/utils";
 import {
+  createEffect,
   createMemo,
-  createResource,
   createSignal,
   For,
-  onCleanup,
-  onMount,
+  onSettled,
   Show,
 } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { Dynamic } from "@solidjs/web";
 import {
   type AltitudeDomain,
   Y_BOT,
@@ -52,17 +50,45 @@ export function SunPathPanel(props: Props) {
   const [hoverSun, setHoverSun] = createSignal(false);
   const interactive = () => props.onSelect !== undefined;
 
-  const [path, { refetch }] = createResource(
-    () => settingsStore.config?.position_source,
-    (ps) => getSolarPath(ps, Math.floor(Date.now() / 1000)),
+  const [path, setPath] = createSignal<SolarPath | null>(null);
+  const [reloadTick, setReloadTick] = createSignal(0);
+
+  // The arc is a snapshot, not a polled value: it is rebuilt at local midnight and when
+  // the window comes back from being hidden. A failed read leaves the panel without an
+  // arc instead of taking the stage down with it.
+  createEffect(
+    () => ({
+      source: settingsStore.config?.position_source,
+      tick: reloadTick(),
+    }),
+    (query) => {
+      if (query.source === undefined) {
+        setPath(null);
+        return;
+      }
+      let cancelled = false;
+      getSolarPath(query.source, Math.floor(Date.now() / 1000)).then(
+        (value) => {
+          if (!cancelled) setPath(value);
+        },
+        () => {
+          if (!cancelled) setPath(null);
+        },
+      );
+      return () => {
+        cancelled = true;
+      };
+    },
   );
+
+  const reloadPath = () => setReloadTick((tick) => tick + 1);
 
   // The arc is the trajectory of the day the request was made on. A window left open
   // overnight kept drawing yesterday's sun path while the live marker (polled every
   // minute) moved along today's, so the two visibly disagreed. Re-fetch at local
   // midnight, and when the window comes back from being hidden: a laptop that slept
   // through midnight never ran the timer.
-  onMount(() => {
+  onSettled(() => {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -76,16 +102,11 @@ export function SunPathPanel(props: Props) {
         0,
       ).getTime();
       timer = setTimeout(
-        async () => {
-          try {
-            await refetch();
-          } finally {
-            // The panel may have been unmounted while the refetch was in flight; the
-            // cleanup then cleared a timer that had already fired, and this would
-            // install a new one on a disposed resource. A failed refetch must not stop
-            // the chain either.
-            if (!disposed) scheduleMidnight();
-          }
+        () => {
+          reloadPath();
+          // A failed reload must not stop the chain, and a panel disposed while this
+          // callback was already queued must not install another timer.
+          if (!disposed) scheduleMidnight();
         },
         nextMidnight - now.getTime() + 1_000,
       );
@@ -93,23 +114,23 @@ export function SunPathPanel(props: Props) {
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        void Promise.resolve(refetch()).catch(() => {});
+        reloadPath();
       }
     };
 
     scheduleMidnight();
     document.addEventListener("visibilitychange", onVisibilityChange);
 
-    onCleanup(() => {
+    return () => {
       disposed = true;
       if (timer !== undefined) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
-    });
+    };
   });
   // Keep all 24 hours: the sun has to stay on the track after it sets, and the
   // below-horizon theme frames need somewhere to sit. The split below is what keeps
   // the loop from reading as one solid orbit.
-  const pathPoints = createMemo(() => resourceValue(path)?.samples ?? []);
+  const pathPoints = createMemo(() => path()?.samples ?? []);
 
   /**
    * The coordinates this path was drawn from.
@@ -119,7 +140,7 @@ export function SunPathPanel(props: Props) {
    * is nothing on screen to tell "the sun is in the wrong spot" from "the answer is
    * about somewhere else entirely".
    */
-  const source = createMemo(() => resourceValue(path)?.source);
+  const source = createMemo(() => path()?.source);
 
   const domain = createMemo<AltitudeDomain>(() => {
     const pathAlts = pathPoints().map((p) => p.altitude);

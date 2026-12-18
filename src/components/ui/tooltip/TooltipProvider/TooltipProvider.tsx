@@ -1,4 +1,5 @@
-import { createMemo, type JSX } from "solid-js";
+import { createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { TooltipProviderContext } from "./TooltipProvider.context";
 import type {
   TooltipProviderContextValue,
@@ -12,8 +13,8 @@ export function TooltipProvider(props: TooltipProviderProps): JSX.Element {
   const ctx: TooltipProviderContextValue = { delay, closeDelay };
 
   return (
-    <TooltipProviderContext.Provider value={ctx}>
+    <TooltipProviderContext value={ctx}>
       {props.children}
-    </TooltipProviderContext.Provider>
+    </TooltipProviderContext>
   );
 }

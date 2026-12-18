@@ -15,7 +15,7 @@ import { randomStore, toggle } from "@/store/random.store";
 import { ThemeThumbnail } from "@/scene/ThemeThumbnail";
 import { ThemeDownloadButton } from "@/scene/ThemeDownloadButton";
 import { clsx } from "@/utils";
-import { Check } from "lucide-solid";
+import { Check } from "@lucide/solid";
 
 interface Props {
   id: string;
@@ -67,7 +67,7 @@ export function ThemeCard(props: Props) {
       <button
         type="button"
         aria-label={theme().name}
-        aria-pressed={selected()}
+        aria-pressed={selected() ? "true" : "false"}
         disabled={needsDownload()}
         onClick={onClick}
         class={clsx(

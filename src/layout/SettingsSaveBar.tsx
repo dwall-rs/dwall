@@ -1,7 +1,7 @@
 // Responsibility: keeps unsaved settings visible from anywhere on the settings page and
 // gives the page the standard Ctrl+S shortcut. Rendered by the shell so it does not
 // scroll away with the section that was edited.
-import { createEffect, createMemo, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import {
@@ -11,7 +11,7 @@ import {
   settingsStore,
 } from "@/store/settings.store";
 import { uiStore } from "@/store/ui.store";
-import { LoaderCircle, Save, TriangleAlert } from "lucide-solid";
+import { LoaderCircle, Save, TriangleAlert } from "@lucide/solid";
 
 export function SettingsSaveBar() {
   const dirty = createMemo(() => isConfigDirty(settingsStore));
@@ -35,18 +35,24 @@ export function SettingsSaveBar() {
     void save();
   };
 
-  createEffect(() => {
-    if (uiStore.view !== "settings") return;
+  createEffect(
+    () => uiStore.view,
+    (view) => {
+      if (view !== "settings") return;
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        saveNow();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    onCleanup(() => document.removeEventListener("keydown", onKeyDown));
-  });
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          event.key.toLowerCase() === "s"
+        ) {
+          event.preventDefault();
+          saveNow();
+        }
+      };
+      document.addEventListener("keydown", onKeyDown);
+      return () => document.removeEventListener("keydown", onKeyDown);
+    },
+  );
 
   return (
     <Show when={visible()}>

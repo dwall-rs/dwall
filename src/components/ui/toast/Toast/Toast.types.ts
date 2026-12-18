@@ -1,4 +1,4 @@
-import type { JSX, JSXElement } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 export type ToastTypes =
   | "success"
@@ -22,18 +22,18 @@ export type Theme = "light" | "dark";
 export type SwipeDirection = "top" | "right" | "bottom" | "left";
 
 export interface Action {
-  label: JSXElement;
+  label: JSX.Element;
   onClick: JSX.EventHandler<HTMLButtonElement, MouseEvent>;
   actionButtonStyle?: JSX.CSSProperties;
 }
 
 export interface ToastIcons {
-  success?: JSXElement;
-  info?: JSXElement;
-  warning?: JSXElement;
-  error?: JSXElement;
-  loading?: JSXElement;
-  close?: JSXElement;
+  success?: JSX.Element;
+  info?: JSX.Element;
+  warning?: JSX.Element;
+  error?: JSX.Element;
+  loading?: JSX.Element;
+  close?: JSX.Element;
 }
 
 export interface ToastClassnames {
@@ -58,11 +58,11 @@ export type PromiseT<Data = any> = Promise<Data> | (() => Promise<Data>);
 
 export type PromiseTResult<Data = any> =
   | string
-  | JSXElement
-  | ((data: Data) => JSXElement | string | Promise<JSXElement | string>);
+  | JSX.Element
+  | ((data: Data) => JSX.Element | string | Promise<JSX.Element | string>);
 
 export interface PromiseData<ToastData = any> {
-  loading?: string | JSXElement;
+  loading?: string | JSX.Element;
   success?: PromiseTResult<ToastData>;
   error?: PromiseTResult;
   description?: PromiseTResult;
@@ -72,11 +72,11 @@ export interface PromiseData<ToastData = any> {
 export interface ToastT {
   id: string;
   toasterId?: string;
-  title?: JSXElement | (() => JSXElement);
-  description?: JSXElement | (() => JSXElement);
+  title?: JSX.Element | (() => JSX.Element);
+  description?: JSX.Element | (() => JSX.Element);
   type?: ToastTypes;
-  icon?: JSXElement;
-  jsx?: JSXElement;
+  icon?: JSX.Element;
+  jsx?: JSX.Element;
 
   variant?: ToastVariant;
 
@@ -86,8 +86,8 @@ export interface ToastT {
   dismissible?: boolean;
   duration?: number;
   delete?: boolean;
-  action?: Action | JSXElement;
-  cancel?: Action | JSXElement;
+  action?: Action | JSX.Element;
+  cancel?: Action | JSX.Element;
   onDismiss?: (toast: ToastT) => void;
   onAutoClose?: (toast: ToastT) => void;
   promise?: PromiseT;
@@ -126,7 +126,7 @@ export interface ToastProps {
 }
 
 export const isAction = (
-  action: Action | JSXElement | undefined,
+  action: Action | JSX.Element | undefined,
 ): action is Action => {
   return (action as Action)?.label !== undefined;
 };

@@ -1,4 +1,4 @@
-import type { JSXElement } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { PromiseData, PromiseT } from "../Toast/Toast.types";
 import type { CreateToastInput } from "./store";
 
@@ -11,7 +11,7 @@ type PromiseOutcome = "success" | "error";
 
 async function resolveValue(resolver: unknown, value: unknown) {
   return typeof resolver === "function"
-    ? await (resolver as (input: unknown) => JSXElement | string)(value)
+    ? await (resolver as (input: unknown) => JSX.Element | string)(value)
     : resolver;
 }
 
@@ -45,11 +45,11 @@ export function createPromiseToast<Data = any>(
     ports.show({
       id,
       type,
-      message: message as JSXElement,
+      message: message as JSX.Element,
       description: (await resolveValue(
         data.description,
         outcome,
-      )) as JSXElement,
+      )) as JSX.Element,
     });
   };
 

@@ -1,6 +1,6 @@
 // Responsibility: settings surface — a section rail and one content column. Every
 // section stays mounted so in-page links and the update notification can reach it.
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import { PageHeader } from "@/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { AppearanceSection } from "@/components/settings/AppearanceSection";
@@ -19,7 +19,7 @@ import {
   Sparkles,
   Sun,
   TriangleAlert,
-} from "lucide-solid";
+} from "@lucide/solid";
 
 const SECTIONS = [
   {
@@ -53,36 +53,39 @@ export function SettingsView() {
   // Re-runs when the configuration becomes ready: the sections do not exist while it
   // is loading. A scroll-position rule rather than an IntersectionObserver, because the
   // last section can never reach a narrow observation band at the bottom of the page.
-  createEffect(() => {
-    if (settingsStore.status !== "ready") return;
+  createEffect(
+    () => settingsStore.status,
+    (status) => {
+      if (status !== "ready") return;
 
-    const root = document.querySelector<HTMLElement>("[data-scroll-root]");
-    if (!root) return;
+      const root = document.querySelector<HTMLElement>("[data-scroll-root]");
+      if (!root) return;
 
-    const update = () => {
-      const threshold = root.scrollTop + root.clientHeight * 0.22;
-      let current = SECTIONS[0].id;
+      const update = () => {
+        const threshold = root.scrollTop + root.clientHeight * 0.22;
+        let current = SECTIONS[0].id;
 
-      for (const section of SECTIONS) {
-        const element = document.getElementById(section.id);
-        if (!element) continue;
-        const top =
-          element.getBoundingClientRect().top -
-          root.getBoundingClientRect().top +
-          root.scrollTop;
-        if (top <= threshold) current = section.id;
-      }
+        for (const section of SECTIONS) {
+          const element = document.getElementById(section.id);
+          if (!element) continue;
+          const top =
+            element.getBoundingClientRect().top -
+            root.getBoundingClientRect().top +
+            root.scrollTop;
+          if (top <= threshold) current = section.id;
+        }
 
-      if (root.scrollTop + root.clientHeight >= root.scrollHeight - 8) {
-        current = SECTIONS[SECTIONS.length - 1].id;
-      }
-      setActive(current);
-    };
+        if (root.scrollTop + root.clientHeight >= root.scrollHeight - 8) {
+          current = SECTIONS[SECTIONS.length - 1].id;
+        }
+        setActive(current);
+      };
 
-    update();
-    root.addEventListener("scroll", update, { passive: true });
-    onCleanup(() => root.removeEventListener("scroll", update));
-  });
+      update();
+      root.addEventListener("scroll", update, { passive: true });
+      return () => root.removeEventListener("scroll", update);
+    },
+  );
 
   return (
     <div class="mx-auto w-full max-w-[1480px] px-7 pb-28 pt-6 animate-fade-up">

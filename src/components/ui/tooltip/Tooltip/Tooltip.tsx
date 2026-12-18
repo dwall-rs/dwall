@@ -1,11 +1,12 @@
 import {
-  createSignal,
-  createMemo,
-  createUniqueId,
   createEffect,
-  onCleanup,
-  type JSX,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  onSettled,
+  untrack,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { TooltipContext } from "./Tooltip.context";
 import { useTooltipProviderContext } from "../TooltipProvider/TooltipProvider.context";
 import { useTooltipGroupContext } from "../TooltipGroup/TooltipGroup.context";
@@ -19,8 +20,11 @@ export function Tooltip(props: TooltipProps): JSX.Element {
   const group = useTooltipGroupContext();
   const provider = useTooltipProviderContext();
 
+  // Seeded once from `defaultOpen` (untracked, so this is a snapshot rather than a
+  // reactive read in the component body, which Solid 2 warns about); later prop changes
+  // must not reset the uncontrolled state the user already toggled.
   const [internalOpen, setInternalOpen] = createSignal(
-    props.defaultOpen ?? false,
+    untrack(() => props.defaultOpen ?? false),
   );
   const open = createMemo(() =>
     props.open !== undefined ? props.open : internalOpen(),
@@ -28,7 +32,12 @@ export function Tooltip(props: TooltipProps): JSX.Element {
   const disabled = createMemo(() => !!props.disabled);
 
   const [reference, setReference] = createSignal<Element>();
-  const [floating, setFloating] = createSignal<HTMLElement>();
+  // TooltipContent clears this back to undefined from its owner cleanup (the detached
+  // node must not be read as a zero rect); a deliberate write in an owned scope.
+  const [floating, setFloating] = createSignal<HTMLElement | undefined>(
+    undefined,
+    { ownedWrite: true },
+  );
   const [pendingSlideFrom, setPendingSlideFrom] = createSignal<Rect>();
   const [suppressExitAnimation, setSuppressExitAnimation] = createSignal(false);
 
@@ -100,16 +109,18 @@ export function Tooltip(props: TooltipProps): JSX.Element {
     }
   };
 
-  onCleanup(clearTimers);
+  // Component-level teardown: return the timer cleanup from onSettled (Solid 2 dropped
+  // the bare onCleanup call in a component body).
+  onSettled(() => clearTimers);
 
-  createEffect(() => {
-    if (!group || !open()) return;
-    const unregister = group.registerActive({
-      rect: () => floating()?.getBoundingClientRect(),
-      forceClose: forceCloseForGroup,
-    });
-    onCleanup(unregister);
-  });
+  createEffect(
+    () => (group && open() ? group : undefined),
+    (activeGroup) =>
+      activeGroup?.registerActive({
+        rect: () => floating()?.getBoundingClientRect(),
+        forceClose: forceCloseForGroup,
+      }),
+  );
 
   const contentId = `tooltip-${createUniqueId()}`;
 
@@ -136,9 +147,5 @@ export function Tooltip(props: TooltipProps): JSX.Element {
     },
   };
 
-  return (
-    <TooltipContext.Provider value={ctx}>
-      {props.children}
-    </TooltipContext.Provider>
-  );
+  return <TooltipContext value={ctx}>{props.children}</TooltipContext>;
 }

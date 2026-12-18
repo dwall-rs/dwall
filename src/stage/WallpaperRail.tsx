@@ -17,16 +17,20 @@ interface Props {
 export function WallpaperRail(props: Props) {
   let scroller: HTMLDivElement | undefined;
 
-  createEffect(() => {
-    const index = props.selIndex ?? props.matchedIndex;
-    if (index == null || !scroller) return;
-    const card = scroller.querySelector<HTMLElement>(`[data-frame="${index}"]`);
-    card?.scrollIntoView({
-      behavior: "smooth",
-      block: "nearest",
-      inline: "center",
-    });
-  });
+  createEffect(
+    () => props.selIndex ?? props.matchedIndex,
+    (index) => {
+      if (index == null || !scroller) return;
+      const card = scroller.querySelector<HTMLElement>(
+        `[data-frame="${index}"]`,
+      );
+      card?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "center",
+      });
+    },
+  );
 
   return (
     <section aria-label={t("workspace.frames")} class="min-w-0">
@@ -53,7 +57,7 @@ export function WallpaperRail(props: Props) {
               <button
                 type="button"
                 data-frame={wp.index}
-                aria-pressed={selected()}
+                aria-pressed={selected() ? "true" : "false"}
                 onClick={() => props.onSelect(selected() ? null : wp.index)}
                 class={clsx(
                   "group relative h-[72px] w-[124px] shrink-0 cursor-pointer overflow-hidden rounded-[10px] border text-left transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50",

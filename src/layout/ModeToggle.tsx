@@ -5,7 +5,7 @@ import { modeStore, setMode } from "@/store/mode.store";
 import type { Mode } from "@/models/types";
 import { t } from "@/i18n";
 import { clsx } from "@/utils";
-import { CalendarDays, Monitor } from "lucide-solid";
+import { CalendarDays, Monitor } from "@lucide/solid";
 
 const ITEMS: {
   value: Mode;
@@ -40,7 +40,7 @@ export function ModeToggle() {
           return (
             <button
               type="button"
-              aria-pressed={active()}
+              aria-pressed={active() ? "true" : "false"}
               title={t(item.hint)}
               onClick={() => setMode(item.value)}
               class={clsx(

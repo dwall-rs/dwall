@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, type Accessor } from "solid-js";
+import { createEffect, type Accessor } from "solid-js";
 
 export interface UseScrollLockOptions {
   /**
@@ -134,9 +134,12 @@ export function useScrollLock(
   locked: Accessor<boolean>,
   options?: UseScrollLockOptions,
 ) {
-  createEffect(() => {
-    if (!locked()) return;
-    const unlock = acquireLock(options?.allowedSelector);
-    onCleanup(unlock);
-  });
+  createEffect(
+    () => locked(),
+    (isLocked) => {
+      if (!isLocked) return;
+
+      return acquireLock(options?.allowedSelector);
+    },
+  );
 }

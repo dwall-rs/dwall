@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { ChevronDown, ChevronUp } from "lucide-solid";
+import { ChevronDown, ChevronUp } from "@lucide/solid";
 import { clsx } from "~/utils";
 import type { ScrollArrowButtonProps } from "./ScrollArrows.types";
 

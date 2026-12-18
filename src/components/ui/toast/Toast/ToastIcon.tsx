@@ -1,11 +1,12 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   CircleCheck,
   CircleX,
   Info,
   LoaderCircle,
   TriangleAlert,
-} from "lucide-solid";
+} from "@lucide/solid";
 import { clsx } from "~/utils";
 import { toastIconVariants } from "./Toast.styles";
 import type { ToastIcons, ToastT, ToastTypes } from "./Toast.types";

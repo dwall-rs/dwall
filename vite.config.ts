@@ -1,5 +1,5 @@
 import { defineConfig } from "vite";
-import solid from "vite-plugin-solid";
+import solidPlugin from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 
@@ -9,7 +9,7 @@ const pathSrc = path.resolve(import.meta.dirname, "src");
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [solid(), tailwindcss()],
+  plugins: [solidPlugin(), tailwindcss()],
 
   resolve: {
     alias: {

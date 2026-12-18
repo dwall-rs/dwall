@@ -4,8 +4,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  on,
-  onCleanup,
+  onSettled,
   Show,
   untrack,
 } from "solid-js";
@@ -14,7 +13,7 @@ import { t } from "@/i18n";
 import { ThemeThumbnail } from "@/scene/ThemeThumbnail";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { formatAngle } from "@/utils";
-import { ChevronLeft, ChevronRight, Maximize2, Sparkles } from "lucide-solid";
+import { ChevronLeft, ChevronRight, Maximize2, Sparkles } from "@lucide/solid";
 import {
   isSameDisplayedFrame,
   type DisplayedFrame,
@@ -32,10 +31,14 @@ interface Props {
 
 export function PreviewPlate(props: Props) {
   const [expanded, setExpanded] = createSignal(false);
+  // Seeded from the frame already on screen. A deliberate one-time snapshot: the
+  // crossfade effect below owns every later change, so nothing needs to track here.
   const [displayed, setDisplayed] = createSignal<DisplayedFrame | null>(
-    props.wallpaper
-      ? { themeId: props.themeId, wallpaper: props.wallpaper }
-      : null,
+    untrack(() =>
+      props.wallpaper
+        ? { themeId: props.themeId, wallpaper: props.wallpaper }
+        : null,
+    ),
   );
   const [outgoing, setOutgoing] = createSignal<DisplayedFrame | null>(null);
   const [entering, setEntering] = createSignal(true);
@@ -74,34 +77,32 @@ export function PreviewPlate(props: Props) {
   // Without the decoded signal an uncached frame would flash the skeleton over the old
   // one; without the fallback timer a broken frame would leave the old one frozen.
   createEffect(
-    on(
-      () => [props.themeId, props.wallpaper] as const,
-      ([themeId, next]) => {
-        const current = untrack(displayed);
-        if (isSameDisplayedFrame(current, themeId, next)) return;
+    () => [props.themeId, props.wallpaper] as const,
+    ([themeId, next]) => {
+      const current = displayed();
+      if (isSameDisplayedFrame(current, themeId, next)) return;
 
-        clearTransition();
-        if (!next) {
-          setOutgoing(null);
-          setDisplayed(null);
-          setEntering(true);
-          return;
-        }
+      clearTransition();
+      if (!next) {
+        setOutgoing(null);
+        setDisplayed(null);
+        setEntering(true);
+        return;
+      }
 
-        if (current) {
-          setOutgoing(current);
-          setEntering(false);
-        } else {
-          setOutgoing(null);
-          setEntering(true);
-        }
-        setDisplayed({ themeId, wallpaper: next });
-        transitionTimer = setTimeout(finishTransition, 900);
-      },
-    ),
+      if (current) {
+        setOutgoing(current);
+        setEntering(false);
+      } else {
+        setOutgoing(null);
+        setEntering(true);
+      }
+      setDisplayed({ themeId, wallpaper: next });
+      transitionTimer = setTimeout(finishTransition, 900);
+    },
   );
 
-  onCleanup(clearTransition);
+  onSettled(() => () => clearTransition());
 
   const frameLoaded = (index: number) => {
     if (untrack(displayed)?.wallpaper.index === index) finishTransition();

@@ -2,7 +2,7 @@
 // (persisted in the webview). The sidebar owns navigation; this store is the one
 // place that knows which surface is showing.
 import type { View } from "@/models/types";
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 
 interface UiState {
   view: View;
@@ -51,7 +51,9 @@ const setView = (view: View) => {
   if (uiStore.view !== "settings" && uiStore.view !== view) {
     lastWorkingView = uiStore.view;
   }
-  setUiStore("view", view);
+  setUiStore((state) => {
+    state.view = view;
+  });
 };
 
 const toggleView = () =>
@@ -64,7 +66,9 @@ const toggleView = () =>
  * this session, and the next start falls back to the saved value.
  */
 const setTitlebarBorder = (titlebarBorder: boolean) => {
-  setUiStore("titlebarBorder", titlebarBorder);
+  setUiStore((state) => {
+    state.titlebarBorder = titlebarBorder;
+  });
 
   try {
     globalThis.localStorage?.setItem(

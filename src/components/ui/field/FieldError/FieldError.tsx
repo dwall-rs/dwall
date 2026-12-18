@@ -1,22 +1,17 @@
-import { children, Show, splitProps } from "solid-js";
+import { children, omit, Show } from "solid-js";
 import { clsx } from "~/utils";
 import type { FieldErrorProps } from "./FieldError.types";
 
 export const FieldError = (props: FieldErrorProps) => {
-  const [local, others] = splitProps(props, [
-    "errors",
-    "class",
-    "classList",
-    "children",
-  ]);
+  const others = omit(props, "errors", "class", "children");
 
   const resolved = children(() => {
-    if (local.children) return local.children;
+    if (props.children) return props.children;
 
-    if (!local.errors?.length) return null;
+    if (!props.errors?.length) return null;
 
     const uniqueErrors = [
-      ...new Map(local.errors.map((error) => [error?.message, error])).values(),
+      ...new Map(props.errors.map((error) => [error?.message, error])).values(),
     ];
 
     if (uniqueErrors?.length === 1) {
@@ -37,8 +32,7 @@ export const FieldError = (props: FieldErrorProps) => {
       <div
         role="alert"
         data-slot="field-error"
-        class={clsx("text-sm font-normal text-destructive", local.class)}
-        classList={local.classList}
+        class={clsx("text-sm font-normal text-destructive", props.class)}
         {...others}
       >
         {resolved()}

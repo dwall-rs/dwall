@@ -1,18 +1,16 @@
-import { mergeProps, splitProps } from "solid-js";
+import { omit } from "solid-js";
 import type { DialogOverlayProps } from "./DialogOverlay.types";
 import { clsx } from "~/utils";
 import { classes } from "./DialogOverlay.styles";
 import { useDialogContext } from "../Dialog";
 
 export const DialogOverlay = (props: DialogOverlayProps) => {
-  const merged = mergeProps({ dismissOnOverlayClick: true } as const, props);
+  // Solid 2's `merge` treats an explicit `undefined` as an override, while the
+  // Solid 1 `mergeProps` it replaced skipped it. `DialogSurface` always forwards this
+  // prop (often undefined), so the default has to be applied with `??` here.
+  const dismissOnOverlayClick = () => props.dismissOnOverlayClick ?? true;
 
-  const [local, others] = splitProps(merged, [
-    "class",
-    "classList",
-    "dismissOnOverlayClick",
-    "onClick",
-  ]);
+  const others = omit(props, "class", "dismissOnOverlayClick", "onClick");
 
   const { open, setShow, setOpen } = useDialogContext();
 
@@ -21,20 +19,19 @@ export const DialogOverlay = (props: DialogOverlayProps) => {
       data-slot="dialog-overlay"
       role="presentation"
       aria-hidden="true"
-      data-open={open()}
-      class={clsx(classes, local.class)}
-      classList={local.classList}
+      data-open={open() ? "true" : "false"}
+      class={clsx(classes, props.class)}
       onClick={(
         event: MouseEvent & {
           currentTarget: HTMLDivElement;
           target: Element;
         },
       ) => {
-        const userOnClick = local.onClick as
+        const userOnClick = props.onClick as
           | ((e: typeof event) => void)
           | undefined;
         userOnClick?.(event);
-        if (local.dismissOnOverlayClick) setOpen(false);
+        if (dismissOnOverlayClick()) setOpen(false);
       }}
       onAnimationEnd={() => {
         if (open()) return;

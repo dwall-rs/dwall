@@ -1,5 +1,5 @@
-import { createUniqueId, type JSXElement } from "solid-js";
-import { createStore, produce } from "solid-js/store";
+import { createStore, createUniqueId } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type {
   ExternalToast,
   PromiseT,
@@ -22,58 +22,51 @@ export function getHistory() {
 }
 
 export type CreateToastInput = ExternalToast & {
-  message?: JSXElement;
+  message?: JSX.Element;
   type?: ToastTypes;
-  jsx?: JSXElement;
+  jsx?: JSX.Element;
   promise?: PromiseT;
 };
 
 export function createToast(data: CreateToastInput): string {
   const id = data.id ?? createUniqueId();
 
-  setToasts(
-    produce((list) => {
-      const existing = list.find((toast) => toast.id === id);
-      const next: ToastT = {
-        ...data,
-        id,
-        title: data.message,
-        dismissible: data.dismissible ?? true,
-      } as ToastT;
+  setToasts((list) => {
+    const existing = list.find((toast) => toast.id === id);
+    const next: ToastT = {
+      ...data,
+      id,
+      title: data.message,
+      dismissible: data.dismissible ?? true,
+    } as ToastT;
 
-      if (existing) {
-        Object.assign(existing, next, {
-          title: data.message ?? existing.title,
-        });
-      } else {
-        list.unshift(next);
-      }
-    }),
-  );
-
+    if (existing) {
+      Object.assign(existing, next, {
+        title: data.message ?? existing.title,
+      });
+    } else {
+      list.unshift(next);
+    }
+  });
   return id;
 }
 
 export function dismissToast(id?: string) {
-  setToasts(
-    produce((list) => {
-      if (id !== undefined) {
-        const toast = list.find((item) => item.id === id);
-        if (toast) toast.delete = true;
-        return;
-      }
-      for (const toast of list) toast.delete = true;
-    }),
-  );
+  setToasts((list) => {
+    if (id !== undefined) {
+      const toast = list.find((item) => item.id === id);
+      if (toast) toast.delete = true;
+      return;
+    }
+    for (const toast of list) toast.delete = true;
+  });
 
   return id;
 }
 
 export function removeToast(id: string) {
-  setToasts(
-    produce((list) => {
-      const index = list.findIndex((toast) => toast.id === id);
-      if (index !== -1) list.splice(index, 1);
-    }),
-  );
+  setToasts((list) => {
+    const index = list.findIndex((toast) => toast.id === id);
+    if (index !== -1) list.splice(index, 1);
+  });
 }

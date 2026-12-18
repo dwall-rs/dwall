@@ -1,5 +1,5 @@
-import { createSignal, createMemo, createEffect, onCleanup } from "solid-js";
-import { createPositioner, type Positioner } from "~/lib";
+import { createSignal, createMemo, createEffect } from "solid-js";
+import { createPositioner, type Positioner, type Rect } from "~/lib";
 import { useTooltipContext } from "../Tooltip/Tooltip.context";
 import { createTooltipMiddleware, toPlacement } from "./TooltipContent.utils";
 import { usePresence } from "./usePresence";
@@ -55,14 +55,21 @@ export function useTooltipContent(
     "closed",
   );
 
-  createEffect(() => {
-    if (isVisible()) {
+  // Opening waits one frame so the arrow has mounted and registered itself with the
+  // arrow middleware before the CSS animation starts; closing is immediate.
+  createEffect(
+    () => isVisible(),
+    (visible) => {
+      if (!visible) {
+        setAnimationState("closed");
+        return;
+      }
+
       const raf = requestAnimationFrame(() => setAnimationState("open"));
-      onCleanup(() => cancelAnimationFrame(raf));
-    } else {
-      setAnimationState("closed");
-    }
-  });
+
+      return () => cancelAnimationFrame(raf);
+    },
+  );
 
   const [slideOffset, setSlideOffset] = createSignal<{
     x: number;
@@ -75,22 +82,32 @@ export function useTooltipContent(
     consumeSuppressExitAnimation: () => ctx.consumeSuppressExitAnimation(),
   });
 
-  createEffect(() => {
-    if (!mounted()) return;
-    const from = ctx.pendingSlideFrom();
-    if (!from) return;
+  // A claimed rect is consumed once, by identity: clearing pendingSlideFrom from the
+  // effect would write a source the same effect reads, and an autoUpdate reposition
+  // must not replay the slide from the old tooltip.
+  const consumedSlideFrom = new WeakSet<Rect>();
 
-    if (!pos.isPositioned()) return;
+  createEffect(
+    () => {
+      if (!mounted()) return undefined;
+      const from = ctx.pendingSlideFrom();
+      if (!from) return undefined;
+      if (!pos.isPositioned()) return undefined;
 
-    const dx = from.x - pos.x();
-    const dy = from.y - pos.y();
+      return { from, x: pos.x(), y: pos.y() };
+    },
+    (state) => {
+      if (!state || consumedSlideFrom.has(state.from)) return;
+      consumedSlideFrom.add(state.from);
 
-    setSlideOffset({ x: dx, y: dy });
+      const dx = state.from.x - state.x;
+      const dy = state.from.y - state.y;
 
-    ctx.clearPendingSlideFrom();
+      setSlideOffset({ x: dx, y: dy });
 
-    requestAnimationFrame(() => setSlideOffset({ x: 0, y: 0 }));
-  });
+      requestAnimationFrame(() => setSlideOffset({ x: 0, y: 0 }));
+    },
+  );
 
   const slideStyle = createMemo(() => {
     const offset = slideOffset();

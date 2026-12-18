@@ -42,7 +42,7 @@ import {
   Search,
   Save,
   TriangleAlert,
-} from "lucide-solid";
+} from "@lucide/solid";
 
 type Filter = "all" | "installed" | "download";
 
@@ -181,7 +181,7 @@ export function ThemesView() {
             {(item) => (
               <button
                 type="button"
-                aria-pressed={filter() === item.value}
+                aria-pressed={filter() === item.value ? "true" : "false"}
                 onClick={() => setFilter(item.value)}
                 class={clsx(
                   "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",

@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { BaseProps, PolymorphicProps } from "~/types";
 
 interface BaseSeparatorProps extends BaseProps {

@@ -1,6 +1,6 @@
 // Responsibility: the one error surface the stages use when a backend read fails, so
 // "could not load" is not rendered as "not installed" or "no theme drawn yet".
-import { RefreshCw } from "lucide-solid";
+import { RefreshCw } from "@lucide/solid";
 
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";

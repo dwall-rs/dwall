@@ -1,4 +1,4 @@
-import { onMount, onCleanup, createMemo } from "solid-js";
+import { createMemo, onSettled } from "solid-js";
 import { useSelectContext } from "../Select/Select.context";
 import type { SelectItemProps } from "./SelectItem.types";
 import type { SelectOptionValue } from "../Select/Select.types";
@@ -23,14 +23,13 @@ export function useSelectItem<T extends SelectOptionValue = SelectOptionValue>(
     return typeof p.children === "string" ? p.children : String(p.value);
   };
 
-  onMount(() => {
+  onSettled(() => {
     const p = props();
-    const unregister = ctx.registerItem({
+    return ctx.registerItem({
       value: p.value,
       label: label(),
       disabled: p.disabled,
     });
-    onCleanup(unregister);
   });
 
   const isSelected = createMemo(() => ctx.value() === props().value);

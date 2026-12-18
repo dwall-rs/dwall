@@ -25,14 +25,15 @@
   },
   "license": "AGPL-3.0-only",
   "dependencies": {
-    "@solid-primitives/i18n": "^2.2.1",
+    "@solid-primitives/i18n": "^3.0.1",
+    "@solidjs/web": "^2.0.5",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-process": "~2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "class-variance-authority": "^0.7.1",
-    "lucide-solid": "^1.81.0",
-    "solid-js": "^1.9.20",
+    "@lucide/solid": "^1.91.0",
+    "solid-js": "^2.0.5",
     "tailwind-merge": "^3.7.1"
   },
   "devDependencies": {
@@ -44,7 +45,7 @@
     "cross-env": "^10.1.0",
     "tailwindcss": "^4.3.5",
     "vite": "^8.3.8",
-    "vite-plugin-solid": "^2.11.17",
+    "@solidjs/vite-plugin": "^3.0.1",
     "vitest": "^5.1.2"
   }
 }

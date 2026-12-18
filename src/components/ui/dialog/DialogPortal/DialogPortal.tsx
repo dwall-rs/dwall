@@ -1,5 +1,5 @@
 import type { DialogPortalProps } from "./DialogPortal.types";
-import { Portal } from "solid-js/web";
+import { Portal } from "@solidjs/web";
 
 export const DialogPortal = (props: DialogPortalProps) => {
   return (

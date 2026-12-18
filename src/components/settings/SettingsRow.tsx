@@ -1,9 +1,9 @@
 // Responsibility: one settings row — label, explanation and control, divided from
 // the next row by a rule rather than wrapped in its own card.
 //       Note: do not destructure props (in Solid, destructuring loses reactivity, so language switches etc. cannot update).
-import type { JSXElement } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Show } from "solid-js";
-import { Check } from "lucide-solid";
+import { Check } from "@lucide/solid";
 import {
   Field,
   FieldContent,
@@ -14,9 +14,9 @@ import { clsx } from "@/utils";
 
 interface Props {
   label: string;
-  desc?: JSXElement;
+  desc?: JSX.Element;
   okShow?: boolean;
-  control: JSXElement;
+  control: JSX.Element;
   stacked?: boolean;
 }
 

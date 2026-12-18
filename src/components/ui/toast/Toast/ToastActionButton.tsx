@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { clsx } from "~/utils";
 import type { Action } from "./Toast.types";
 

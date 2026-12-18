@@ -2,33 +2,37 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  onCleanup,
-  splitProps,
+  omit,
+  untrack,
 } from "solid-js";
 import { useScrollLock } from "~/hooks/useScrollLock";
 import type { DialogProps } from "./Dialog.types";
 import { DialogContext } from "./Dialog.context";
 
 export const Dialog = (props: DialogProps) => {
-  const [local, others] = splitProps(props, [
+  const others = omit(
+    props,
     "open",
     "defaultOpen",
     "onOpenChange",
     "lockScroll",
     "dismissOnEscape",
     "children",
-  ]);
+  );
 
-  const initialOpen = local.open ?? local.defaultOpen ?? false;
-
-  const [show, setShow] = createSignal(initialOpen);
+  // One-time snapshots: the animation state and the uncontrolled open state are
+  // seeded from the props at mount and then owned by this component, so a later
+  // prop change must not reset them.
+  const [show, setShow] = createSignal(
+    untrack(() => props.open ?? props.defaultOpen ?? false),
+  );
 
   const [internalOpen, setInternalOpen] = createSignal(
-    local.defaultOpen ?? false,
+    untrack(() => props.defaultOpen ?? false),
   );
 
   const open = createMemo(() =>
-    local.open === undefined ? internalOpen() : local.open,
+    props.open === undefined ? internalOpen() : props.open,
   );
   const lockScroll = createMemo(() => props.lockScroll ?? true);
 
@@ -37,31 +41,37 @@ export const Dialog = (props: DialogProps) => {
   });
 
   const setOpen = (next: boolean) => {
-    if (local.open === undefined) {
+    if (props.open === undefined) {
       setInternalOpen(next);
     }
-    local.onOpenChange?.(next);
+    props.onOpenChange?.(next);
   };
 
-  createEffect(() => {
-    if (!open() || local.dismissOnEscape === false) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
-      setOpen(false);
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    onCleanup(() => document.removeEventListener("keydown", handleKeyDown));
-  });
+  createEffect(
+    () => [open(), props.dismissOnEscape] as const,
+    ([isOpen, dismissOnEscape]) => {
+      if (!isOpen || dismissOnEscape === false) return;
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault();
+        setOpen(false);
+      };
+      document.addEventListener("keydown", handleKeyDown);
+      return () => document.removeEventListener("keydown", handleKeyDown);
+    },
+  );
 
-  createEffect(() => {
-    if (open()) {
-      setShow(true);
-    }
-  });
+  createEffect(
+    () => open(),
+    (isOpen) => {
+      if (isOpen) {
+        setShow(true);
+      }
+    },
+  );
 
   return (
-    <DialogContext.Provider
+    <DialogContext
       value={{
         show,
         setShow,
@@ -70,8 +80,8 @@ export const Dialog = (props: DialogProps) => {
       }}
     >
       <div data-slot="dialog" {...others}>
-        {local.children}
+        {props.children}
       </div>
-    </DialogContext.Provider>
+    </DialogContext>
   );
 };

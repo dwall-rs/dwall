@@ -2,7 +2,7 @@
 //       language. Inline fields carry their own saved snapshot.
 //       Note: "auto follow system" does not live here — it belongs to the theme domain (see theme.store).
 
-import { createStore, produce } from "solid-js/store";
+import { createStore } from "solid-js";
 import type {
   Config,
   PositionSource,
@@ -119,7 +119,9 @@ const load = async () => {
 const patch = (p: Partial<Config>) => {
   if (!settingsStore.config) return;
 
-  setSettingsStore("config", (prev) => (prev ? { ...prev, ...p } : prev));
+  setSettingsStore((state) => {
+    if (state.config) state.config = { ...state.config, ...p };
+  });
 };
 
 /**
@@ -199,9 +201,9 @@ const setPositionType = (t: PositionSource["type"]) => {
           type: "MANUAL",
         };
 
-  setSettingsStore("config", (prev) =>
-    prev ? { ...prev, position_source: positionSource } : prev,
-  );
+  setSettingsStore((state) => {
+    if (state.config) state.config.position_source = positionSource;
+  });
 };
 
 /**
@@ -216,8 +218,8 @@ const patchPosition = (p: Partial<PositionSourceManual>) => {
   const current = settingsStore.config?.position_source;
   if (current?.type !== "MANUAL") return;
 
-  setSettingsStore("config", {
-    position_source: { ...current, ...p },
+  setSettingsStore((state) => {
+    if (state.config) state.config.position_source = { ...current, ...p };
   });
 };
 
@@ -228,8 +230,8 @@ const patchAutomatic = (
   const current = settingsStore.config?.position_source;
   if (current?.type !== "AUTOMATIC") return;
 
-  setSettingsStore("config", {
-    position_source: { ...current, ...p },
+  setSettingsStore((state) => {
+    if (state.config) state.config.position_source = { ...current, ...p };
   });
 };
 
@@ -288,36 +290,35 @@ const networkType = (): NetworkType => {
 const setNetworkType = (t: NetworkType) => {
   if (!settingsStore.config) return;
 
-  setSettingsStore(
-    "config",
-    "network",
+  const network =
     t === "none"
       ? null
       : t === "mirror"
         ? ""
-        : { host: "127.0.0.1", port: 1080 },
-  );
+        : { host: "127.0.0.1", port: 1080 };
+  setSettingsStore((state) => {
+    if (state.config) state.config.network = network;
+  });
 };
 
 const patchSocks5 = (p: Partial<Socks5>) => {
   if (!settingsStore.config) return;
 
-  setSettingsStore("config", (prev) =>
-    prev && isSocks5(prev.network)
-      ? { ...prev, network: { ...prev.network, ...p } }
-      : prev,
-  );
+  setSettingsStore((state) => {
+    const config = state.config;
+    if (config && isSocks5(config.network)) {
+      config.network = { ...config.network, ...p };
+    }
+  });
 };
 
 const saveNow = async (): Promise<boolean> => {
   if (!settingsStore.config || settingsStore.saving) return false;
 
-  setSettingsStore(
-    produce((settings) => {
-      settings.saving = true;
-      settings.saveError = null;
-    }),
-  );
+  setSettingsStore((state) => {
+    state.saving = true;
+    state.saveError = null;
+  });
 
   // Snapshot before awaiting: an edit made while the write is in flight is not in
   // the file that was sent, so it must stay dirty after the save completes.
@@ -325,20 +326,16 @@ const saveNow = async (): Promise<boolean> => {
 
   try {
     await writeConfigFile(toSave);
-    setSettingsStore(
-      produce((settings) => {
-        settings.saved = toSave;
-        settings.saving = false;
-      }),
-    );
+    setSettingsStore((state) => {
+      state.saved = toSave;
+      state.saving = false;
+    });
     return true;
   } catch (e) {
-    setSettingsStore(
-      produce((settings) => {
-        settings.saving = false;
-        settings.saveError = String(e);
-      }),
-    );
+    setSettingsStore((state) => {
+      state.saving = false;
+      state.saveError = String(e);
+    });
     toast.error(t("common.operationFailed"), { description: String(e) });
     return false;
   }
@@ -369,35 +366,30 @@ const applyWallpaperModeNow = async (mode: WallpaperMode) => {
   const previousMode = draft.wallpaper_mode;
 
   // The mode itself is optimistic: the toggle reflects it before the daemon answers.
-  // Assign inside produce so the tagged union is replaced instead of merged; a plain
-  // store set would keep the other variant's fields (pool vs monitor map).
-  setSettingsStore(
-    "config",
-    produce((config) => {
-      if (config) config.wallpaper_mode = mode;
-    }),
-  );
+  // Assign the union as a whole: a draft write to a nested property replaces the value
+  // instead of merging it, so the other variant's fields (pool vs monitor map) do not
+  // survive.
+  setSettingsStore((state) => {
+    if (state.config) state.config.wallpaper_mode = mode;
+  });
 
   try {
     await applyTheme(applied);
     // Apply/stop starts or stops the daemon, so sync the engine state right away.
     void refreshEngine();
-    setSettingsStore(
-      produce((s) => {
-        s.saved = snapshot(applied);
-        s.saveError = null;
-      }),
-    );
+    setSettingsStore((state) => {
+      state.saved = snapshot(applied);
+      state.saveError = null;
+    });
   } catch (e) {
     // The optimistic mode is only a preview of the request. If the daemon rejects it,
     // put the draft back so the UI does not keep a mode that was never applied.
-    setSettingsStore(
-      "config",
-      produce((config) => {
-        if (config) config.wallpaper_mode = previousMode;
-      }),
-    );
-    setSettingsStore("saveError", String(e));
+    setSettingsStore((state) => {
+      if (state.config) state.config.wallpaper_mode = previousMode;
+    });
+    setSettingsStore((state) => {
+      state.saveError = String(e);
+    });
     // Also surface it: the caller usually discards the rejection (`void apply…`).
     toast.error(t("common.operationFailed"), { description: String(e) });
     throw e;
@@ -426,7 +418,10 @@ const discard = () => {
   lastAutomatic = null;
   rememberPositionSource(saved.position_source);
 
-  setSettingsStore({ config: snapshot(saved), saveError: null });
+  setSettingsStore((state) => {
+    state.config = snapshot(saved);
+    state.saveError = null;
+  });
 };
 
 /** Moves an already-resolved directory and persists the configuration. */
@@ -457,16 +452,16 @@ const moveThemesDirectoryNow = async (current: string, dir: string) => {
       const applied: Config = { ...saved, themes_directory: dir };
       await writeConfigFile(applied);
 
-      setSettingsStore(
-        produce((settings) => {
-          settings.saved = snapshot(applied);
-          settings.saveError = null;
-        }),
-      );
+      setSettingsStore((state) => {
+        state.saved = snapshot(applied);
+        state.saveError = null;
+      });
     });
     persisted = true;
   } catch (e) {
-    setSettingsStore("saveError", String(e));
+    setSettingsStore((state) => {
+      state.saveError = String(e);
+    });
     log.error("Themes directory moved but the configuration was not saved", e);
     toast.error(t("common.operationFailed"), { description: String(e) });
   }
@@ -500,11 +495,15 @@ const changeThemesDirectory = async (dir: string) => {
   const current = settingsStore.config?.themes_directory;
   if (!current || current === dir) return;
 
-  setSettingsStore("movingDirectory", true);
+  setSettingsStore((state) => {
+    state.movingDirectory = true;
+  });
   try {
     await moveThemesDirectoryNow(current, dir);
   } finally {
-    setSettingsStore("movingDirectory", false);
+    setSettingsStore((state) => {
+      state.movingDirectory = false;
+    });
   }
 };
 
@@ -528,12 +527,11 @@ const syncStoppedEngine = () => {
     monitor_specific_wallpapers: {},
   });
 
-  setSettingsStore(
-    produce((settings) => {
-      if (settings.config) settings.config.wallpaper_mode = cleared();
-      if (settings.saved) settings.saved.wallpaper_mode = cleared();
-    }),
-  );
+  setSettingsStore((state) => {
+    const mode = cleared();
+    if (state.config) state.config.wallpaper_mode = mode;
+    if (state.saved) state.saved.wallpaper_mode = mode;
+  });
 
   // The engine now has no theme to apply, so the random stage must not keep showing
   // "today's theme" and the next Start must not look like it will re-apply one.

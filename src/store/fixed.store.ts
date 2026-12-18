@@ -1,6 +1,6 @@
 // Responsibility: fixed mode — unified/per-monitor exclusivity, current monitor, per-monitor theme drafts,
 //               per-entry "apply/stop". Config is the source of truth: apply = write the draft into config.wallpaper_mode and restart the engine.
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 
 import { resolveMonitorThemes } from "@/ipc";
 import type { MonitorTheme, MonitorThemes } from "@/ipc";
@@ -85,18 +85,18 @@ const syncFromConfig = async (config: Config | null) => {
     );
     const resolved = toRecord(themes);
 
-    setFixedStore({
-      allUnified: unified,
-      curMon: unified
+    setFixedStore((state) => {
+      state.allUnified = unified;
+      state.curMon = unified
         ? "all"
-        : (catalogStore.monitors[0]?.device_path ?? "all"),
+        : (catalogStore.monitors[0]?.device_path ?? "all");
       // The draft is the same shape it has always been seeded in: the unified
       // pseudo-monitor alone, or the entries the config actually stores.
-      monitorThemes: unified
+      state.monitorThemes = unified
         ? { all: resolved.all }
-        : Object.fromEntries(configured.map((id) => [id, resolved[id]])),
-      configThemes: resolved,
-      configUnified: unified,
+        : Object.fromEntries(configured.map((id) => [id, resolved[id]]));
+      state.configThemes = resolved;
+      state.configUnified = unified;
     });
   } catch (e) {
     log.error("Failed to resolve the monitor themes", e);
@@ -144,7 +144,9 @@ const toggleApply = async (key: string) => {
   // A theme whose frames are missing can still be stopped, but it must not be applied.
   if (!applied && !availableThemeIds().includes(theme)) return;
 
-  setFixedStore("applying", true);
+  setFixedStore((state) => {
+    state.applying = true;
+  });
 
   let next: MonitorThemes;
   try {
@@ -170,37 +172,46 @@ const toggleApply = async (key: string) => {
 
     // Only replace the committed mapping after the daemon accepted the change. If
     // the apply failed, the old mapping stays visible and the draft stays retryable.
-    setFixedStore({
-      configThemes: toRecord(next.themes),
-      configUnified: next.unified,
+    setFixedStore((state) => {
+      state.configThemes = toRecord(next.themes);
+      state.configUnified = next.unified;
     });
   } finally {
-    setFixedStore("applying", false);
+    setFixedStore((state) => {
+      state.applying = false;
+    });
   }
 };
 
 const toggleUnified = () => {
-  setFixedStore((s) => ({
-    ...s,
-    allUnified: !s.allUnified,
+  setFixedStore((state) => {
+    const unified = !state.allUnified;
+    state.allUnified = unified;
     // When unified is turned off, select the first monitor so the scope does not stay on the pseudo-monitor "all".
-    curMon: s.allUnified
-      ? (catalogStore.monitors[0]?.device_path ?? "all")
-      : "all",
-    selIndex: null,
-  }));
+    state.curMon = unified
+      ? "all"
+      : (catalogStore.monitors[0]?.device_path ?? "all");
+    state.selIndex = null;
+  });
 };
 
 const selectMon = (id: string) => {
-  setFixedStore((s) => ({ ...s, curMon: id, selIndex: null }));
+  setFixedStore((state) => {
+    state.curMon = id;
+    state.selIndex = null;
+  });
 };
 
 const selectWallpaper = (selIndex: number | null) => {
-  setFixedStore("selIndex", selIndex);
+  setFixedStore((state) => {
+    state.selIndex = selIndex;
+  });
 };
 
 const setMonitorTheme = (monId: string, themeId: string) => {
-  setFixedStore("monitorThemes", (s) => ({ ...s, [monId]: themeId }));
+  setFixedStore((state) => {
+    state.monitorThemes[monId] = themeId;
+  });
   selectWallpaper(null);
 };
 
@@ -232,14 +243,14 @@ const isDraftDirty = (key: string): boolean => {
 // draft so the stage, the library and Displays do not present the cleared theme as
 // configured. The settings store clears the file's mode in the same notification.
 registerStoppedSync(() => {
-  setFixedStore({
-    allUnified: true,
-    curMon: "all",
-    selIndex: null,
-    monitorThemes: {},
-    configThemes: {},
-    configUnified: false,
-    applying: false,
+  setFixedStore((state) => {
+    state.allUnified = true;
+    state.curMon = "all";
+    state.selIndex = null;
+    state.monitorThemes = {};
+    state.configThemes = {};
+    state.configUnified = false;
+    state.applying = false;
   });
 });
 

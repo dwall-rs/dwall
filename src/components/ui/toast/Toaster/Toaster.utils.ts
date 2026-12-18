@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { Position, SwipeDirection } from "../Toast/Toast.types";
 import type { Offset } from "./Toaster.types";
 

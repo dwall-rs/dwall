@@ -1,21 +1,20 @@
-import { mergeProps, splitProps } from "solid-js";
+import { merge, omit } from "solid-js";
 import { clsx } from "~/utils";
 import type { FieldLegendProps } from "./FieldLegend.types";
 
 export const FieldLegend = (props: FieldLegendProps) => {
-  const merged = mergeProps({ variant: "legend" } as const, props);
+  const merged = merge({ variant: "legend" } as const, props);
 
-  const [local, others] = splitProps(merged, ["variant", "class", "classList"]);
+  const others = omit(merged, "variant", "class");
 
   return (
     <legend
       data-slot="field-legend"
-      data-variant={local.variant}
+      data-variant={merged.variant}
       class={clsx(
         "mb-1.5 font-medium data-[variant=label]:text-sm data-[variant=legend]:text-base",
-        local.class,
+        merged.class,
       )}
-      classList={local.classList}
       {...others}
     />
   );

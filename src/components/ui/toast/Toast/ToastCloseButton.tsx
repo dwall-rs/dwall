@@ -1,5 +1,5 @@
 import { clsx } from "~/utils";
-import { X } from "lucide-solid";
+import { X } from "@lucide/solid";
 import type { ToastT } from "./Toast.types";
 
 export function ToastCloseButton(props: {

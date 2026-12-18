@@ -1,6 +1,6 @@
 // Responsibility: theme catalog and monitor list (from Rust). The UI shows them read-only and holds no business logic.
 
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 
 import { getMonitors, getThemeCatalog } from "@/ipc";
 import type { CatalogTheme, DisplayMonitor } from "@/ipc";
@@ -40,7 +40,9 @@ const [catalogStore, setCatalogStore] = createStore<CatalogState>({
 });
 
 const load = async () => {
-  setCatalogStore("status", "loading");
+  setCatalogStore((state) => {
+    state.status = "loading";
+  });
   // A download can finish while the catalog is being read. Its installed flag is set on
   // the list already in the store, which the fresh list would otherwise replace; the
   // revision tells us whether one did.
@@ -58,21 +60,26 @@ const load = async () => {
               .filter((theme) => theme.installed)
               .map((theme) => theme.id),
           );
-    setCatalogStore({
-      themes: installedDuringLoad
+    // Draft write: arrays are replaced whole, scalars assigned. Solid 2 store setters no
+    // longer take the 1.x "partial object merge" form.
+    setCatalogStore((state) => {
+      state.themes = installedDuringLoad
         ? themes.map((theme) =>
             installedDuringLoad.has(theme.id)
               ? { ...theme, installed: true }
               : theme,
           )
-        : themes,
-      monitors: sortMonitors(Object.values(monitors)),
-      status: "ready",
-      error: "",
+        : themes;
+      state.monitors = sortMonitors(Object.values(monitors));
+      state.status = "ready";
+      state.error = "";
     });
   } catch (e) {
     log.error("Failed to load catalog", e);
-    setCatalogStore({ status: "error", error: String(e) });
+    setCatalogStore((state) => {
+      state.status = "error";
+      state.error = String(e);
+    });
     toast.error(t("common.operationFailed"), { description: String(e) });
   }
 };
@@ -87,8 +94,11 @@ const markInstalled = (themeId: string) => {
   const index = catalogStore.themes.findIndex((theme) => theme.id === themeId);
   // A theme the catalog does not list can still have been downloaded (an id from the
   // config, say); the revision still has to move so the stage re-reads its frames.
-  if (index >= 0) setCatalogStore("themes", index, "installed", true);
-  setCatalogStore("installedRevision", (revision) => revision + 1);
+  setCatalogStore((state) => {
+    const theme = state.themes[index];
+    if (theme) theme.installed = true;
+    state.installedRevision += 1;
+  });
 };
 
 export { catalogStore, load, markInstalled };

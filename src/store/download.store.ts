@@ -1,5 +1,5 @@
 // Responsibility: theme download state — start, cancel and report one download at a time. Adapter over the IPC layer; the Config comes from settings.store.
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 
 import {
   cancelThemeDownload,
@@ -53,11 +53,11 @@ export const downloadTheme = async (themeId: string): Promise<boolean> => {
   const config = settingsStore.config;
   if (!config || downloadStore.status === "downloading") return false;
 
-  setDownloadStore({
-    themeId,
-    status: "downloading",
-    percent: null,
-    error: null,
+  setDownloadStore((state) => {
+    state.themeId = themeId;
+    state.status = "downloading";
+    state.percent = null;
+    state.error = null;
   });
 
   // Registered inside the `try`: if listening fails there is no progress to show,
@@ -67,17 +67,20 @@ export const downloadTheme = async (themeId: string): Promise<boolean> => {
   try {
     unlisten = await onThemeDownloadProgress((progress) => {
       if (progress.taskId !== themeId) return;
-      setDownloadStore("percent", downloadPercent(progress));
+      const percent = downloadPercent(progress);
+      setDownloadStore((state) => {
+        state.percent = percent;
+      });
     });
 
     await downloadThemeAndExtract(config, themeId);
     // Tells every view that reads frames from disk that this theme has them now.
     markInstalled(themeId);
-    setDownloadStore({
-      themeId: null,
-      status: "idle",
-      percent: null,
-      error: null,
+    setDownloadStore((state) => {
+      state.themeId = null;
+      state.status = "idle";
+      state.percent = null;
+      state.error = null;
     });
     return true;
   } catch (error) {
@@ -89,11 +92,11 @@ export const downloadTheme = async (themeId: string): Promise<boolean> => {
       // is reported here; the stage's install prompt repeats it next to the retry.
       toast.error(t("stage.downloadFailed"), { description: message });
     }
-    setDownloadStore({
-      themeId: cancelled ? null : themeId,
-      status: cancelled ? "idle" : "failed",
-      percent: null,
-      error: message,
+    setDownloadStore((state) => {
+      state.themeId = cancelled ? null : themeId;
+      state.status = cancelled ? "idle" : "failed";
+      state.percent = null;
+      state.error = message;
     });
     return false;
   } finally {
