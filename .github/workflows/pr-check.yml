@@ -16,10 +16,10 @@ on:
       - ".scripts/**"
       - ".packaging/**"
       - "docs/**"
-      # Any root-level file (AGENTS.md, README, LICENSE, a dotfile, a new one) is not
-      # watched by a build job, but a pull request that starts no run cannot be merged
-      # through the label. `*` does not cross `/`, so it matches root entries only,
-      # the build files below included.
+      # A root-level file that no build job watches (AGENTS.md, README, LICENSE, a
+      # dotfile, a new one) still has to start a run, or the label has nothing to
+      # consult. `*` does not cross `/`, so it matches root entries only; the build
+      # files below are watched through their own entries.
       - "*"
       # The README screenshots; a docs asset is still a docs change.
       - "images/**"
