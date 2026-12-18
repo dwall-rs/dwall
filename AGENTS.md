@@ -319,8 +319,7 @@ or by hand — is of exactly the head that was reviewed.
   pass. The label-triggered job merges by pull-request number once the run for the head it
   saw is green, and it refuses the merge if the head moved (it passes that SHA to
   `--match-head-commit`); removing the label does not cancel a job that is already queued.
-  So
-  **the pusher removes the label, waits for any label-triggered run to finish, and only
+  So **the pusher removes the label, waits for any label-triggered run to finish, and only
   then pushes**; a human merge checks that the head matches the reviewed SHA, and a pull
   request whose head can move without a human — a Dependabot bump — is not given the label
   at all: review the current head and merge it by hand.
