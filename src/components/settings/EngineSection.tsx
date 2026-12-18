@@ -27,13 +27,13 @@ import { useSaveFlash } from "./useSaveFlash";
 import { t } from "@/i18n";
 import {
   createMemo,
-  createResource,
   createSignal,
-  onCleanup,
-  onMount,
+  Loading,
+  onSettled,
+  refresh,
   Show,
 } from "solid-js";
-import { LoaderCircle, Save, Sun } from "lucide-solid";
+import { LoaderCircle, Save, Sun } from "@lucide/solid";
 import {
   InputGroup,
   InputGroupAddon,
@@ -49,7 +49,6 @@ import {
   enableAutoStart,
   pickImage,
 } from "@/ipc";
-import { resourceValue } from "@/lib/resource";
 import { colorSchemePauseStore } from "@/store/color-scheme-pause.store";
 import { toast } from "@/components/ui/toast";
 
@@ -59,13 +58,13 @@ export function EngineSection() {
   // start while the window is open (the daemon notices a manual theme change), so the
   // state is polled rather than assumed.
   const [tick, setTick] = createSignal(0);
-  onMount(() => {
+  onSettled(() => {
     void colorSchemePauseStore.refreshColorSchemePause();
     const timer = setInterval(() => {
       void colorSchemePauseStore.refreshColorSchemePause();
       setTick((value) => value + 1);
     }, 30_000);
-    onCleanup(() => clearInterval(timer));
+    return () => clearInterval(timer);
   });
   const pauseRemaining = createMemo(() => {
     tick();
@@ -88,8 +87,10 @@ export function EngineSection() {
     void ok("batteryWallpaper");
   };
 
-  const [autoStart, { refetch: refetchAutoStart }] =
-    createResource(checkAutoStart);
+  // `createResource` is gone in 2.0: the check is an async memo, re-asked with
+  // `refresh`. A rejected check reads as "not enabled", which is what the old
+  // resource helper showed.
+  const autoStart = createMemo(() => checkAutoStart().catch(() => false));
 
   const manual = createMemo(() => {
     const ps = settingsStore.config?.position_source;
@@ -116,24 +117,26 @@ export function EngineSection() {
         okShow={flash() === "startup"}
         desc={t("settings.engine.launchAtStartupDesc")}
         control={
-          <Switch
-            checked={resourceValue(autoStart) ?? false}
-            onCheckedChange={async (checked) => {
-              try {
-                if (checked) {
-                  await enableAutoStart();
-                } else {
-                  await disableAutoStart();
+          <Loading fallback={<Switch checked={false} />}>
+            <Switch
+              checked={autoStart()}
+              onCheckedChange={async (checked) => {
+                try {
+                  if (checked) {
+                    await enableAutoStart();
+                  } else {
+                    await disableAutoStart();
+                  }
+                } catch (e) {
+                  toast.error(t("common.operationFailed"), {
+                    description: String(e),
+                  });
                 }
-              } catch (e) {
-                toast.error(t("common.operationFailed"), {
-                  description: String(e),
-                });
-              }
-              // Re-read either way: on failure the switch falls back to the real state.
-              refetchAutoStart();
-            }}
-          />
+                // Re-read either way: on failure the switch falls back to the real state.
+                void refresh(autoStart);
+              }}
+            />
+          </Loading>
         }
       />
       <SettingsRow

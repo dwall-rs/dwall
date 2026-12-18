@@ -16,7 +16,7 @@ import {
   LoaderCircle,
   RefreshCw,
   TriangleAlert,
-} from "lucide-solid";
+} from "@lucide/solid";
 import { ReleaseNotes } from "./ReleaseNotes";
 
 export function UpdateCheck() {

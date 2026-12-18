@@ -25,7 +25,7 @@ import {
   FolderOpen,
   LoaderCircle,
   Save,
-} from "lucide-solid";
+} from "@lucide/solid";
 import {
   InputGroup,
   InputGroupAddon,

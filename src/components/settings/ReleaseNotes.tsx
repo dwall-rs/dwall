@@ -1,6 +1,7 @@
 // Responsibility: renders the parsed release notes as elements — headings, lists, paragraphs and
 // inline code — with no HTML sink anywhere.
-import { For, Match, Switch, type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { For, Match, Switch } from "solid-js";
 import {
   parseReleaseNoteSpans,
   parseReleaseNotes,

@@ -1,10 +1,10 @@
 // Responsibility: About group — version and update on one side, reference links on
 // the other. Kept deliberately quiet: it is the last thing on the settings page.
-import { ChevronRight, Code, FileText, ScrollText } from "lucide-solid";
-import { createResource, type JSXElement } from "solid-js";
+import { ChevronRight, Code, FileText, ScrollText } from "@lucide/solid";
+import type { JSX } from "@solidjs/web";
+import { createMemo, Loading } from "solid-js";
 import { getAppInfo, openLogDir, openUrl } from "@/ipc";
 import { runExternalAction } from "@/lib/external-action";
-import { resourceValue } from "@/lib/resource";
 import { currentTimeZone, usesGitcodeSource } from "@/lib/timezone";
 import { t } from "@/i18n";
 import { settingsStore } from "@/store/settings.store";
@@ -17,7 +17,11 @@ const GITHUB_CHANGELOG_URL = `${SOURCE_URL}/releases`;
 const GITCODE_CHANGELOG_URL = "https://gitcode.com/dwall-rs/dwall/releases";
 
 export function AboutSection() {
-  const [info] = createResource(getAppInfo);
+  // `createResource` is gone in 2.0: an async memo is the replacement. The `catch`
+  // keeps a failed `get_app_info` from taking down the tree (the old
+  // `resourceValue` helper read the resource the same way): the version slot just
+  // keeps showing its placeholder.
+  const info = createMemo(() => getAppInfo().catch(() => undefined));
 
   /**
    * The changelog has to name the host the update downloads from: a build that
@@ -46,7 +50,7 @@ export function AboutSection() {
             class="size-8 drag-none"
           />
           <div class="font-display text-[34px] font-semibold leading-none tracking-[-0.035em]">
-            {resourceValue(info)?.version ?? "…"}
+            <Loading fallback={"…"}>{info()?.version ?? "…"}</Loading>
           </div>
           <div class="font-mono text-[10.5px] text-muted-foreground">
             {t("settings.about.tagline")}
@@ -90,7 +94,7 @@ export function AboutSection() {
 }
 
 function LinkRow(props: {
-  icon: JSXElement;
+  icon: JSX.Element;
   title: string;
   sub: string;
   onClick: () => void;
