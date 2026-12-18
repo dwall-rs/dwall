@@ -18,8 +18,8 @@ on:
       - "docs/**"
       # Any root-level file (AGENTS.md, README, LICENSE, a dotfile, a new one) is not
       # watched by a build job, but a pull request that starts no run cannot be merged
-      # through the label. `*` does not cross `/`, so it matches root entries only; the
-      # build files that are root-level are listed separately below.
+      # through the label. `*` does not cross `/`, so it matches root entries only,
+      # the build files below included.
       - "*"
       # The README screenshots; a docs asset is still a docs change.
       - "images/**"

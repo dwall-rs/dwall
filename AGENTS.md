@@ -256,9 +256,10 @@ gh pr create --base main --fill
   green — a skipped check is fine, a failed one is not — either through
   `automerge-on-label.yml`, which pins that run's head with `--match-head-commit`, or
   through `pr-check`'s own `auto-merge` job, which reads the label live while its run is
-  still going and merges the head of that run. Any root-level file and the `images/` docs assets are in the path filter, so a
-  docs-only change still has a run for either job to consult. Without the label the pull
-  request waits for a human.
+  still going and merges whatever head the pull request has at that moment. Any root-level
+  file and the `images/` docs assets are in the path filter, so a docs-only change still
+  has a run for either job to consult. Without the label the pull request waits for a
+  human.
 - **Label the pull request by its type.** There is no `test`, `ci` or `chore` label, so map
   the commit type onto the labels that exist: `fix` → `fix`, `feat` → `feature`, `perf` →
   `performance`, `refactor` → `refactor`, `style` → `style`, `ci` → `github_actions`,
@@ -283,9 +284,8 @@ again after **every push** to its branch. The repository's automation knows only
 `automerge` label, so this rule binds the people and agents who control it: the label is
 added only after a round is recorded, removed before any push, and no merge may carry a
 head other than the one the round recorded. The tooling can only check the head it sees —
-the label job pins the head of the run it read, `pr-check`'s job merges the head of its own
-run — so keeping the record and the head together is the pusher's and the merger's
-responsibility.
+the label job pins the head of the run it read, `pr-check`'s job merges the live head — so
+keeping the record and the head together is the pusher's and the merger's responsibility.
 
 - **Isolation is the point.** Start the reviewer as a fresh agent with no conversation
   history — in this harness, `subagent`, never `subagent_fork`, which inherits the author's
