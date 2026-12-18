@@ -43,8 +43,11 @@ pub fn validate_directory(path: &Path, label: &str) -> DwallSettingsResult<()> {
 /// is refused too, because the directory that lands on disk would not be the one the id
 /// names.
 pub fn validate_theme_id(theme_id: &str) -> DwallSettingsResult<()> {
+    // Windows measures a path component in UTF-16 code units, not in bytes: a custom
+    // theme directory named with 43 CJK characters is 129 bytes but only 43 units, and
+    // a byte bound rejected a name the filesystem and the catalog both accept.
     let invalid = theme_id.is_empty()
-        || theme_id.len() > 128
+        || theme_id.encode_utf16().count() > MAX_THEME_ID_UNITS
         || theme_id == "."
         || theme_id == ".."
         || is_unwritable_name(theme_id)
@@ -60,6 +63,9 @@ pub fn validate_theme_id(theme_id: &str) -> DwallSettingsResult<()> {
 
     Ok(())
 }
+
+/// Longest theme id Windows keeps as one path component, in UTF-16 code units.
+const MAX_THEME_ID_UNITS: usize = 255;
 
 // ── Windows name rules ──────────────────────────────────────────────────────
 
@@ -419,8 +425,18 @@ mod tests {
 
     #[test]
     fn validate_theme_id_rejects_overlong_names() {
-        assert!(validate_theme_id(&"a".repeat(128)).is_ok());
-        assert!(validate_theme_id(&"a".repeat(129)).is_err());
+        assert!(validate_theme_id(&"a".repeat(255)).is_ok());
+        assert!(validate_theme_id(&"a".repeat(256)).is_err());
+    }
+
+    /// Windows measures a component in UTF-16 units: a legal CJK name above 128 bytes
+    /// used to be rejected, and the catalog lists such a directory as a theme.
+    #[test]
+    fn validate_theme_id_accepts_a_long_but_legal_custom_name() {
+        let name = "界".repeat(43);
+
+        assert!(name.len() > 128, "the name is above the old byte bound");
+        assert!(validate_theme_id(&name).is_ok());
     }
 
     #[test]
