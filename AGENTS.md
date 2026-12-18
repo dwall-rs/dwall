@@ -256,7 +256,7 @@ gh pr create --base main --fill
   being merged is green — a skipped check is fine, a failed one is not — either through
   `automerge-on-label.yml` (the run has finished, which is the usual order) or through
   `pr-check`'s own `auto-merge` job, which reads the label live while its run is still
-  going. Root-level files and the `images/` docs assets are in the path filter, so a
+  going. Any root-level file and the `images/` docs assets are in the path filter, so a
   docs-only change still has a run for either job to consult. Without the label the pull
   request waits for a human.
 - **Label the pull request by its type.** There is no `test`, `ci` or `chore` label, so map
@@ -281,8 +281,9 @@ gh pr create --base main --fill
 Every pull request is reviewed by a **fresh subagent** before it is merged, and reviewed
 again after **every push** to its branch. The repository's automation knows only the
 `automerge` label, so this rule binds the people and agents who control it: the label is
-added only after a round is recorded, removed before any push, and a merge — by the action
-or by hand — is of exactly the head that was reviewed.
+added only after a round is recorded, removed before any push, and every merge is checked
+against the head that was reviewed — by the label job where it can, by the person merging
+where it cannot.
 
 - **Isolation is the point.** Start the reviewer as a fresh agent with no conversation
   history — in this harness, `subagent`, never `subagent_fork`, which inherits the author's
