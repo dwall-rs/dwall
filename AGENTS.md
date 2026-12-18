@@ -309,6 +309,12 @@ or by hand — is of exactly the head that was reviewed.
   request with the code that shows it does not apply and confirmed by the reviewer in a
   later round. Every `nit` is fixed or answered. A round is clean only when the reviewer's
   verdict is clean, and the record lists each finding's disposition.
+- **Existing review comments are part of the gate.** A pull request that already carries
+  comments — a maintainer's, a bot's (CodeRabbit, a security scanner) or an earlier round's —
+  is analysed comment by comment against the code, not waved through because it has been
+  reviewed or because the author disagrees. A correct comment is fixed; a `nit` is fixed or
+  answered with the reason; an incorrect one is rebutted on the pull request with the code
+  that shows why. "The bot is noisy" is not a disposition.
 - **Record the round on the pull request.** Post the reviewer's report verbatim — its
   `verdict:` line, findings and what it verified — as a comment in English, then add your
   own notes in a separate paragraph: the reviewed head SHA, the reviewer agent, and each
