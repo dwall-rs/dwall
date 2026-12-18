@@ -343,6 +343,13 @@ pub(crate) struct ColorSchemeApplier<T: ColorSchemeProvider> {
     /// daemon cannot tell its own write from the user's, and the two look the same: a
     /// value it did not choose.
     last_applied: Cell<Option<ColorScheme>>,
+    /// A pinned wall clock for tests; production always reads the system clock.
+    ///
+    /// The pause tests build their instants from fixed dates, and a real clock would
+    /// read those pauses as being months away. Pinned per instance, so a test that
+    /// panics cannot leak the pin into another.
+    #[cfg(test)]
+    now_override: Cell<Option<u64>>,
 }
 
 impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
@@ -351,7 +358,28 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
             color_scheme_provider,
             state_dir: state_dir.to_path_buf(),
             last_applied: Cell::new(None),
+            #[cfg(test)]
+            now_override: Cell::new(None),
         }
+    }
+
+    /// The wall clock in unix seconds, for validating a stored pause.
+    ///
+    /// `None` when the clock cannot be read; the caller then falls back to the cycle's
+    /// timestamp, which is no worse than the previous behaviour.
+    fn wall_clock_seconds(&self) -> Option<u64> {
+        #[cfg(test)]
+        if let Some(now) = self.now_override.get() {
+            return Some(now);
+        }
+
+        OffsetDateTime::now_local().ok().map(|now| now.timestamp())
+    }
+
+    /// Pins the wall clock this applier reads, for a test.
+    #[cfg(test)]
+    fn pin_now(&self, now: u64) {
+        self.now_override.set(Some(now));
     }
 }
 
@@ -378,15 +406,6 @@ pub(crate) struct CachedDaylightState {
     pub(crate) date: Date,
     pub(crate) state: DaylightState,
 }
-
-/// How far past a full pause a stored expiry may be before it is read as a clock that
-/// moved backwards.
-///
-/// The settings window can write a pause while a cycle is already running, so that
-/// cycle's (older) timestamp sees the pause up to one cycle-duration further away. No
-/// cycle comes close to five minutes, so this absorbs the race while still catching a
-/// clock that jumped by an hour or a day.
-const PAUSE_CLOCK_SLACK: u64 = 5 * 60;
 
 /// How long a derived value may stay cached before it is recomputed.
 ///
@@ -562,12 +581,13 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         Ok(())
     }
 
-    /// Whether a pause is in force at `now`, clearing one that has run out.
+    /// Whether a pause is in force, clearing one that has run out.
     ///
-    /// A pause written by the settings window while this cycle is already running is
-    /// legitimately up to a cycle-duration further away than a full pause, so the bound
-    /// below allows for that instead of reading the fresh pause as a clock that moved
-    /// backwards — which deleted it and resumed switching.
+    /// `now_seconds` is only the fallback: the pause is judged by a clock sampled after
+    /// the file was read. The settings window can write a pause while this cycle is
+    /// doing its monitor work, so the cycle's own timestamp can be older than the pause
+    /// — and judging the pause by it made a fresh request look like one written before
+    /// a backward clock jump, which the cycle then deleted.
     fn pause_in_force(&self, now_seconds: u64) -> bool {
         let pause = match color_scheme_pause::read_from(&self.state_dir) {
             Ok(pause) => pause,
@@ -584,16 +604,17 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
             return false;
         };
 
-        if pause.is_active(now_seconds) {
-            let remaining = pause.remaining(now_seconds);
+        let read_at = self.wall_clock_seconds().unwrap_or(now_seconds);
 
-            // A pause cannot last longer than PAUSE_SECONDS plus the time this cycle has
-            // already been running, so a remainder beyond that means the file was
-            // written before the clock moved backwards — a dead CMOS battery, or a state
-            // file copied between profiles. Honouring it switched automatic light/dark
-            // off for the whole offset, days or years, with no log line and no way for
-            // the window to say why.
-            if remaining <= color_scheme_pause::PAUSE_SECONDS + PAUSE_CLOCK_SLACK {
+        if pause.is_active(read_at) {
+            let remaining = pause.remaining(read_at);
+
+            // A pause can last an hour at most, so a remainder beyond that means the
+            // file was written before the clock moved backwards — a dead CMOS battery,
+            // or a state file copied between profiles. Honouring it switched automatic
+            // light/dark off for the whole offset, days or years, with no log line and
+            // no way for the window to say why.
+            if remaining <= color_scheme_pause::PAUSE_SECONDS {
                 debug!(
                     remaining_seconds = remaining,
                     cause = ?pause.cause,
@@ -1561,6 +1582,10 @@ mod pause_tests {
         now: &OffsetDateTime,
         on_battery: bool,
     ) {
+        // The cycle's instants are synthetic; pin the wall clock the pause validation
+        // reads to the same instant.
+        applier.pin_now(now.timestamp());
+
         let sun = SolarPosition::new(&position(), &now.assume_utc());
         applier
             .update_color_scheme_with_power(&config(), now, &position(), &sun, on_battery)
@@ -1761,8 +1786,10 @@ mod pause_tests {
         let dir = scratch("pause_race");
         let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
 
-        // The cycle started, then the settings window wrote a pause two minutes later.
+        // The cycle started, then the settings window wrote a pause two minutes later;
+        // the clock the pause is validated against reads that later instant.
         let cycle_start = night().timestamp();
+        applier.pin_now(cycle_start + 120);
         color_scheme_pause::write_to(
             &dir,
             &ColorSchemePause::for_seconds(
@@ -1785,14 +1812,16 @@ mod pause_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The other half of the same bound: a pause more than a full pause (plus the cycle
-    /// slack) ahead of the clock really was written before the clock moved backwards.
+    /// The other half of the bound: a pause more than a full pause ahead of the clock
+    /// that reads it really was written before the clock moved backwards.
     #[test]
     fn a_pause_further_ahead_than_a_pause_can_last_is_cleared() {
         let dir = scratch("pause_backwards");
         let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
 
         let written_at = night().timestamp();
+        // The clock now reads an hour before the file was written.
+        applier.pin_now(written_at - 3_600);
         color_scheme_pause::write_to(
             &dir,
             &ColorSchemePause::for_seconds(
@@ -1803,8 +1832,7 @@ mod pause_tests {
         )
         .unwrap();
 
-        // The clock now reads an hour before the file was written.
-        assert!(!applier.pause_in_force(written_at - 3_600));
+        assert!(!applier.pause_in_force(written_at));
         assert!(color_scheme_pause::read_from(&dir).unwrap().is_none());
 
         let _ = fs::remove_dir_all(&dir);
@@ -1867,6 +1895,7 @@ mod pause_tests {
     fn a_manual_switch_also_holds_the_battery_wallpaper_cycle() {
         let dir = scratch("battery_wallpaper_manual");
         let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+        applier.pin_now(night().timestamp());
 
         applier.apply_battery_scheme(&config(), &night()).unwrap();
         assert_eq!(
@@ -1929,6 +1958,7 @@ mod pause_tests {
     fn a_pause_also_holds_the_battery_override() {
         let dir = scratch("battery");
         let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+        applier.pin_now(night().timestamp());
         pause_for(&dir, PauseCause::External, 3_600);
 
         applier.apply_battery_scheme(&config(), &night()).unwrap();
