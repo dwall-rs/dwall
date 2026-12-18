@@ -251,12 +251,13 @@ gh pr create --base main --fill
   is still a pull request; it is merged as soon as the checks that cover it are green and a
   round is recorded.
 - **Add the `automerge` label when the pull request is ready.** Ready means the latest
-  isolated review round is clean and recorded on the pull request (see below). `pr-check`'s
-  `auto-merge` job then merges it with `pascalgn/automerge-action` (a merge commit) as soon
-  as every check is green — a skipped check is fine, a failed one is not. A change no path
-  filter covers — a root file such as `AGENTS.md` — starts no `pr-check`, so the label finds
-  no run to merge and the pull request is merged by hand after its round. Without the label
-  the pull request waits for a human.
+  isolated review round is clean and recorded on the pull request (see below). Adding the
+  label runs `automerge-on-label.yml`, which merges the pull request with a merge commit
+  once the `pr-check` run for the head being merged is green — a skipped check is fine, a
+  failed one is not. (`pr-check`'s own `auto-merge` job only sees a label that was already
+  present when its run started, which is the rarer order.) Root-level files such as
+  `AGENTS.md` are in the path filter, so a docs-only change still has a run for the
+  label-triggered job to consult. Without the label the pull request waits for a human.
 - **Label the pull request by its type.** There is no `test`, `ci` or `chore` label, so map
   the commit type onto the labels that exist: `fix` → `fix`, `feat` → `feature`, `perf` →
   `performance`, `refactor` → `refactor`, `style` → `style`, `ci` → `github_actions`,
@@ -317,10 +318,10 @@ or by hand — is of exactly the head that was reviewed.
   branch is pushed, and the `auto-merge` job will merge whatever head it finds when checks
   pass. The label-triggered job merges by pull-request number once the run for the head it
   saw is green, and removing the label does not cancel a job that is already queued. So
-  **the pusher removes the label before any later push and waits for that job to finish**, a
-  human merge checks that the head matches the reviewed SHA, and a pull request whose head
-  can move without a human — a Dependabot bump — is not given the label at all: review the
-  current head and merge it by hand.
+  **the pusher removes the label, waits for any label-triggered run to finish, and only
+  then pushes**; a human merge checks that the head matches the reviewed SHA, and a pull
+  request whose head can move without a human — a Dependabot bump — is not given the label
+  at all: review the current head and merge it by hand.
 - **No exception for size.** A one-line fix and a docs-only change get the same treatment.
   The reviewer may be told what is out of scope; it may not be told the change is too small
   to need one.
