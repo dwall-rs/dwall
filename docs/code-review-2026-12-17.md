@@ -155,7 +155,7 @@
 - **L20 硬编码文案**：`src/components/ui/dialog/DialogClose/DialogClose.tsx:39` 的 `aria-label="Close Dialog"` 是六个语言里唯一的英文残留，建议进 i18n。
 - **L16 死代码**：`src/stage/StageColumn.tsx` 无导入者且 `col-stage` 样式已不存在；`src/components/ui/item/**`（33 个文件）
   无人引用；`ipc/config.ts:10 openConfigDir`、`store/settings-refresh.ts:16 reloadSettings`（真正的重试走 `store/bootstrap.ts:39`）
-  无调用者；`engine.store` 的 stop 确认状态机（`pending`/`pendingTimer`）在 `EnginePanel` 改成对话框确认后已不可达；`start` 仍是启动入口（还遮蔽了 i18n 的 `t`）。
+  无调用者；`engine.store` 的 stop 确认状态机（`pending`/`pendingTimer`）在 `EnginePanel` 改成对话框确认后已不可达（它还遮蔽了 i18n 的 `t`）；`start` 仍是启动入口。
   这些不会被 `bun run check` 发现（未使用导出不报错），建议删除或接线。
 - **空态/错误态**：目录库的 `status: "error"` 分支只有 1 个前端测试；`catalog.store` 的失败路径若回归，
   用户会看到"空库 + 一条 toast"，没有就地重试。
