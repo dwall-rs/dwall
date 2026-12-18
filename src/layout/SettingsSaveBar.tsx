@@ -57,7 +57,7 @@ export function SettingsSaveBar() {
   return (
     <Show when={visible()}>
       <div class="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-6 pb-5">
-        <div class="pointer-events-auto flex w-full max-w-140 items-center gap-3 rounded-[16px] border border-border bg-popover/95 px-4 py-3 shadow-[0_18px_50px_rgba(0,0,0,.22)] backdrop-blur-md">
+        <div class="pointer-events-auto flex w-full max-w-[560px] items-center gap-3 rounded-[16px] border border-border bg-popover/95 px-4 py-3 shadow-[0_18px_50px_rgba(0,0,0,.22)] backdrop-blur-md">
           <span class="min-w-0 flex-1">
             <Show
               when={!settingsStore.saveError}
