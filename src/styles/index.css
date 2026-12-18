@@ -137,11 +137,13 @@
 
     /* The entrance/exit utilities are applied through variants such as
        `data-[open=true]:animate-in`, so there is no bare class to match and the token
-       override cannot reach them (the theme is inline). The substring selector catches
-       every generated variant. */
+       override cannot reach them (the theme is inline). Keep the animation running and
+       finish it at once: `animation: none` emits no `animationend`, and the dialog
+       overlay and surface unmount on that event. */
     [class*="animate-in"],
     [class*="animate-out"] {
-        animation: none !important;
+        animation-duration: 0.01ms !important;
+        animation-delay: 0s !important;
     }
 }
 
