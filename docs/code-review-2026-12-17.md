@@ -271,8 +271,8 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 
 | PR | 状态 | 内容 |
 | --- | --- | --- |
-| #951 `fix/review-daemon` | 已合并（`04e5107`） | 守护进程与日志：电池色板先比对并记录 pause、调度探测逐项过滤、空帧集拒绝、失败日志去重、启动轮转降级、缺失 apps 值按 dark、日志轮转重试（L21）、读目录告警、自启动大小写、TimeSpan 饱和 |
-| #952 `fix/review-settings` | 已合并（`47e4a6c`） | 设置后端：更新器 60 s 超时、下载/解压残留回收并排除出随机池、theme id 校验、镜像模板不可用提示、URL 脱敏 |
+| #951 `fix/review-daemon` | 已合并（`04e5107`） | 守护进程与日志：电池色板先比对并记录 pause、调度探测逐项过滤、空帧集拒绝、失败日志去重、启动轮转降级、缺失 apps 值按 dark、下载残留不进入随机池、日志轮转重试（L21）、读目录告警、自启动大小写、TimeSpan 饱和 |
+| #952 `fix/review-settings` | 已合并（`47e4a6c`） | 设置后端：更新器 60 s 超时、下载/解压残留回收、theme id 校验、镜像模板不可用提示、URL 脱敏 |
 | #955 `fix/pause-read-clock` | 已合并（`c1d4665`） | pause 改为"读完文件后取时钟"，替代 #951 的分钟余量方案 |
 | #956 `docs/isolated-review-rule` | 已合并（`feb9494`） | AGENTS.md：隔离审查、已有审查评论必须分析 |
 | #957 `docs/fix-review-gate-wording` | 已合并（`196c831`） | 修正"工具会校验被审 head"的错误说法 |
@@ -287,7 +287,7 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 - pause 时钟回拨的最终实现来自 #955，不在最初拆出的三个分支里；上一版"三个分支"的表述已作废。#955 把 pause 的判定改为"读完文件后取墙上时钟"，剩余量超过 `PAUSE_SECONDS` 就按时钟回拨清除（`color_scheme.rs` 的 `pause_in_force`）。
 
 **未修复（需要单独决定或需要硬件环境）**：L2 显示器接口索引（需多接口显示器验证）、L11 asset scope 只增不减、
-L9 单实例 `ERROR_ACCESS_DENIED` 被当成"未运行"（L22 属可接受的近似）、L13 解压期间取消、L14 固定模式丢弃随机池（产品语义）、
+L9 单实例 `ERROR_ACCESS_DENIED` 被当成"未运行"、L13 解压期间取消、L14 固定模式丢弃随机池（产品语义）、
 L24 字号阶梯、RawConfig 未知键策略、DST 日午夜等待、
 第 5 节的模块拆分与公开面收窄、24 h 快照的 oracle、`Cargo.toml` 的 `authors` 告警。
 
