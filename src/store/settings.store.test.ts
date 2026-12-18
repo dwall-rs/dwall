@@ -93,7 +93,8 @@ describe("settings store: a configuration that is not loaded yet", () => {
     store.patch({ interval: 30 });
 
     // Regression: an empty object here made `config.position_source.type` throw
-    // inside the settings view's reactive tree, and there is no ErrorBoundary.
+    // inside the settings view's reactive tree, which the app's <Errored> boundary
+    // would then show as a failed render.
     expect(store.settingsStore.config).toBeNull();
   });
 

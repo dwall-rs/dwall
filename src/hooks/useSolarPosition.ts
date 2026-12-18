@@ -1,6 +1,6 @@
 // Responsibility: fetch the current solar position for the configured position source, with an optional
 // enable gate and polling. Keeps the IPC call out of layout components.
-import { createResource, onCleanup, onMount } from "solid-js";
+import { createMemo, onSettled, refresh } from "solid-js";
 
 import { currentSolarPosition } from "@/ipc";
 import { settingsStore } from "@/store/settings.store";
@@ -60,20 +60,38 @@ export const loadSolarPosition = (
   return promise;
 };
 
+/**
+ * The current solar position as an async computation.
+ *
+ * `position` is an async memo: read it under a `<Loading fallback>` boundary, which shows
+ * the fallback while the first reading is on its way. A denied location or a sensor that
+ * has not started yet is an expected outcome (the UI simply has no reading to show), so a
+ * failed read settles as `undefined` instead of surfacing through `<Errored>`.
+ *
+ * `refetch` re-asks the same question quietly — the previous reading stays on screen while
+ * the new one loads — which is exactly what the 60 s poll wants.
+ */
 export function useSolarPosition(options: Options = {}) {
-  const [position, { refetch }] = createResource(
-    () =>
+  const position = createMemo(() => {
+    const source =
       (options.enabled?.() ?? true)
         ? settingsStore.config?.position_source
-        : undefined,
-    (ps) => loadSolarPosition(ps),
-  );
+        : undefined;
+    if (!source) return undefined;
+
+    return loadSolarPosition(source).catch(() => undefined);
+  });
+
+  const refetch = () => {
+    void refresh(position);
+  };
 
   const pollMs = options.pollMs;
   if (pollMs) {
-    onMount(() => {
-      const timer = setInterval(() => refetch(), pollMs);
-      onCleanup(() => clearInterval(timer));
+    onSettled(() => {
+      const timer = setInterval(refetch, pollMs);
+
+      return () => clearInterval(timer);
     });
   }
 

@@ -1,6 +1,6 @@
 // Responsibility: app updates — state machine for check / download-install / relaunch; network config reuses settings.store.
 
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 
 import { toast } from "@/components/ui/toast";
 import { t } from "@/i18n";
@@ -101,12 +101,12 @@ const runCheck = async (automatic: boolean) => {
 
   releasePending();
 
-  setUpdateStore({
-    status: "checking",
-    version: null,
-    progress: null,
-    error: null,
-    notes: null,
+  setUpdateStore((state) => {
+    state.status = "checking";
+    state.version = null;
+    state.progress = null;
+    state.error = null;
+    state.notes = null;
   });
 
   try {
@@ -114,15 +114,17 @@ const runCheck = async (automatic: boolean) => {
       settingsStore.config?.network ?? undefined,
     );
     if (!update) {
-      setUpdateStore("status", "latest");
+      setUpdateStore((state) => {
+        state.status = "latest";
+      });
       return;
     }
 
     pending = update;
-    setUpdateStore({
-      status: "available",
-      version: update.version,
-      notes: update.body ?? null,
+    setUpdateStore((state) => {
+      state.status = "available";
+      state.version = update.version;
+      state.notes = update.body ?? null;
     });
 
     if (automatic) announceUpdate(update.version);
@@ -131,11 +133,17 @@ const runCheck = async (automatic: boolean) => {
 
     if (automatic) {
       // Back to the untouched state: the section shows its plain button again.
-      setUpdateStore({ status: "idle", error: null });
+      setUpdateStore((state) => {
+        state.status = "idle";
+        state.error = null;
+      });
       return;
     }
 
-    setUpdateStore({ status: "error", error: String(e) });
+    setUpdateStore((state) => {
+      state.status = "error";
+      state.error = String(e);
+    });
   }
 };
 
@@ -164,33 +172,49 @@ const install = async () => {
 
   totalBytes = 0;
   receivedBytes = 0;
-  setUpdateStore({ status: "downloading", progress: null, error: null });
+  setUpdateStore((state) => {
+    state.status = "downloading";
+    state.progress = null;
+    state.error = null;
+  });
 
   try {
     await pending.downloadAndInstall((event) => {
       if (event.event === "Started") {
         totalBytes = event.data.contentLength ?? 0;
-        setUpdateStore("progress", totalBytes ? 0 : null);
+        const progress = totalBytes ? 0 : null;
+        setUpdateStore((state) => {
+          state.progress = progress;
+        });
       } else if (event.event === "Progress") {
         receivedBytes += event.data.chunkLength;
-        setUpdateStore(
-          "progress",
-          totalBytes ? Math.min(receivedBytes / totalBytes, 1) : null,
-        );
+        const progress = totalBytes
+          ? Math.min(receivedBytes / totalBytes, 1)
+          : null;
+        setUpdateStore((state) => {
+          state.progress = progress;
+        });
       } else {
-        setUpdateStore("progress", 1);
+        setUpdateStore((state) => {
+          state.progress = 1;
+        });
       }
     });
   } catch (e) {
     log.error("Failed to install update", e);
     releasePending();
-    setUpdateStore({ status: "error", error: String(e) });
+    setUpdateStore((state) => {
+      state.status = "error";
+      state.error = String(e);
+    });
     return;
   }
 
   // The install itself succeeded; a relaunch that fails is a separate problem and must
   // not report the new version as a failed install.
-  setUpdateStore("status", "ready");
+  setUpdateStore((state) => {
+    state.status = "ready";
+  });
   await relaunchAfterInstall();
 };
 

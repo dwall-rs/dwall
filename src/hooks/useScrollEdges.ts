@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createSignal, type Accessor } from "solid-js";
 
 export interface ScrollEdges {
   /** Whether content above is still hidden out of view */
@@ -22,6 +22,13 @@ export function useScrollEdges(
   const [canScrollUp, setCanScrollUp] = createSignal(false);
   const [canScrollDown, setCanScrollDown] = createSignal(false);
 
+  /** Only handed a resolved element: the effect's apply phase must not read `target()`
+   * again, or Solid 2 reports a strict untracked read (tracking belongs in compute). */
+  const refreshElement = (el: HTMLElement) => {
+    setCanScrollUp(el.scrollTop > 1);
+    setCanScrollDown(el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+  };
+
   const refresh = () => {
     const el = target();
     if (!el) {
@@ -29,30 +36,32 @@ export function useScrollEdges(
       setCanScrollDown(false);
       return;
     }
-    setCanScrollUp(el.scrollTop > 1);
-    setCanScrollDown(el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+    refreshElement(el);
   };
 
-  createEffect(() => {
-    const el = target();
-    if (!el) return;
+  createEffect(
+    () => target(),
+    (el) => {
+      if (!el) return;
 
-    refresh();
+      refreshElement(el);
 
-    const resizeObserver = new ResizeObserver(refresh);
-    resizeObserver.observe(el);
-    if (el.firstElementChild) resizeObserver.observe(el.firstElementChild);
+      const resizeObserver = new ResizeObserver(refresh);
+      resizeObserver.observe(el);
+      if (el.firstElementChild) resizeObserver.observe(el.firstElementChild);
 
-    const mutationObserver = new MutationObserver(refresh);
-    mutationObserver.observe(el, { childList: true, subtree: true });
+      const mutationObserver = new MutationObserver(refresh);
+      mutationObserver.observe(el, { childList: true, subtree: true });
 
-    el.addEventListener("scroll", refresh, { passive: true });
-    onCleanup(() => {
-      resizeObserver.disconnect();
-      mutationObserver.disconnect();
-      el.removeEventListener("scroll", refresh);
-    });
-  });
+      el.addEventListener("scroll", refresh, { passive: true });
+
+      return () => {
+        resizeObserver.disconnect();
+        mutationObserver.disconnect();
+        el.removeEventListener("scroll", refresh);
+      };
+    },
+  );
 
   return { canScrollUp, canScrollDown, refresh };
 }

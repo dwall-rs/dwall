@@ -1,7 +1,7 @@
 // Responsibility: appearance intent (mode) + resolved appearance (resolved) + persistence.
 //       "Auto follow system" = mode==='system'; no extra field is needed, avoiding cross-domain coupling with settings.
 import type { ResolvedTheme, ThemeMode } from "@/models/types";
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 
 const STORAGE_KEY = "theme-mode";
 
@@ -44,7 +44,11 @@ const setMode = (mode: ThemeMode) => {
   } catch {
     /* ignore */
   }
-  setThemeStore({ mode, resolved: computeResolved(mode) });
+  const resolved = computeResolved(mode);
+  setThemeStore((state) => {
+    state.mode = mode;
+    state.resolved = resolved;
+  });
 };
 
 /** Light ⇄ dark: invert the current resolved value, so one call flips to the opposite appearance even in system mode. */
@@ -52,6 +56,8 @@ const toggle = () => setMode(themeStore.resolved === "dark" ? "light" : "dark");
 
 /** Written back by useThemeEngine when a system change is detected, for icons and others to read. */
 const setResolved = (resolved: ResolvedTheme) =>
-  setThemeStore("resolved", resolved);
+  setThemeStore((state) => {
+    state.resolved = resolved;
+  });
 
 export { themeStore, setMode, toggle, setResolved };

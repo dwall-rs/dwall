@@ -1,6 +1,6 @@
 // Responsibility: engine process lifecycle — run, stop, and the status poll.
 
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 
 import {
   getDaemonLastError,
@@ -59,7 +59,9 @@ let stoppedErrorRead = false;
 const readLastError = async (seq: number) => {
   const lastError = await getDaemonLastError();
   if (seq !== refreshSeq) return;
-  setEngineStore("lastError", lastError);
+  setEngineStore((state) => {
+    state.lastError = lastError;
+  });
 };
 
 /** Reads the daemon's last error, reporting a failure without blaming the status query. */
@@ -95,7 +97,9 @@ const refresh = async () => {
   // A newer refresh started while this one was in flight; its result is the current one.
   if (seq !== refreshSeq) return;
   refreshFailed = false;
-  setEngineStore("running", running);
+  setEngineStore((state) => {
+    state.running = running;
+  });
 
   // A stopped daemon used to drop its last error, which is exactly when the reason
   // matters: the daemon stops for good when the user's own setting leaves it without
@@ -125,9 +129,9 @@ const stopNow = async () => {
     // A deliberate stop is not a failure: there is no reason to show, and the log
     // still holds whatever the last cycle wrote before it.
     stoppedErrorRead = true;
-    setEngineStore({
-      running: false,
-      lastError: null,
+    setEngineStore((state) => {
+      state.running = false;
+      state.lastError = null;
     });
   } catch (e) {
     notifyFailure("stop engine", e);
@@ -162,7 +166,9 @@ const start = async () => {
   stoppedErrorRead = false;
   try {
     await startEngine();
-    setEngineStore("running", true);
+    setEngineStore((state) => {
+      state.running = true;
+    });
   } catch (e) {
     notifyFailure("start engine", e);
   }

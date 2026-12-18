@@ -2,7 +2,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  onCleanup,
   type Accessor,
 } from "solid-js";
 import type {
@@ -100,14 +99,8 @@ export function createPositioner(
   const [middlewareData, setMiddlewareData] = createSignal<MiddlewareData>({});
   const [isPositioned, setIsPositioned] = createSignal(false);
 
-  const update = () => {
-    const refEl = reference();
-    const floatEl = floating();
-    if (!refEl || !floatEl) {
-      setIsPositioned(false);
-      return;
-    }
-
+  /** 对已解析出的两个元素直接计算并写入各信号；不在 apply 阶段再次读取访问器。 */
+  const applyPosition = (refEl: ReferenceElement, floatEl: HTMLElement) => {
     const result = computePosition(refEl, floatEl, {
       placement: unwrap(options.placement, "bottom"),
       strategy: unwrap(options.strategy, "absolute"),
@@ -124,32 +117,49 @@ export function createPositioner(
     setIsPositioned(true);
   };
 
-  createEffect(() => {
+  const update = () => {
     const refEl = reference();
     const floatEl = floating();
-    // 主动读取，建立依赖：placement/strategy/middleware 若是响应式访问器，
-    // 变化时也会重新进入这个 effect 并重新计算 + 重新挂 autoUpdate。
-    unwrap(options.placement, "bottom");
-    unwrap(options.strategy, "absolute");
-    unwrap(options.middleware, []);
-
     if (!refEl || !floatEl) {
       setIsPositioned(false);
       return;
     }
 
-    update();
+    applyPosition(refEl, floatEl);
+  };
 
-    if (options.autoUpdate !== false) {
-      const cleanup = attachAutoUpdate(
-        refEl,
-        floatEl,
-        update,
-        typeof options.autoUpdate === "object" ? options.autoUpdate : {},
-      );
-      onCleanup(cleanup);
-    }
-  });
+  // 计算阶段只读取：元素访问器与各选项访问器。副作用（计算坐标、挂 autoUpdate）
+  // 放在 apply 阶段，Solid 2 的两参数形式把"跟踪"与"副作用"分开。
+  createEffect(
+    () => {
+      const refEl = reference();
+      const floatEl = floating();
+      // 主动读取，建立依赖：placement/strategy/middleware 若是响应式访问器，
+      // 变化时也会重新进入这个 effect 并重新计算 + 重新挂 autoUpdate。
+      unwrap(options.placement, "bottom");
+      unwrap(options.strategy, "absolute");
+      unwrap(options.middleware, []);
+
+      return { refEl, floatEl };
+    },
+    ({ refEl, floatEl }) => {
+      if (!refEl || !floatEl) {
+        setIsPositioned(false);
+        return;
+      }
+
+      applyPosition(refEl, floatEl);
+
+      if (options.autoUpdate !== false) {
+        return attachAutoUpdate(
+          refEl,
+          floatEl,
+          update,
+          typeof options.autoUpdate === "object" ? options.autoUpdate : {},
+        );
+      }
+    },
+  );
 
   const floatingStyles = createMemo(() => ({
     position: strategy(),
