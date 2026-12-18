@@ -271,8 +271,8 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 
 | PR | 状态 | 内容 |
 | --- | --- | --- |
-| #951 `fix/review-daemon` | 已合并（`04e5107`） | 守护进程与日志：H1、H4、M1–M4、L1–L9 等 |
-| #952 `fix/review-settings` | 已合并（`47e4a6c`） | 设置后端：H5、M5–M8、L10–L13、L21 等 |
+| #951 `fix/review-daemon` | 已合并（`04e5107`） | 守护进程与日志：电池色板先比对并记录 pause、调度探测逐项过滤、日志轮转重试（L21）、URL 脱敏、TimeSpan 饱和、自启动大小写 |
+| #952 `fix/review-settings` | 已合并（`47e4a6c`） | 设置后端：更新器 60 s 超时、下载/解压残留回收、theme id 校验、镜像模板与读目录提示、选择器失败提示 |
 | #955 `fix/pause-read-clock` | 已合并（`c1d4665`） | pause 改为"读完文件后取时钟"，替代 #951 的分钟余量方案 |
 | #956 `docs/isolated-review-rule` | 已合并（`feb9494`） | AGENTS.md：隔离审查、已有审查评论必须分析 |
 | #957 `docs/fix-review-gate-wording` | 已合并（`196c831`） | 修正"工具会校验被审 head"的错误说法 |
@@ -284,7 +284,7 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
   下载残留按标记回收、URL 脱敏、配置内 theme id 校验。
 - **前端项（H2、H3、M9、M10、L15–L17、L19、L20、死代码）在 #953 合并前不计为已修复**；本文档不把它们
   写成已修复，也不把它们从下轮清单里去掉。
-- pause 时钟回拨的最终实现来自 #955，不在最初拆出的三个分支里；上一版"三个分支"的表述已作废。
+- pause 时钟回拨的最终实现来自 #955，不在最初拆出的三个分支里；上一版"三个分支"的表述已作废。#955 把 pause 的判定改为"读完文件后取墙上时钟"，剩余量超过 `PAUSE_SECONDS` 就按时钟回拨清除（`color_scheme.rs` 的 `pause_in_force`）。
 
 **未修复（需要单独决定或需要硬件环境）**：L2 显示器接口索引（需多接口显示器验证）、L11 asset scope 只增不减、
 L13 解压期间取消、L14 固定模式丢弃随机池（产品语义）、L24 字号阶梯、RawConfig 未知键策略、DST 日午夜等待、
