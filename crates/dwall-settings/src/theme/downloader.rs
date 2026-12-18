@@ -128,6 +128,7 @@ impl ThemeDownloader {
             fs::remove_dir_all(&staging_dir).await?;
         }
         create_dir_if_missing(&staging_dir).await?;
+        mark_artifact(&staging_dir, STAGING_MARKER).await;
 
         let download_result = self
             .download_with_retry(
@@ -174,7 +175,18 @@ impl ThemeDownloader {
         // carrying one stray top-level file leaves the theme one level down; and an
         // archive can be complete enough to unpack while missing a frame image. Both
         // are refused here, before the swap below deletes the installed copy.
-        if let Err(e) = verify_staged_theme(&staging_dir, config) {
+        // Off the async runtime: this walks the staged theme and stats every declared
+        // frame image, which is exactly the blocking work `commands/catalog.rs` already
+        // wraps in `spawn_blocking` for the same call.
+        let verify_dir = staging_dir.clone();
+        let staged_config = config.clone();
+        let verified = tauri::async_runtime::spawn_blocking(move || {
+            verify_staged_theme(&verify_dir, &staged_config)
+        })
+        .await
+        .map_err(|e| DwallSettingsError::Other(e.to_string()))?;
+
+        if let Err(e) = verified {
             error!(
                 theme_id = theme_id,
                 staging_dir = %staging_dir.display(),
@@ -260,7 +272,12 @@ impl ThemeDownloader {
                 // would abort on its first chunk and the wait would be pointless.
                 Err(e) if !is_retryable(&e) => return Err(e),
                 Err(e) if attempt < MAX_RETRIES - 1 => {
-                    warn!(error = %e, "Download failed, will retry");
+                    // Redacted: reqwest's Display appends the request URL, and a
+                    // private mirror template can carry a token in it.
+                    warn!(
+                        error = %crate::error::redact_urls(&e.to_string()),
+                        "Download failed, will retry"
+                    );
                 }
                 Err(e) => return Err(e),
             }
@@ -326,7 +343,7 @@ fn is_rejected_status(status: reqwest::StatusCode) -> bool {
         && status != reqwest::StatusCode::TOO_MANY_REQUESTS
 }
 
-/// Age past which a partial download is not worth resuming.
+/// Age past which a download artifact is not worth keeping.
 ///
 /// A cancelled or failed download deliberately keeps `<id>.zip.tmp` so the next
 /// attempt resumes from what is on disk. Nothing collected the ones whose theme was
@@ -334,6 +351,66 @@ fn is_rejected_status(status: reqwest::StatusCode) -> bool {
 /// enough that a resume would still find the same release, and short enough that an
 /// abandoned file does not live forever.
 const STALE_PARTIAL_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// Marker written into a staging directory.
+///
+/// Only a marked directory is a download artifact. A theme id may itself end in
+/// `.staging` or `.old` — it is the directory name, so an installed theme can legitimately
+/// be called `Summer.old` — and matching the suffix alone would delete it.
+const STAGING_MARKER: &str = ".dwall-staging";
+
+/// Marker written into the previous installation while a swap replaces it.
+const BACKUP_MARKER: &str = ".dwall-backup";
+
+/// Writes an artifact marker, best-effort.
+///
+/// A missing marker only means a crash-leftover is not collected later; it is never a
+/// reason to fail the download.
+async fn mark_artifact(directory: &Path, marker: &str) {
+    if let Err(e) = fs::write(directory.join(marker), b"").await {
+        debug!(
+            directory = %directory.display(),
+            error = %e,
+            "Failed to mark a download artifact"
+        );
+    }
+}
+
+/// Whether `path` is a leftover this module created, and safe to delete.
+///
+/// The transfer and the archive are files, so an installed theme — always a directory —
+/// can never be mistaken for one. The two directories are identified by the markers
+/// above. A backup is only redundant once its replacement exists: if the swap was
+/// interrupted before the rename, that directory is the only copy of the previous
+/// installation.
+fn is_collectable_artifact(themes_directory: &Path, path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+
+    if name.ends_with(".zip.tmp") || name.ends_with(".zip") {
+        return !path.is_dir();
+    }
+
+    let marker = if name.ends_with(".staging") {
+        STAGING_MARKER
+    } else if name.ends_with(".old") {
+        BACKUP_MARKER
+    } else {
+        return false;
+    };
+
+    if !path.join(marker).is_file() {
+        return false;
+    }
+
+    if marker == BACKUP_MARKER {
+        let installed = name.strip_suffix(".old").unwrap_or_default();
+        return themes_directory.join(installed).is_dir();
+    }
+
+    true
+}
 
 /// Removes partial downloads older than [`STALE_PARTIAL_MAX_AGE`], returning how many
 /// were removed.
@@ -353,10 +430,7 @@ fn cleanup_partials_older_than(themes_directory: &Path, max_age: Duration) -> us
 
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_partial = path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().ends_with(".zip.tmp"));
-        if !is_partial {
+        if !is_collectable_artifact(themes_directory, &path) {
             continue;
         }
 
@@ -370,15 +444,21 @@ fn cleanup_partials_older_than(themes_directory: &Path, max_age: Duration) -> us
             continue;
         }
 
-        match std::fs::remove_file(&path) {
+        let removal = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+
+        match removal {
             Ok(()) => {
                 removed += 1;
-                debug!(path = %path.display(), "Removed a stale partial theme download");
+                debug!(path = %path.display(), "Removed a stale theme download artifact");
             }
             Err(e) => warn!(
                 path = %path.display(),
                 error = %e,
-                "Failed to remove a stale partial theme download"
+                "Failed to remove a stale theme download artifact"
             ),
         }
     }
@@ -448,12 +528,15 @@ async fn swap_staged_theme(staging_dir: &Path, theme_dir: &Path) -> std::io::Res
 
     if had_previous {
         fs::rename(theme_dir, &backup_dir).await?;
+        mark_artifact(&backup_dir, BACKUP_MARKER).await;
     }
 
     if let Err(error) = fs::rename(staging_dir, theme_dir).await {
         if had_previous {
             match fs::rename(&backup_dir, theme_dir).await {
-                Ok(()) => {}
+                Ok(()) => {
+                    let _ = fs::remove_file(theme_dir.join(BACKUP_MARKER)).await;
+                }
                 Err(restore) => error!(
                     theme_dir = %theme_dir.display(),
                     error = %restore,
@@ -463,6 +546,10 @@ async fn swap_staged_theme(staging_dir: &Path, theme_dir: &Path) -> std::io::Res
         }
         return Err(error);
     }
+
+    // The marker did its job while the directory was staging; the installed theme does
+    // not need it.
+    let _ = fs::remove_file(theme_dir.join(STAGING_MARKER)).await;
 
     if had_previous && let Err(error) = fs::remove_dir_all(&backup_dir).await {
         // The new theme is already in place; a leftover backup only costs disk.
@@ -844,28 +931,93 @@ azimuth = 20.0
 
     // ── stale partials ──────────────────────────────────────────────────────
 
-    /// A partial is kept so the next attempt can resume it; an abandoned one has to
-    /// be collected, and only the partials — never a real archive.
+    /// A partial is kept so the next attempt can resume it; every artifact of an
+    /// interrupted download is collected once it is old enough, and an installed theme
+    /// is never touched.
     #[test]
-    fn a_stale_partial_is_removed_and_a_fresh_one_is_kept() {
+    fn stale_download_artifacts_are_removed_and_installed_themes_are_kept() {
         let root = scratch_themes_directory("partials");
         let dir = &*root;
         std::fs::write(dir.join("Old.zip.tmp"), b"partial").unwrap();
         std::fs::write(dir.join("New.zip.tmp"), b"partial").unwrap();
         std::fs::write(dir.join("Theme.zip"), b"archive").unwrap();
+        std::fs::create_dir(dir.join("Demo.staging")).unwrap();
+        std::fs::write(dir.join("Demo.staging").join("solar.json"), "[]").unwrap();
+        std::fs::write(dir.join("Demo.staging").join(STAGING_MARKER), b"").unwrap();
+        std::fs::create_dir(dir.join("Demo.old")).unwrap();
+        std::fs::write(dir.join("Demo.old").join(BACKUP_MARKER), b"").unwrap();
+        // The replacement the backup was taken for: without it the backup is the only
+        // copy left and must stay.
+        std::fs::create_dir(dir.join("Demo")).unwrap();
+        std::fs::write(dir.join("Demo").join("solar.json"), "[]").unwrap();
+        std::fs::create_dir(dir.join("Big Sur")).unwrap();
+        std::fs::write(dir.join("Big Sur").join("solar.json"), "[]").unwrap();
 
-        // Fresh files: nothing is old enough to be abandoned.
+        // Fresh files: nothing is old enough to be abandoned, and a download may
+        // still be running.
         assert_eq!(
             cleanup_partials_older_than(dir, Duration::from_secs(3_600)),
             0
         );
         assert!(dir.join("Old.zip.tmp").exists());
 
-        // Without a grace period both partials go, and the archive stays.
-        assert_eq!(cleanup_partials_older_than(dir, Duration::ZERO), 2);
-        assert!(!dir.join("Old.zip.tmp").exists());
-        assert!(!dir.join("New.zip.tmp").exists());
-        assert!(dir.join("Theme.zip").exists());
+        assert_eq!(cleanup_partials_older_than(dir, Duration::ZERO), 5);
+        for artifact in [
+            "Old.zip.tmp",
+            "New.zip.tmp",
+            "Theme.zip",
+            "Demo.staging",
+            "Demo.old",
+        ] {
+            assert!(!dir.join(artifact).exists(), "{artifact} must be collected");
+        }
+        assert!(
+            dir.join("Big Sur").join("solar.json").is_file(),
+            "an installed theme is not an artifact"
+        );
+    }
+
+    /// The window between renaming the old installation aside and renaming the new one
+    /// in leaves the backup as the only copy; it must outlive the cleanup.
+    #[test]
+    fn an_interrupted_swap_keeps_its_only_backup() {
+        let root = scratch_themes_directory("backup_only");
+        let dir = &*root;
+        std::fs::create_dir(dir.join("Demo.old")).unwrap();
+        std::fs::write(dir.join("Demo.old").join("solar.json"), "[]").unwrap();
+        std::fs::write(dir.join("Demo.old").join(BACKUP_MARKER), b"").unwrap();
+
+        assert_eq!(cleanup_partials_older_than(dir, Duration::ZERO), 0);
+        assert!(
+            dir.join("Demo.old").join("solar.json").is_file(),
+            "the only recoverable copy must not be deleted"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A theme id is a directory name, so an installed theme may end in one of the
+    /// artifact suffixes; only a marked directory is an artifact.
+    #[test]
+    fn installed_themes_named_like_artifacts_are_kept() {
+        let root = scratch_themes_directory("artifact_names");
+        let dir = &*root;
+
+        for name in ["Summer.old", "Summer.staging", "Summer.zip"] {
+            let theme = dir.join(name);
+            std::fs::create_dir_all(&theme).unwrap();
+            std::fs::write(theme.join("solar.json"), "[]").unwrap();
+        }
+
+        assert_eq!(cleanup_partials_older_than(dir, Duration::ZERO), 0);
+        for name in ["Summer.old", "Summer.staging", "Summer.zip"] {
+            assert!(
+                dir.join(name).join("solar.json").is_file(),
+                "{name} is an installed theme, not an artifact"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

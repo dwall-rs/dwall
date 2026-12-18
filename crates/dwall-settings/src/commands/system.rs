@@ -1,5 +1,7 @@
 //! System commands (auto-start, updates, location, process management)
 
+use std::time::Duration;
+
 use tauri::{Manager, Url};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -8,6 +10,15 @@ use crate::error::{DwallSettingsError, DwallSettingsResult};
 use crate::filesystem::{move_directory, validate_directory};
 use crate::network::{HttpClient, MirrorUrlResolver};
 use crate::update;
+
+/// How long the updater's manifest fetch and installer download may take.
+///
+/// The plugin builds its own client and applies a timeout only when one was set, so
+/// without this a proxy that completes the handshake and then stops sending leaves
+/// `check()` pending for the life of the window: the widget stays on "checking" and
+/// refuses to start another check. Thirty seconds would be tight for a large installer
+/// on a slow link; the point is to bound the wait, not to tune the transfer.
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The Windows user locale as a BCP-47 tag (for example `zh-CN`).
 ///
@@ -148,7 +159,10 @@ pub async fn check_for_updates_cmd<R: tauri::Runtime>(
         .inspect_err(|&e| error!(error = ?e, "Failed to parse endpoint URL"))
         .map_err(|e| invalid_url("endpoint", &e))?;
 
-    let mut builder = webview.updater_builder().endpoints(vec![endpoint])?;
+    let mut builder = webview
+        .updater_builder()
+        .endpoints(vec![endpoint])?
+        .timeout(UPDATE_TIMEOUT);
 
     if let Some(dwall::config::Network::Socks5 { host, port }) = &network {
         let proxy = Url::parse(&format!("socks5h://{host}:{port}"))
@@ -158,7 +172,10 @@ pub async fn check_for_updates_cmd<R: tauri::Runtime>(
     }
 
     match builder.build()?.check().await.inspect_err(|e| {
-        error!(error = ?e, "Failed to check update");
+        error!(
+            error = %crate::error::redact_urls(&e.to_string()),
+            "Failed to check update"
+        );
     })? {
         None => Ok(None),
         Some(mut update) => {

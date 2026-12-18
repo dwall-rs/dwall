@@ -56,12 +56,6 @@ pub async fn open_url(url: String) -> DwallSettingsResult<()> {
 }
 
 #[tauri::command]
-pub async fn open_config_dir() -> DwallSettingsResult<()> {
-    open::that(dwall::DWALL_CONFIG_DIR.as_os_str())?;
-    Ok(())
-}
-
-#[tauri::command]
 pub async fn open_log_dir() -> DwallSettingsResult<()> {
     open::that(dwall::DWALL_LOG_DIR.as_os_str())?;
     Ok(())

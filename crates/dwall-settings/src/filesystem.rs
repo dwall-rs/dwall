@@ -43,8 +43,11 @@ pub fn validate_directory(path: &Path, label: &str) -> DwallSettingsResult<()> {
 /// is refused too, because the directory that lands on disk would not be the one the id
 /// names.
 pub fn validate_theme_id(theme_id: &str) -> DwallSettingsResult<()> {
+    // Windows measures a path component in UTF-16 code units, not in bytes: a custom
+    // theme directory named with 43 CJK characters is 129 bytes but only 43 units, and
+    // a byte bound rejected a name the filesystem and the catalog both accept.
     let invalid = theme_id.is_empty()
-        || theme_id.len() > 128
+        || theme_id.encode_utf16().count() > MAX_THEME_ID_UNITS
         || theme_id == "."
         || theme_id == ".."
         || is_unwritable_name(theme_id)
@@ -55,6 +58,30 @@ pub fn validate_theme_id(theme_id: &str) -> DwallSettingsResult<()> {
     if invalid {
         return Err(DwallSettingsError::Other(format!(
             "Invalid theme id: '{theme_id}'"
+        )));
+    }
+
+    Ok(())
+}
+
+/// Longest theme id Windows keeps as one path component, in UTF-16 code units.
+const MAX_THEME_ID_UNITS: usize = 255;
+
+/// Longest suffix the downloader appends to a theme id: `.staging` or `.zip.tmp`.
+const DOWNLOAD_SUFFIX_UNITS: usize = 8;
+
+/// Validates a theme id that is about to be downloaded.
+///
+/// A downloaded theme is stored as `<id>.staging` and `<id>.zip.tmp` before it becomes
+/// `<id>`, so an id at the 255-unit limit would compose a component Windows cannot
+/// create and the download would fail on its first write. The custom-directory limit
+/// stays at 255: those ids are never given a suffix.
+pub fn validate_download_theme_id(theme_id: &str) -> DwallSettingsResult<()> {
+    validate_theme_id(theme_id)?;
+
+    if theme_id.encode_utf16().count() + DOWNLOAD_SUFFIX_UNITS > MAX_THEME_ID_UNITS {
+        return Err(DwallSettingsError::Other(format!(
+            "Invalid theme id: '{theme_id}' leaves no room for the download suffixes"
         )));
     }
 
@@ -100,6 +127,31 @@ pub fn validate_theme_roots(config: &dwall::Config) -> DwallSettingsResult<()> {
         config.customized_themes_directory(),
         "customized_themes_directory",
     )?;
+
+    Ok(())
+}
+
+/// Validates every theme id the configuration names.
+///
+/// The ids inside `wallpaper_mode` are joined onto the two roots by the daemon. The
+/// commands that persist a renderer-supplied configuration validated the roots but
+/// copied the ids through untouched, so an id with a traversal component or a
+/// separator reached `themes_directory.join(id)` and resolved outside it — the same
+/// escape `validate_theme_id` refuses on every command that takes an id directly.
+pub fn validate_theme_ids(config: &dwall::Config) -> DwallSettingsResult<()> {
+    if let dwall::config::WallpaperMode::Fixed {
+        monitor_specific_wallpapers,
+    } = config.wallpaper_mode()
+    {
+        match monitor_specific_wallpapers {
+            dwall::config::MonitorSpecificWallpapers::All(theme_id) => validate_theme_id(theme_id)?,
+            dwall::config::MonitorSpecificWallpapers::Individual(monitors) => {
+                for theme_id in monitors.values() {
+                    validate_theme_id(theme_id)?;
+                }
+            }
+        }
+    }
 
     Ok(())
 }
@@ -394,8 +446,28 @@ mod tests {
 
     #[test]
     fn validate_theme_id_rejects_overlong_names() {
-        assert!(validate_theme_id(&"a".repeat(128)).is_ok());
-        assert!(validate_theme_id(&"a".repeat(129)).is_err());
+        assert!(validate_theme_id(&"a".repeat(255)).is_ok());
+        assert!(validate_theme_id(&"a".repeat(256)).is_err());
+    }
+
+    /// The download composes `<id>.staging` / `<id>.zip.tmp`; an id that leaves no
+    /// room for the suffix would fail on the first write, not on the id's own length.
+    #[test]
+    fn a_download_id_leaves_room_for_the_artifact_suffix() {
+        assert!(validate_download_theme_id(&"a".repeat(247)).is_ok());
+        assert!(validate_download_theme_id(&"a".repeat(248)).is_err());
+        // The custom-directory limit is unaffected.
+        assert!(validate_theme_id(&"a".repeat(255)).is_ok());
+    }
+
+    /// Windows measures a component in UTF-16 units: a legal CJK name above 128 bytes
+    /// used to be rejected, and the catalog lists such a directory as a theme.
+    #[test]
+    fn validate_theme_id_accepts_a_long_but_legal_custom_name() {
+        let name = "界".repeat(43);
+
+        assert!(name.len() > 128, "the name is above the old byte bound");
+        assert!(validate_theme_id(&name).is_ok());
     }
 
     #[test]
@@ -464,6 +536,56 @@ mod tests {
         let (themes, _) = absolute_pair();
 
         assert!(validate_theme_roots(&config_with_roots(&themes, "customize")).is_err());
+    }
+
+    fn config_with_mode(themes: &str, customized: &str, mode: &str) -> dwall::Config {
+        let json = format!(
+            r#"{{"themes_directory":{},"customized_themes_directory":{},"wallpaper_mode":{mode}}}"#,
+            serde_json::to_string(themes).unwrap(),
+            serde_json::to_string(customized).unwrap(),
+        );
+
+        serde_json::from_str(&json).unwrap()
+    }
+
+    /// The ids inside the mode are paths the daemon builds; a traversal component is
+    /// the same escape `validate_theme_id` refuses on the download path.
+    #[test]
+    fn validate_theme_ids_refuses_an_id_that_escapes_the_root() {
+        let (themes, customized) = absolute_pair();
+
+        for mode in [
+            r#"{"mode":"fixed","monitor_specific_wallpapers":"../escape"}"#,
+            r#"{"mode":"fixed","monitor_specific_wallpapers":{"MON-A":"..\\escape"}}"#,
+            r#"{"mode":"fixed","monitor_specific_wallpapers":"C:\\Windows"}"#,
+        ] {
+            assert!(
+                validate_theme_ids(&config_with_mode(&themes, &customized, mode)).is_err(),
+                "the mode {mode} names an id outside the roots"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_theme_ids_accepts_theme_directory_names() {
+        let (themes, customized) = absolute_pair();
+
+        assert!(
+            validate_theme_ids(&config_with_mode(
+                &themes,
+                &customized,
+                r#"{"mode":"fixed","monitor_specific_wallpapers":{"MON-A":"Big Sur"}}"#
+            ))
+            .is_ok()
+        );
+        assert!(
+            validate_theme_ids(&config_with_mode(
+                &themes,
+                &customized,
+                r#"{"mode":"random","pool":["Big Sur"]}"#
+            ))
+            .is_ok()
+        );
     }
 
     #[test]

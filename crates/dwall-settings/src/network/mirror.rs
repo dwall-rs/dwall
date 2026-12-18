@@ -1,6 +1,7 @@
 //! GitHub mirror URL resolution.
 
 use dwall::config::Network;
+use tauri::Url;
 
 /// Resolves GitHub URLs to mirror URLs based on network configuration
 pub struct MirrorUrlResolver;
@@ -33,6 +34,14 @@ impl MirrorUrlResolver {
 
                 let owner = parts[0];
                 let repo = parts[1];
+
+                // A template that cannot express the asset is a configured mirror that
+                // silently sends every download to the host it was meant to avoid. The
+                // warning is once per process: it fires per download otherwise.
+                if !template_serves_release_assets(template) {
+                    warn_unusable_template(template);
+                    return github_url.to_owned();
+                }
 
                 if parts.len() >= 6 && parts[2] == "releases" && parts[3] == "download" {
                     let version = parts[4];
@@ -108,6 +117,37 @@ impl MirrorUrlResolver {
     }
 }
 
+/// Whether a template can build a release-asset URL (owner, repo and asset).
+fn template_serves_release_assets(template: &str) -> bool {
+    template_has_placeholders(template) && template.contains("<asset>")
+}
+
+/// Warns once that the configured mirror cannot serve a release asset.
+///
+/// The host alone is logged: a private mirror template can embed a token in the path.
+fn warn_unusable_template(template: &str) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+
+    WARNED.call_once(|| {
+        warn!(
+            host = %template_host(template),
+            "The mirror template cannot express a release asset; downloads stay on GitHub"
+        );
+    });
+}
+
+/// The host of a mirror template, without userinfo, port or path.
+///
+/// Splitting on `/` returned the whole authority, so a template with credentials
+/// (`https://user:pass@mirror.example/…`) wrote them into the log — the opposite of
+/// what this warning is for.
+fn template_host(template: &str) -> String {
+    Url::parse(template)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "<unparsed>".to_owned())
+}
+
 /// Whether the template carries the placeholders needed to build a real URL.
 ///
 /// A bare host (a legacy value someone pasted from an older guide) would otherwise
@@ -149,6 +189,17 @@ mod tests {
 
     fn mirror(template: &str) -> Option<Network> {
         Some(Network::GitHubMirrorTemplate(template.to_string()))
+    }
+
+    /// The warning must not put credentials in the log.
+    #[test]
+    fn the_unusable_template_warning_names_only_the_host() {
+        assert_eq!(
+            template_host("https://user:secret@mirror.example/<owner>/<repo>"),
+            "mirror.example"
+        );
+        assert_eq!(template_host("https://[::1]:8080/<owner>"), "[::1]");
+        assert_eq!(template_host("not a url"), "<unparsed>");
     }
 
     #[test]
