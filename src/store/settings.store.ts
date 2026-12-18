@@ -416,10 +416,18 @@ const applyWallpaperModeNow = async (mode: WallpaperMode) => {
 const applyWallpaperMode = (mode: WallpaperMode): Promise<void> =>
   queueConfigWrite(() => applyWallpaperModeNow(mode));
 
-const discard = () =>
-  setSettingsStore((s) =>
-    s.saved ? { config: snapshot(s.saved), saveError: null } : {},
-  );
+const discard = () => {
+  const saved = settingsStore.saved;
+  if (!saved) return;
+
+  // The remembered variants belong to the draft that was just thrown away; keeping
+  // them would let a discarded coordinate reappear on the next source switch.
+  lastManual = null;
+  lastAutomatic = null;
+  rememberPositionSource(saved.position_source);
+
+  setSettingsStore({ config: snapshot(saved), saveError: null });
+};
 
 /** Moves an already-resolved directory and persists the configuration. */
 const moveThemesDirectoryNow = async (current: string, dir: string) => {
