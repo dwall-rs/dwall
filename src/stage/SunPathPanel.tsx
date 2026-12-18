@@ -77,18 +77,24 @@ export function SunPathPanel(props: Props) {
       ).getTime();
       timer = setTimeout(
         async () => {
-          await refetch();
-          // The panel may have been unmounted while the refetch was in flight; the
-          // cleanup then cleared a timer that had already fired, and this would
-          // install a new one on a disposed resource.
-          if (!disposed) scheduleMidnight();
+          try {
+            await refetch();
+          } finally {
+            // The panel may have been unmounted while the refetch was in flight; the
+            // cleanup then cleared a timer that had already fired, and this would
+            // install a new one on a disposed resource. A failed refetch must not stop
+            // the chain either.
+            if (!disposed) scheduleMidnight();
+          }
         },
         nextMidnight - now.getTime() + 1_000,
       );
     };
 
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") void refetch();
+      if (document.visibilityState === "visible") {
+        void Promise.resolve(refetch()).catch(() => {});
+      }
     };
 
     scheduleMidnight();
