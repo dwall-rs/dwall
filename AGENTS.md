@@ -248,7 +248,8 @@ gh pr create --base main --fill
 - **Keep the branch current by rebasing on `main`**, not by merging `main` into it, so the
   history stays linear and the diff stays reviewable.
 - **No direct pushes, no force-pushes to `main`, no `--no-verify`.** An urgent one-line fix
-  is still a pull request; with `pr-check` green it merges in under a minute.
+  is still a pull request; with `pr-check` green and a recorded clean round it merges in
+  under a minute.
 - **Add the `automerge` label when the pull request is ready.** Ready means the latest
   isolated review round is clean and recorded on the pull request (see below). `pr-check`'s
   `auto-merge` job then merges it with `pascalgn/automerge-action` (a merge commit) as soon
@@ -275,13 +276,16 @@ gh pr create --base main --fill
 
 Every pull request is reviewed by a **fresh subagent** before it is merged, and reviewed
 again after **every push** to its branch. This is a gate, not a suggestion: a pull request
-is merged only after a review round comes back clean.
+is merged only after a review round comes back clean, and the gate is on the merge — not on
+the label. A head without a recorded clean round is not merged by `automerge`, by
+`automerge-on-label`, or by a person pressing the button.
 
-- **Isolation is the point.** Start the reviewer with `subagent`, never `subagent_fork`:
-  the fork inherits this conversation, which is exactly the context that must not reach it.
-  Do not summarize your own reasoning, findings or fixes for the reviewer, and do not tell
-  it what to conclude — give it the repository, the pull-request number or branch, and
-  `AGENTS.md`, and let it read the code.
+- **Isolation is the point.** Start the reviewer as a fresh agent with no conversation
+  history — in this harness, `subagent`, never `subagent_fork`, which inherits the author's
+  turns. A human maintainer convenes the same round by asking an agent for one. Do not
+  summarize your own reasoning, findings or fixes for the reviewer, and do not tell it what
+  to conclude — give it the repository, the pull-request number or branch, and `AGENTS.md`,
+  and let it read the code.
 - **Review the whole pull request, not the last commit.** The newest commits get the
   closest reading, because a fix is where the next defect usually enters, but the diff is
   judged as a whole against the base branch.
@@ -289,7 +293,9 @@ is merged only after a review round comes back clean.
   errors, data loss, security issues, broken builds or tests, behaviour that changed
   without a test, and conventions the change breaks. It verifies each finding against the
   code, quotes it with `path:line`, rates it (`blocking` or `nit`), and says what it checked
-  and found correct — a report that only lists praise is not a review.
+  and found correct — a report that only lists praise is not a review. It ends with one
+  line: `verdict: clean` or `verdict: not clean`. That verdict, not the author's summary of
+  it, is what the gate reads.
 - **Every push re-arms the gate.** Any push to the branch — a fix round, a review-driven
   follow-up, or a rebase, even one that leaves the diff unchanged — means another isolated
   review by a **new** subagent. Reusing the previous reviewer's context is not an isolated
@@ -303,14 +309,17 @@ is merged only after a review round comes back clean.
 - **Record the round on the pull request.** Post the reviewer's summary — the reviewed
   head SHA, the reviewer agent, verdict, findings, and what it verified — as a comment in
   English. That comment is the evidence that the gate was passed for that head. The
-  `automerge` label goes on only after it exists, and **any later push removes the label**:
-  it is re-added only with the round recorded for the new head.
+  `automerge` label goes on only after it exists. **The pusher removes the label before any
+  later push**, and it is re-added only with the round recorded for the new head — no
+  workflow does this for you, so a labelled pull request whose current head has no round
+  must not be merged, and a merge made by hand is subject to the same check.
 - **No exception for size.** A one-line fix and a docs-only change get the same treatment.
   The reviewer may be told what is out of scope; it may not be told the change is too small
   to need one.
 - **Pull requests without an agent author get the same gate.** A Dependabot bump or a
-  maintainer's own change is reviewed when the maintainer convenes a round; the `automerge`
-  label waits for it like any other.
+  maintainer's own change is reviewed when the maintainer asks an agent for a round, and an
+  automated rebase of such a branch re-arms the gate like any push; the `automerge` label
+  waits for the new round like any other.
 
 The one commit that reaches `main` without a pull request is the release bump that
 `publish.yml` fast-forwards in (`update-main-version` merges `release` with `--ff-only`) —
