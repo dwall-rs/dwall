@@ -249,10 +249,11 @@ gh pr create --base main --fill
   history stays linear and the diff stays reviewable.
 - **No direct pushes, no force-pushes to `main`, no `--no-verify`.** An urgent one-line fix
   is still a pull request; with `pr-check` green it merges in under a minute.
-- **Add the `automerge` label when the pull request is ready.** `pr-check`'s `auto-merge`
-  job then merges it with `pascalgn/automerge-action` (a merge commit) as soon as every
-  check is green — a skipped check is fine, a failed one is not. Without the label the
-  pull request waits for a human.
+- **Add the `automerge` label when the pull request is ready.** Ready means the latest
+  isolated review round is clean and recorded on the pull request (see below). `pr-check`'s
+  `auto-merge` job then merges it with `pascalgn/automerge-action` (a merge commit) as soon
+  as every check is green — a skipped check is fine, a failed one is not. Without the label
+  the pull request waits for a human.
 - **Label the pull request by its type.** There is no `test`, `ci` or `chore` label, so map
   the commit type onto the labels that exist: `fix` → `fix`, `feat` → `feature`, `perf` →
   `performance`, `refactor` → `refactor`, `style` → `style`, `ci` → `github_actions`,
@@ -269,6 +270,38 @@ gh pr create --base main --fill
   committing on `main` and moving the commits afterwards: a rebased-away commit still shows
   up in the reflog and in whoever is watching the terminal, and it means part of the work
   was written under different assumptions than the part that is reviewed.
+
+### Isolated review before merge
+
+Every pull request is reviewed by a **fresh subagent** before it is merged, and reviewed
+again after **every push** to its branch. This is a gate, not a suggestion: a pull request
+is merged only after a review round comes back clean.
+
+- **Isolation is the point.** Start the reviewer with `subagent`, never `subagent_fork`:
+  the fork inherits this conversation, which is exactly the context that must not reach it.
+  Do not summarize your own reasoning, findings or fixes for the reviewer, and do not tell
+  it what to conclude — give it the repository, the pull-request number or branch, and
+  `AGENTS.md`, and let it read the code.
+- **Review the whole pull request, not the last commit.** The newest commits get the
+  closest reading, because a fix is where the next defect usually enters, but the diff is
+  judged as a whole against the base branch.
+- **Ask for defects, not approval.** The reviewer looks for bugs, regressions, logic
+  errors, data loss, security issues, broken builds or tests, behaviour that changed
+  without a test, and conventions the change breaks. It verifies each finding against the
+  code, quotes it with `path:line`, rates it (`blocking` or `nit`), and says what it checked
+  and found correct — a report that only lists praise is not a review.
+- **Every push re-arms the gate.** A fix round, a review-driven follow-up, or a rebase
+  that changes the diff means another isolated review by a **new** subagent. Reusing the
+  previous reviewer's context is not an isolated review.
+- **Answer, do not ignore.** Every `blocking` finding is either fixed or rebutted on the
+  pull request with the code that shows it does not apply. A round is clean when no
+  `blocking` finding is left unanswered; nits may remain if the answer is recorded.
+- **Record the round on the pull request.** Post the reviewer's summary — verdict,
+  findings, and what it verified — as a comment in English. That comment is the evidence
+  that the gate was passed, and the `automerge` label goes on only after it exists.
+- **No exception for size.** A one-line fix, a docs-only change and a release bump get the
+  same treatment. The reviewer may be told what is out of scope; it may not be told the
+  change is too small to need one.
 
 The one commit that reaches `main` without a pull request is the release bump that
 `publish.yml` fast-forwards in (`update-main-version` merges `release` with `--ff-only`) —
