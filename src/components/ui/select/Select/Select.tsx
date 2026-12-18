@@ -3,6 +3,7 @@ import {
   createSignal,
   createStore,
   createUniqueId,
+  untrack,
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useScrollLock } from "~/hooks/useScrollLock";
@@ -19,7 +20,7 @@ export function Select<T extends SelectOptionValue = string>(
 ): JSX.Element {
   const [internalValue, setInternalValue] = createSignal<
     SelectOptionValue | undefined
-  >(props.defaultValue);
+  >(untrack(() => props.defaultValue));
   const value = createMemo(() =>
     props.value !== undefined ? props.value : internalValue(),
   );

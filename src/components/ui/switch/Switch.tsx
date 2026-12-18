@@ -1,4 +1,4 @@
-import { createMemo, createSignal, merge, omit } from "solid-js";
+import { createMemo, createSignal, merge, omit, untrack } from "solid-js";
 import type { SwitchProps } from "./Switch.types";
 import { callEventHandler, clsx } from "~/utils";
 import { classes } from "./Switch.styles";
@@ -20,7 +20,7 @@ export const Switch = (props: SwitchProps) => {
   );
 
   const [internalChecked, setInternalChecked] = createSignal(
-    merged.defaultChecked ?? false,
+    untrack(() => merged.defaultChecked ?? false),
   );
 
   const toggle = () => {

@@ -99,13 +99,20 @@ export function createPositioner(
   const [middlewareData, setMiddlewareData] = createSignal<MiddlewareData>({});
   const [isPositioned, setIsPositioned] = createSignal(false);
 
+  /** Resolve the reactive option accessors; the result is a value snapshot for apply. */
+  const resolveOptions = () => ({
+    placement: unwrap(options.placement, "bottom"),
+    strategy: unwrap(options.strategy, "absolute"),
+    middleware: unwrap(options.middleware, []),
+  });
+
   /** 对已解析出的两个元素直接计算并写入各信号；不在 apply 阶段再次读取访问器。 */
-  const applyPosition = (refEl: ReferenceElement, floatEl: HTMLElement) => {
-    const result = computePosition(refEl, floatEl, {
-      placement: unwrap(options.placement, "bottom"),
-      strategy: unwrap(options.strategy, "absolute"),
-      middleware: unwrap(options.middleware, []),
-    });
+  const applyPosition = (
+    refEl: ReferenceElement,
+    floatEl: HTMLElement,
+    computedOptions: ReturnType<typeof resolveOptions>,
+  ) => {
+    const result = computePosition(refEl, floatEl, computedOptions);
 
     // 每个 setter 只有在值真正变化时才会触发下游更新（Solid 信号默认行为），
     // 这就是“细粒度”的关键：只订阅 x 的节点不会因为 middlewareData 变化而重跑。
@@ -125,7 +132,7 @@ export function createPositioner(
       return;
     }
 
-    applyPosition(refEl, floatEl);
+    applyPosition(refEl, floatEl, resolveOptions());
   };
 
   // 计算阶段只读取：元素访问器与各选项访问器。副作用（计算坐标、挂 autoUpdate）
@@ -136,19 +143,17 @@ export function createPositioner(
       const floatEl = floating();
       // 主动读取，建立依赖：placement/strategy/middleware 若是响应式访问器，
       // 变化时也会重新进入这个 effect 并重新计算 + 重新挂 autoUpdate。
-      unwrap(options.placement, "bottom");
-      unwrap(options.strategy, "absolute");
-      unwrap(options.middleware, []);
+      const computedOptions = resolveOptions();
 
-      return { refEl, floatEl };
+      return { refEl, floatEl, computedOptions };
     },
-    ({ refEl, floatEl }) => {
+    ({ refEl, floatEl, computedOptions }) => {
       if (!refEl || !floatEl) {
         setIsPositioned(false);
         return;
       }
 
-      applyPosition(refEl, floatEl);
+      applyPosition(refEl, floatEl, computedOptions);
 
       if (options.autoUpdate !== false) {
         return attachAutoUpdate(
