@@ -290,18 +290,27 @@ is merged only after a review round comes back clean.
   without a test, and conventions the change breaks. It verifies each finding against the
   code, quotes it with `path:line`, rates it (`blocking` or `nit`), and says what it checked
   and found correct — a report that only lists praise is not a review.
-- **Every push re-arms the gate.** A fix round, a review-driven follow-up, or a rebase
-  that changes the diff means another isolated review by a **new** subagent. Reusing the
-  previous reviewer's context is not an isolated review.
+- **Every push re-arms the gate.** Any push to the branch — a fix round, a review-driven
+  follow-up, or a rebase, even one that leaves the diff unchanged — means another isolated
+  review by a **new** subagent. Reusing the previous reviewer's context is not an isolated
+  review.
 - **Answer, do not ignore.** Every `blocking` finding is either fixed or rebutted on the
-  pull request with the code that shows it does not apply. A round is clean when no
-  `blocking` finding is left unanswered; nits may remain if the answer is recorded.
-- **Record the round on the pull request.** Post the reviewer's summary — verdict,
-  findings, and what it verified — as a comment in English. That comment is the evidence
-  that the gate was passed, and the `automerge` label goes on only after it exists.
-- **No exception for size.** A one-line fix, a docs-only change and a release bump get the
-  same treatment. The reviewer may be told what is out of scope; it may not be told the
-  change is too small to need one.
+  pull request with the code that shows it does not apply. A rebuttal closes a finding only
+  when the reviewer confirms it in a later round or the maintainer accepts it in the thread,
+  and the recorded summary lists each finding's disposition. A round is clean when its
+  verdict is clean — no unresolved `blocking` finding and no unaccepted rebuttal; nits may
+  remain if the answer is recorded.
+- **Record the round on the pull request.** Post the reviewer's summary — the reviewed
+  head SHA, the reviewer agent, verdict, findings, and what it verified — as a comment in
+  English. That comment is the evidence that the gate was passed for that head. The
+  `automerge` label goes on only after it exists, and **any later push removes the label**:
+  it is re-added only with the round recorded for the new head.
+- **No exception for size.** A one-line fix and a docs-only change get the same treatment.
+  The reviewer may be told what is out of scope; it may not be told the change is too small
+  to need one.
+- **Pull requests without an agent author get the same gate.** A Dependabot bump or a
+  maintainer's own change is reviewed when the maintainer convenes a round; the `automerge`
+  label waits for it like any other.
 
 The one commit that reaches `main` without a pull request is the release bump that
 `publish.yml` fast-forwards in (`update-main-version` merges `release` with `--ff-only`) —
@@ -436,7 +445,8 @@ automation ignores is not a rule.
   `pr-check` skips instead of failing when they are absent. Store `AUTOMERGE_TOKEN` under
   Settings → Secrets and variables → Dependabot to merge those automatically, or add the
   `automerge` label by hand: a label added by a person runs `automerge-on-label.yml`,
-  which does receive it.
+  which does receive it. Add it only after that pull request's isolated review round is
+  recorded — for a Dependabot bump the maintainer convenes the reviewer.
 
 ## Don't
 
