@@ -248,8 +248,8 @@ gh pr create --base main --fill
 - **Keep the branch current by rebasing on `main`**, not by merging `main` into it, so the
   history stays linear and the diff stays reviewable.
 - **No direct pushes, no force-pushes to `main`, no `--no-verify`.** An urgent one-line fix
-  is still a pull request; with `pr-check` green and a recorded clean round it merges in
-  under a minute.
+  is still a pull request; it is merged as soon as the checks that cover it are green and a
+  round is recorded.
 - **Add the `automerge` label when the pull request is ready.** Ready means the latest
   isolated review round is clean and recorded on the pull request (see below). `pr-check`'s
   `auto-merge` job then merges it with `pascalgn/automerge-action` (a merge commit) as soon
@@ -275,10 +275,10 @@ gh pr create --base main --fill
 ### Isolated review before merge
 
 Every pull request is reviewed by a **fresh subagent** before it is merged, and reviewed
-again after **every push** to its branch. This is a gate, not a suggestion: a pull request
-is merged only after a review round comes back clean, and the gate is on the merge — not on
-the label. A head without a recorded clean round is not merged by `automerge`, by
-`automerge-on-label`, or by a person pressing the button.
+again after **every push** to its branch. The repository's automation knows only the
+`automerge` label, so this rule binds the people and agents who control it: the label is
+added only after a round is recorded, removed before any push, and a merge — by the action
+or by hand — is of exactly the head that was reviewed.
 
 - **Isolation is the point.** Start the reviewer as a fresh agent with no conversation
   history — in this harness, `subagent`, never `subagent_fork`, which inherits the author's
@@ -294,32 +294,34 @@ the label. A head without a recorded clean round is not merged by `automerge`, b
   without a test, and conventions the change breaks. It verifies each finding against the
   code, quotes it with `path:line`, rates it (`blocking` or `nit`), and says what it checked
   and found correct — a report that only lists praise is not a review. It ends with one
-  line: `verdict: clean` or `verdict: not clean`. That verdict, not the author's summary of
-  it, is what the gate reads.
+  line: `verdict: clean` or `verdict: not clean`. The recorded verdict is that line, copied
+  verbatim; the author may add disposition notes but must not rewrite it.
 - **Every push re-arms the gate.** Any push to the branch — a fix round, a review-driven
   follow-up, or a rebase, even one that leaves the diff unchanged — means another isolated
   review by a **new** subagent. Reusing the previous reviewer's context is not an isolated
   review.
-- **Answer, do not ignore.** Every `blocking` finding is either fixed or rebutted on the
-  pull request with the code that shows it does not apply. A rebuttal closes a finding only
-  when the reviewer confirms it in a later round or the maintainer accepts it in the thread,
-  and the recorded summary lists each finding's disposition. A round is clean when its
-  verdict is clean — no unresolved `blocking` finding and no unaccepted rebuttal; nits may
-  remain if the answer is recorded.
-- **Record the round on the pull request.** Post the reviewer's summary — the reviewed
-  head SHA, the reviewer agent, verdict, findings, and what it verified — as a comment in
-  English. That comment is the evidence that the gate was passed for that head. The
-  `automerge` label goes on only after it exists. **The pusher removes the label before any
-  later push**, and it is re-added only with the round recorded for the new head — no
-  workflow does this for you, so a labelled pull request whose current head has no round
-  must not be merged, and a merge made by hand is subject to the same check.
+- **Answer, do not ignore.** Every `blocking` finding is fixed, or rebutted on the pull
+  request with the code that shows it does not apply and accepted by the reviewer in a later
+  round or by the maintainer in the thread. Every `nit` is fixed or answered. A round is
+  clean only when the reviewer's verdict is clean, and the record lists each finding's
+  disposition.
+- **Record the round on the pull request.** Post the reviewer's summary verbatim — the
+  reviewed head SHA, the reviewer agent, the `verdict:` line, the findings, their
+  dispositions, and what it verified — as a comment in English. The `automerge` label goes
+  on only after that comment exists for the current head.
+- **The label is discipline, not enforcement.** No workflow removes the label when the
+  branch is pushed, and the `auto-merge` job will merge whatever head it finds when checks
+  pass. So **the pusher removes the label before any later push**, a human merge checks that
+  the head matches the reviewed SHA, and a pull request whose head can move without a human
+  — a Dependabot bump — is not given the label at all: review the current head and merge it
+  by hand.
 - **No exception for size.** A one-line fix and a docs-only change get the same treatment.
   The reviewer may be told what is out of scope; it may not be told the change is too small
   to need one.
-- **Pull requests without an agent author get the same gate.** A Dependabot bump or a
-  maintainer's own change is reviewed when the maintainer asks an agent for a round, and an
-  automated rebase of such a branch re-arms the gate like any push; the `automerge` label
-  waits for the new round like any other.
+- **Pull requests without an agent author get the same gate.** A maintainer's own change is
+  reviewed when the maintainer asks an agent for a round. A bot's pull request has no one to
+  remove the label when it rebases itself, so it is merged by hand after a round on the head
+  being merged (see above), not by the label.
 
 The one commit that reaches `main` without a pull request is the release bump that
 `publish.yml` fast-forwards in (`update-main-version` merges `release` with `--ff-only`) —
@@ -455,7 +457,8 @@ automation ignores is not a rule.
   Settings → Secrets and variables → Dependabot to merge those automatically, or add the
   `automerge` label by hand: a label added by a person runs `automerge-on-label.yml`,
   which does receive it. Add it only after that pull request's isolated review round is
-  recorded — for a Dependabot bump the maintainer convenes the reviewer.
+  recorded — for a Dependabot bump the maintainer asks for the round, and the bump is merged
+  by hand because the bot can rebase without removing the label.
 
 ## Don't
 
