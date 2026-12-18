@@ -256,8 +256,9 @@ gh pr create --base main --fill
   being merged is green — a skipped check is fine, a failed one is not — either through
   `automerge-on-label.yml` (the run has finished, which is the usual order) or through
   `pr-check`'s own `auto-merge` job, which reads the label live while its run is still
-  going. Root-level files are in the path filter, so a docs-only change still has a run for
-  either job to consult. Without the label the pull request waits for a human.
+  going. Root-level files and the `images/` docs assets are in the path filter, so a
+  docs-only change still has a run for either job to consult. Without the label the pull
+  request waits for a human.
 - **Label the pull request by its type.** There is no `test`, `ci` or `chore` label, so map
   the commit type onto the labels that exist: `fix` → `fix`, `feat` → `feature`, `perf` →
   `performance`, `refactor` → `refactor`, `style` → `style`, `ci` → `github_actions`,
@@ -316,7 +317,9 @@ or by hand — is of exactly the head that was reviewed.
 - **The label is discipline, not enforcement.** No workflow removes the label when the
   branch is pushed, and the `auto-merge` job will merge whatever head it finds when checks
   pass. The label-triggered job merges by pull-request number once the run for the head it
-  saw is green, and removing the label does not cancel a job that is already queued. So
+  saw is green, and it refuses the merge if the head moved (it passes that SHA to
+  `--match-head-commit`); removing the label does not cancel a job that is already queued.
+  So
   **the pusher removes the label, waits for any label-triggered run to finish, and only
   then pushes**; a human merge checks that the head matches the reviewed SHA, and a pull
   request whose head can move without a human — a Dependabot bump — is not given the label

@@ -80,4 +80,7 @@ jobs:
           # `AUTOMERGE_TOKEN`, not `GITHUB_TOKEN`: GitHub starts no workflow for the
           # events the repository token causes, so a merge made with it would leave
           # `delete-merged-branch.yml` with nothing to hear.
-          GH_TOKEN="${TOKEN}" gh pr merge "${NUMBER}" --merge
+          # --match-head-commit keeps the merge to the head whose pr-check run was read
+          # above: a push that lands between the label event and this line must not be
+          # merged on the strength of the earlier run.
+          GH_TOKEN="${TOKEN}" gh pr merge "${NUMBER}" --merge --match-head-commit "${HEAD_SHA}"

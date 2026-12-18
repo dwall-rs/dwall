@@ -23,6 +23,8 @@ on:
       - ".gitattributes"
       - ".gitignore"
       - "LICENSE"
+      # The README screenshots; a docs asset is still a docs change.
+      - "images/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
