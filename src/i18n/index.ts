@@ -185,17 +185,19 @@ const dict = createRoot(() =>
 export const t = i18n.translator(dict, i18n.resolveTemplate);
 
 createRoot(() => {
-  createEffect(() => {
-    const current = locale();
-    const el = document.documentElement;
-    el.lang = current;
-    // Activate the [data-lang] font/line-height/direction rules in styles/i18n.css.
-    // The families those rules name come from the system font stack: the app used
-    // to fetch webfonts from a third-party CDN at startup, which conflicted with
-    // both the "no data transmission" documentation and the low-footprint goal
-    // (a CJK family alone is megabytes, and is unreachable in some regions).
-    el.setAttribute("data-lang", DATA_LANG[current]);
-  });
+  createEffect(
+    () => locale(),
+    (current) => {
+      const el = document.documentElement;
+      el.lang = current;
+      // Activate the [data-lang] font/line-height/direction rules in styles/i18n.css.
+      // The families those rules name come from the system font stack: the app used
+      // to fetch webfonts from a third-party CDN at startup, which conflicted with
+      // both the "no data transmission" documentation and the low-footprint goal
+      // (a CJK family alone is megabytes, and is unreachable in some regions).
+      el.setAttribute("data-lang", DATA_LANG[current]);
+    },
+  );
 });
 
 export { locale, matchLocale, setLocale, applySystemLocale };
