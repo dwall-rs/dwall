@@ -6,6 +6,7 @@ export const dict: RawDictionary = {
     operationFailed: "操作失敗",
     cancel: "取消",
     done: "完成",
+    close: "關閉",
   },
 
   app: {
@@ -133,6 +134,7 @@ export const dict: RawDictionary = {
     downloading: "下載中…",
     cancelDownload: "取消",
     downloadFailed: "下載失敗：",
+    downloadBusy: "另一個主題正在下載",
     altitude: "高度",
     azimuth: "方位",
     matched: "目前符合",

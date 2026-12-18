@@ -23,10 +23,7 @@ import { logger } from "@/utils";
 import { queueConfigWrite } from "./config-write-queue";
 import { refresh as refreshEngine } from "./engine.store";
 import { setMode } from "./mode.store";
-import {
-  registerSettingsReload,
-  registerStoppedSync,
-} from "./settings-refresh";
+import { registerStoppedSync } from "./settings-refresh";
 
 const log = logger.child("settings");
 
@@ -39,6 +36,15 @@ interface SettingsState {
   config: Config | null;
   saved: Config | null;
   saving: boolean;
+  /**
+   * Whether a theme-directory move is in flight.
+   *
+   * Separate from `saving`: the move copies the whole theme tree, and a second one
+   * started before it finishes copies from the same source again — the first removes
+   * the source, the second fails after its copy is already in place, leaving a
+   * duplicate tree and a rolled-back configuration.
+   */
+  movingDirectory: boolean;
 }
 
 const [settingsStore, setSettingsStore] = createStore<SettingsState>({
@@ -48,6 +54,7 @@ const [settingsStore, setSettingsStore] = createStore<SettingsState>({
   config: null,
   saved: null,
   saving: false,
+  movingDirectory: false,
 });
 
 /**
@@ -79,6 +86,11 @@ const load = async () => {
 
   try {
     const cfg = await readConfigFile();
+    // The file is the truth for this window: a value remembered from a previous
+    // configuration (a retry after an error, a reload) must not resurface.
+    lastManual = null;
+    lastAutomatic = null;
+    rememberPositionSource(cfg.position_source);
     setSettingsStore((prev) => ({
       ...prev,
       config: cfg,
@@ -148,22 +160,47 @@ export const normalizeDecimal = (
 /// 48, and a laptop that changed city is still corrected a few times a day.
 const AUTOMATIC_CACHE_MINUTES = 120;
 
+/**
+ * The last seen value of each `position_source` variant.
+ *
+ * The field is a tagged union, so the configuration file can only ever hold one of
+ * the two. Rebuilding the target variant from scratch therefore discarded the values
+ * that were not in the file — the manual coordinates, or the chosen refresh window —
+ * the moment the switch was flipped. The coordinates were then unrecoverable: switching
+ * back seeded 0/0, and the next whole-draft save (a row's save button, Ctrl+S, any
+ * toggle that calls `ok()`) committed them.
+ */
+let lastManual: PositionSourceManual | null = null;
+let lastAutomatic: Extract<PositionSource, { type: "AUTOMATIC" }> | null = null;
+
+const rememberPositionSource = (source: PositionSource) => {
+  if (source.type === "MANUAL") {
+    lastManual = { ...source };
+  } else {
+    lastAutomatic = { ...source };
+  }
+};
+
 const setPositionType = (t: PositionSource["type"]) => {
-  if (!settingsStore.config) return;
+  const config = settingsStore.config;
+  if (!config) return;
+
+  rememberPositionSource(config.position_source);
+
+  const positionSource: PositionSource =
+    t === "AUTOMATIC"
+      ? {
+          type: "AUTOMATIC",
+          cache_minutes:
+            lastAutomatic?.cache_minutes ?? AUTOMATIC_CACHE_MINUTES,
+        }
+      : {
+          ...(lastManual ?? { latitude: 0, longitude: 0, altitude: 875 }),
+          type: "MANUAL",
+        };
 
   setSettingsStore("config", (prev) =>
-    prev
-      ? {
-          ...prev,
-          position_source:
-            t === "AUTOMATIC"
-              ? {
-                  type: "AUTOMATIC",
-                  cache_minutes: AUTOMATIC_CACHE_MINUTES,
-                }
-              : { type: "MANUAL", latitude: 0, longitude: 0, altitude: 875 },
-        }
-      : prev,
+    prev ? { ...prev, position_source: positionSource } : prev,
   );
 };
 
@@ -379,16 +416,21 @@ const applyWallpaperModeNow = async (mode: WallpaperMode) => {
 const applyWallpaperMode = (mode: WallpaperMode): Promise<void> =>
   queueConfigWrite(() => applyWallpaperModeNow(mode));
 
-const discard = () =>
-  setSettingsStore((s) =>
-    s.saved ? { config: snapshot(s.saved), saveError: null } : {},
-  );
+const discard = () => {
+  const saved = settingsStore.saved;
+  if (!saved) return;
 
-/** Move the themes directory to `dir` (when it changed) and persist the config. */
-const changeThemesDirectory = async (dir: string) => {
-  const current = settingsStore.config?.themes_directory;
-  if (!current || current === dir) return;
+  // The remembered variants belong to the draft that was just thrown away; keeping
+  // them would let a discarded coordinate reappear on the next source switch.
+  lastManual = null;
+  lastAutomatic = null;
+  rememberPositionSource(saved.position_source);
 
+  setSettingsStore({ config: snapshot(saved), saveError: null });
+};
+
+/** Moves an already-resolved directory and persists the configuration. */
+const moveThemesDirectoryNow = async (current: string, dir: string) => {
   try {
     await moveDirectory(current, dir);
   } catch (e) {
@@ -443,6 +485,29 @@ const changeThemesDirectory = async (dir: string) => {
   }
 };
 
+/**
+ * Move the themes directory to `dir` (when it changed) and persist the config.
+ *
+ * One move at a time: the copy takes as long as the theme tree is large, and a second
+ * move started meanwhile reads the same source (the patch happens only after the first
+ * finishes). The first then removes that source, the second fails after its own copy is
+ * already in place, and the window is left with a duplicate tree and a rollback that
+ * cannot succeed.
+ */
+const changeThemesDirectory = async (dir: string) => {
+  if (settingsStore.movingDirectory) return;
+
+  const current = settingsStore.config?.themes_directory;
+  if (!current || current === dir) return;
+
+  setSettingsStore("movingDirectory", true);
+  try {
+    await moveThemesDirectoryNow(current, dir);
+  } finally {
+    setSettingsStore("movingDirectory", false);
+  }
+};
+
 /** Derived dirty state: deep-compare the whole config. */
 const isConfigDirty = (s: SettingsState): boolean =>
   !!s.config &&
@@ -475,7 +540,6 @@ const syncStoppedEngine = () => {
   setMode("fixed");
 };
 
-registerSettingsReload(load);
 registerStoppedSync(syncStoppedEngine);
 
 export {

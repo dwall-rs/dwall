@@ -4,6 +4,7 @@ export const dict = {
     operationFailed: "Operation failed",
     cancel: "Cancel",
     done: "Done",
+    close: "Close",
   },
 
   nav: {
@@ -134,6 +135,7 @@ export const dict = {
     downloading: "Downloading…",
     cancelDownload: "Cancel",
     downloadFailed: "Download failed:",
+    downloadBusy: "Another theme is downloading",
     altitude: "alt",
     azimuth: "az",
     matched: "Matched",

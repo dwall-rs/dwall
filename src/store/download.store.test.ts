@@ -145,6 +145,25 @@ describe("download store: failures", () => {
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
+  /**
+   * One download at a time: the backend keeps a per-theme task, but a second theme
+   * would overwrite the progress and error state the first one is showing.
+   */
+  test("a second download is refused while one is in flight", async () => {
+    mocks.onThemeDownloadProgress.mockResolvedValue(vi.fn());
+    mocks.downloadThemeAndExtract.mockImplementation(
+      () => new Promise(() => {}),
+    );
+
+    const store = await freshStore();
+    void store.downloadTheme("Big Sur");
+    await Promise.resolve();
+
+    expect(store.downloadStore.status).toBe("downloading");
+    await expect(store.downloadTheme("Catalina")).resolves.toBe(false);
+    expect(mocks.downloadThemeAndExtract).toHaveBeenCalledTimes(1);
+  });
+
   test("a cancel command that rejects is swallowed", async () => {
     let resolveDownload: (() => void) | undefined;
     mocks.onThemeDownloadProgress.mockResolvedValue(vi.fn());

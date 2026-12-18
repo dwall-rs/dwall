@@ -1,4 +1,4 @@
-// Responsibility: engine process lifecycle — run/stop plus the second-confirmation state machine for terminating.
+// Responsibility: engine process lifecycle — run, stop, and the status poll.
 
 import { createStore } from "solid-js/store";
 
@@ -32,15 +32,11 @@ interface EngineState {
    * says whether the wallpapers are actually being applied.
    */
   lastError: string | null;
-  pending: boolean; // "Stop" already clicked once, awaiting second confirmation
-  pendingTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 const [engineStore, setEngineStore] = createStore<EngineState>({
   running: false,
   lastError: null,
-  pending: false,
-  pendingTimer: undefined,
 });
 
 /** Set while a refresh is failing, so the 5 s poll reports the outage once per streak. */
@@ -121,8 +117,6 @@ const stopNow = async () => {
   // process is left, so the stop has to go through even with a stale running flag;
   // returning early would leave the persisted mode and the next window open would
   // start the daemon again.
-  if (engineStore.pendingTimer) clearTimeout(engineStore.pendingTimer);
-
   try {
     await stopEngine();
     // The command cleared the theme in config.toml. Mirror only that: reloading
@@ -134,18 +128,11 @@ const stopNow = async () => {
     setEngineStore({
       running: false,
       lastError: null,
-      pending: false,
-      pendingTimer: undefined,
     });
   } catch (e) {
     notifyFailure("stop engine", e);
     // The daemon may still be running: let the next poll read why.
     stoppedErrorRead = false;
-    setEngineStore((prev) => ({
-      ...prev,
-      pending: false,
-      pendingTimer: undefined,
-    }));
   }
 };
 
@@ -162,38 +149,23 @@ const stopNow = async () => {
 const stop = () => queueConfigWrite(stopNow);
 
 /**
- * Kept for keyboard/legacy callers: the UI now confirms with a dialog and calls
- * `stop` directly, but the two-step form remains the store's contract.
+ * Starts the daemon and records the outcome.
+ *
+ * The stop confirmation is the UI's dialog, so the two-step state machine the store
+ * used to carry (`pending`, a 2.2 s timer) had become unreachable: this is all that
+ * was left of it.
  */
-const toggle = async () => {
-  if (engineStore.running) {
-    if (engineStore.pending) {
-      await stop();
-    } else {
-      // First click → enter the pending state; auto-abandon if it is not confirmed within 2.2s
-      const t = setTimeout(
-        () =>
-          setEngineStore((prev) => ({
-            ...prev,
-            pending: false,
-            pendingTimer: undefined,
-          })),
-        2200,
-      );
-      setEngineStore((prev) => ({ ...prev, pending: true, pendingTimer: t }));
-    }
-  } else {
-    // The launch command only spawns the process, so a daemon that exits immediately
-    // reports nothing; its own log is the only place the reason appears. Read it on
-    // the next poll.
-    stoppedErrorRead = false;
-    try {
-      await startEngine();
-      setEngineStore("running", true);
-    } catch (e) {
-      notifyFailure("start engine", e);
-    }
+const start = async () => {
+  // The launch command only spawns the process, so a daemon that exits immediately
+  // reports nothing; its own log is the only place the reason appears. Read it on
+  // the next poll.
+  stoppedErrorRead = false;
+  try {
+    await startEngine();
+    setEngineStore("running", true);
+  } catch (e) {
+    notifyFailure("start engine", e);
   }
 };
 
-export { engineStore, toggle, stop, refresh };
+export { engineStore, start, stop, refresh };

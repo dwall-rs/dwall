@@ -6,6 +6,7 @@ export const dict: RawDictionary = {
     operationFailed: "작업 실패",
     cancel: "취소",
     done: "완료",
+    close: "닫기",
   },
 
   app: {
@@ -135,6 +136,7 @@ export const dict: RawDictionary = {
     downloading: "다운로드 중…",
     cancelDownload: "취소",
     downloadFailed: "다운로드 실패:",
+    downloadBusy: "다른 테마를 다운로드하는 중입니다",
     altitude: "고도",
     azimuth: "방위",
     matched: "현재 일치",
