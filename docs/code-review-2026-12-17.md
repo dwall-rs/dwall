@@ -8,18 +8,20 @@
 
 ## 0. 实测基线
 
+以下数字是 2026-12-17 当日、提交 `d51db1f` 的快照；后续合并会改变测试数、文件数与 key 数，复核时以该提交为准。
+
 | 项 | 结果 |
 | --- | --- |
 | `cargo clippy`（debug / release / 发布特性 `build-script,log-max-level-info` 三档，均 `-D warnings`） | exit 0；仅 Cargo 自身的 `unused field authors` 警告（见 L18） |
 | `cargo test -p dwall --all-features` | 369 passed（lib 342 + bin 14 + 集成 13） |
 | `cargo test -p dwall-settings --bins` | 238 passed |
 | `cargo test -p logging -p time` | 20 + 95 passed |
-| `bun run test` | 175 passed / 28 files |
+| `bun run test` | 179 passed / 28 files |
 | `bun run check` | 干净（tsgo + biome，413 files） |
 | `target/release/dwall.exe` | 694,784 B（约 678 KiB） |
 | `target/release/dwall-settings.exe` | 4,404,224 B（约 4.2 MiB） |
 | Rust 测试 | 722 passed / 0 failed（四个 crate 合计） |
-| i18n | 六语言各 208 个叶子键，键集完全一致 |
+| i18n | 六语言各 210 个叶子键，键集完全一致 |
 
 上一轮（`docs/code-review-2026-10-22.md`）的高风险项已复核为已修复：全应用 `ErrorBoundary`、
 `applyWallpaperModeNow` 只写 `wallpaper_mode`、目录移动失败有 toast、归档加固（ADS / 设备名 / 大小写冲突 /
@@ -63,7 +65,7 @@
   建议：在 `apply_battery_scheme` 里复用 `current_scheme()` + `someone_else_changed()`，与 AC 路径共用同一判定。
 - **H4 调度探测的单点失败**（`theme_engine.rs:444-453`）：`resolve_probe_targets` 把每个主题的 `load_cached_theme_data(..).ok()`
   收集进 `Option<Vec<_>>`，任一 `None` 就让 `next_event_within` 返回 `None`；`next_wait` 随后静默退回配置间隔。
-  后果：双屏中一块屏的主题目录被删，另一块屏的帧切换也退化到最多 1 小时一次，而且没有任何日志。
+  后果：双屏中一块屏的主题目录被删，另一块屏的帧切换退回配置的 `interval`（默认 15 s），而且没有任何日志。
   建议：`filter_map` 掉不可读目标并 `debug!` 记录，只有全部失败时才返回 `None`。
 - **M2 空帧集通过校验**（`theme.rs:268-303` + `:509-523`）：`read_solar_json` 接受 `[]`，`validate_theme_image_files`
   对空索引切片 `all()` 恒真，于是 `ThemeValidator::validate` 判为合法；而 `theme_manifest.rs:159` 的 manifest 路径
@@ -145,15 +147,15 @@
 统一的 `focus-visible:ring-3` 焦点环、克制的状态点。键盘可达性整体到位（导航是 `<button>`、
 `Ctrl+K` / `Ctrl+,` / `Alt+1..4`、Dialog 焦点陷阱与 Escape、Tabs 的 roving tabindex）。
 
-- **L24 字号阶梯失控**：`src/**/*.tsx` 里有 24 种不同的 `text-[Npx]`、共 138 处；最小的是 7.5 / 8.5 / 9 px（18 处，
+- **L24 字号阶梯失控**：`src/**/*.tsx` 里有 24 种不同的 `text-[Npx]`、共 138 处；最小的是 7.5 / 8.5 / 9 px（9 处，
   多为图片角标与日轨刻度）。在 125% / 150% Windows 缩放下这些字会偏糊，低视力用户几乎无法阅读，
   而且没有统一的 type scale 可维护。建议收敛到 7-8 档 token（如 10/11/12/13/15/17/22/34），角标不低于 10 px。
 - **L19 reduced-motion 覆盖不完整**（`src/styles/index.css:127-137`）：块内没有 `--animate-in` / `--animate-out`，
   注释却写着"进场动画也移除"；Select / Dialog / Toast 的 150 ms zoom+fade 仍在播放。加两行即可。
-- **L20 硬编码文案**：`DialogClose.tsx:39` 的 `aria-label="Close Dialog"` 是六个语言里唯一的英文残留，建议进 i18n。
-- **L16 死代码**：`src/stage/StageColumn.tsx` 无导入者且 `col-stage` 样式已不存在；`src/components/ui/item/**`（13 个文件）
+- **L20 硬编码文案**：`src/components/ui/dialog/DialogClose/DialogClose.tsx:39` 的 `aria-label="Close Dialog"` 是六个语言里唯一的英文残留，建议进 i18n。
+- **L16 死代码**：`src/stage/StageColumn.tsx` 无导入者且 `col-stage` 样式已不存在；`src/components/ui/item/**`（33 个文件）
   无人引用；`ipc/config.ts:10 openConfigDir`、`store/settings-refresh.ts:16 reloadSettings`（真正的重试走 `store/bootstrap.ts:39`）
-  无调用者；`engine.store` 的 `toggle`/`pending`/`pendingTimer` 状态机在 `EnginePanel` 改成对话框确认后已不可达（还遮蔽了 i18n 的 `t`）。
+  无调用者；`engine.store` 的 stop 确认状态机（`pending`/`pendingTimer`）在 `EnginePanel` 改成对话框确认后已不可达；`start` 仍是启动入口（还遮蔽了 i18n 的 `t`）。
   这些不会被 `bun run check` 发现（未使用导出不报错），建议删除或接线。
 - **空态/错误态**：目录库的 `status: "error"` 分支只有 1 个前端测试；`catalog.store` 的失败路径若回归，
   用户会看到"空库 + 一条 toast"，没有就地重试。
@@ -206,7 +208,7 @@ UI 能回显守护进程最后一条错误、`ConfigFailureLog` / `empty_cycle_r
 
 ## 7. 测试：现状与建议补充的用例
 
-**现状**：722 个 Rust 测试 + 175 个 vitest 用例，2 个 `proptest` 模块、6 组 `insta` 快照，单元测试没有 `#[ignore]`；
+**现状**：722 个 Rust 测试 + 179 个 vitest 用例，4 个 `proptest` 模块、6 组 `insta` 快照，单元测试没有 `#[ignore]`；
 CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`、settings bins、`bun run check/test/build:vite`。
 这个密度下，**"再加覆盖率"没有意义，缺的是特定接缝上的钉子**。以下按风险排序，前四条是"很可能今天就会失败"的候选 bug 测试。
 
@@ -247,7 +249,7 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 - **L3** `platform/windows/monitor.rs:119`：`HRESULT::from_nt(result)` 用于 Win32 错误码；`from_nt` 对非负值原样返回，
   于是 `ERROR_ACCESS_DENIED(5)` 变成 severity 0 的 `HRESULT(0x00000005)`，日志看起来像成功码。应 `from_win32`。
 - **L5** `platform/windows/autostart.rs:38-45`：`command == expected.trim_matches('"')` 是死分支（路径里不可能有引号）；
-  另外三路都是区分大小写的字节比较，注册表里的路径大小写不同就会显示"未启用"并反复重写。建议忽略大小写比较。
+  另外两路都是区分大小写的字节比较，注册表里的路径大小写不同就会显示"未启用"并反复重写。建议忽略大小写比较。
 - **L7** `platform/windows/geolocation.rs:58`：`(duration.as_secs() as i64).saturating_mul(..)` 先回绕再饱和，
   `Duration::MAX` 会得到负 TimeSpan；注释声称饱和。应先 `i64::try_from`。
 - **L9** `platform/windows/single_instance.rs:56`：`OpenMutexW` 失败一律当作"未运行"，包括 `ERROR_ACCESS_DENIED`；
