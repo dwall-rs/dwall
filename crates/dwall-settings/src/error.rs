@@ -90,44 +90,43 @@ pub fn redact_urls(text: &str) -> String {
             })
             .unwrap_or(after.len());
         let candidate = &after[..candidate_end];
-
-        // Give back closing brackets that only close the surrounding punctuation: in
-        // "…(https://example/x)" the last `)` belongs to the message, not the URL.
-        let url_end = first_unmatched_closer(candidate).unwrap_or(candidate.len());
+        let url_end = redacted_url_len(candidate);
 
         redacted.push_str("<url>");
         rest = &after[url_end..];
     }
 }
 
-/// The byte index of the first closing bracket that has no match inside `text`.
+/// The byte length of the URL at the start of `text`.
 ///
-/// Brackets that pair up are part of the URL; the first one that would close a bracket
-/// the URL does not contain closes the surrounding message instead.
-fn first_unmatched_closer(text: &str) -> Option<usize> {
-    let mut open: Vec<char> = Vec::new();
+/// The URL ends at whitespace or a quote; closing brackets may be part of it (IPv6
+/// literals, and `(`/`)` are RFC 3986 sub-delimiters). Only a **trailing** closer that
+/// has no opener left inside the candidate is given back: that is the bracket closing
+/// the surrounding message ("…(https://example/x)"). A closer in the middle belongs to
+/// the URL, which is what keeps an unmatched `)` in a path from leaving the rest of
+/// the URL — query string and token included — in the log.
+fn redacted_url_len(text: &str) -> usize {
+    let mut end = text.len();
 
-    for (index, character) in text.char_indices() {
-        match character {
-            '(' | '[' | '{' => open.push(character),
-            ')' | ']' | '}' => {
-                let expected = match character {
-                    ')' => '(',
-                    ']' => '[',
-                    _ => '{',
-                };
+    while let Some((index, last)) = text[..end].char_indices().next_back() {
+        let opener = match last {
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            _ => break,
+        };
 
-                if open.last() == Some(&expected) {
-                    open.pop();
-                } else {
-                    return Some(index);
-                }
-            }
-            _ => {}
+        let opens = text[..end].matches(opener).count();
+        let closes = text[..end].matches(last).count();
+
+        if closes <= opens {
+            break;
         }
+
+        end = index;
     }
 
-    None
+    end
 }
 
 impl Serialize for DwallSettingsError {
@@ -171,6 +170,18 @@ mod tests {
         assert_eq!(
             redact_urls("https://mirror.example/x?token=PRIVATE"),
             "<url>"
+        );
+    }
+
+    /// A `)` inside a path is legal and does not close the URL; stopping there left the
+    /// query string — and any token in it — in the message.
+    #[test]
+    fn an_unmatched_parenthesis_inside_a_url_does_not_end_it() {
+        let message = "error sending request for url (https://mirror.example/cache)segment/theme.zip?token=PRIVATE)";
+
+        assert_eq!(
+            redact_urls(message),
+            "error sending request for url (<url>)"
         );
     }
 
