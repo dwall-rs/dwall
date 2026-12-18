@@ -1,8 +1,9 @@
 name: Auto-merge a labelled pull request
 
-# `pr-check` does not re-run when a label is added, so its own `auto-merge` job only
-# ever sees a label that was already there when its run started. A pull request that
-# was checked first and labelled `automerge` afterwards therefore sat open for ever.
+# `pr-check` does not re-run when a label is added. Its own `auto-merge` job reads the
+# label through the API, so it does see a label added while its run is still going; a
+# pull request that was checked first and labelled `automerge` after that run finished
+# had nothing left to merge it, and therefore sat open for ever.
 #
 # This is the second way in, and it deliberately does not repeat the checks: it reads
 # the `pr-check` run that already happened. When that run is still going, its own
@@ -79,4 +80,7 @@ jobs:
           # `AUTOMERGE_TOKEN`, not `GITHUB_TOKEN`: GitHub starts no workflow for the
           # events the repository token causes, so a merge made with it would leave
           # `delete-merged-branch.yml` with nothing to hear.
-          GH_TOKEN="${TOKEN}" gh pr merge "${NUMBER}" --merge
+          # --match-head-commit keeps the merge to the head whose pr-check run was read
+          # above: a push that lands between the label event and this line must not be
+          # merged on the strength of the earlier run.
+          GH_TOKEN="${TOKEN}" gh pr merge "${NUMBER}" --merge --match-head-commit "${HEAD_SHA}"

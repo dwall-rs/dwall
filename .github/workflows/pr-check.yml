@@ -16,6 +16,12 @@ on:
       - ".scripts/**"
       - ".packaging/**"
       - "docs/**"
+      # Any root-level file (AGENTS.md, README, LICENSE, the dotfiles, a new one) changes
+      # nothing a job builds, but a pull request that starts no run cannot be merged
+      # through the label. `*` does not cross `/`, so only root entries match.
+      - "*"
+      # The README screenshots; a docs asset is still a docs change.
+      - "images/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
@@ -346,9 +352,8 @@ jobs:
 
           if [[ "${ACTOR}" == "dependabot[bot]" ]]; then
             echo "::notice::This run was triggered by Dependabot, which never receives the repository secrets."
-            echo "::notice::Store the token under Settings -> Secrets and variables -> Dependabot to merge these"
-            echo "::notice::automatically, or add the label by hand: a label added by a person runs"
-            echo "::notice::automerge-on-label.yml, which does receive it."
+            echo "::notice::A Dependabot pull request is not merged automatically: it is reviewed and"
+            echo "::notice::merged by hand (AGENTS.md, isolated review before merge)."
             exit 0
           fi
 

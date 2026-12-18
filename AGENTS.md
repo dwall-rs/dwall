@@ -248,11 +248,17 @@ gh pr create --base main --fill
 - **Keep the branch current by rebasing on `main`**, not by merging `main` into it, so the
   history stays linear and the diff stays reviewable.
 - **No direct pushes, no force-pushes to `main`, no `--no-verify`.** An urgent one-line fix
-  is still a pull request; with `pr-check` green it merges in under a minute.
-- **Add the `automerge` label when the pull request is ready.** `pr-check`'s `auto-merge`
-  job then merges it with `pascalgn/automerge-action` (a merge commit) as soon as every
-  check is green — a skipped check is fine, a failed one is not. Without the label the
-  pull request waits for a human.
+  is still a pull request; it is merged as soon as the checks that cover it are green and a
+  clean round is recorded.
+- **Add the `automerge` label when the pull request is ready.** Ready means the latest
+  isolated review round is clean and recorded on the pull request (see below). Adding the
+  label merges the pull request with a merge commit once the `pr-check` run for the head
+  being merged is green — a skipped check is fine, a failed one is not — either through
+  `automerge-on-label.yml` (the run has finished, which is the usual order) or through
+  `pr-check`'s own `auto-merge` job, which reads the label live while its run is still
+  going. Any root-level file and the `images/` docs assets are in the path filter, so a
+  docs-only change still has a run for either job to consult. Without the label the pull
+  request waits for a human.
 - **Label the pull request by its type.** There is no `test`, `ci` or `chore` label, so map
   the commit type onto the labels that exist: `fix` → `fix`, `feat` → `feature`, `perf` →
   `performance`, `refactor` → `refactor`, `style` → `style`, `ci` → `github_actions`,
@@ -269,6 +275,68 @@ gh pr create --base main --fill
   committing on `main` and moving the commits afterwards: a rebased-away commit still shows
   up in the reflog and in whoever is watching the terminal, and it means part of the work
   was written under different assumptions than the part that is reviewed.
+
+### Isolated review before merge
+
+Every pull request is reviewed by a **fresh subagent** before it is merged, and reviewed
+again after **every push** to its branch. The repository's automation knows only the
+`automerge` label, so this rule binds the people and agents who control it: the label is
+added only after a round is recorded, removed before any push, and every merge is checked
+against the head that was reviewed — by the label job where it can, by the person merging
+where it cannot.
+
+- **Isolation is the point.** Start the reviewer as a fresh agent with no conversation
+  history — in this harness, `subagent`, never `subagent_fork`, which inherits the author's
+  turns. A human maintainer convenes the same round by asking an agent for one. Do not
+  summarize your own reasoning, findings or fixes for the reviewer, and do not tell it what
+  to conclude — give it the repository, the pull-request number or branch, and `AGENTS.md`,
+  and let it read the code.
+- **Review the whole pull request, not the last commit.** The newest commits get the
+  closest reading, because a fix is where the next defect usually enters, but the diff is
+  judged as a whole against the base branch.
+- **Ask for defects, not approval.** The reviewer looks for bugs, regressions, logic
+  errors, data loss, security issues, broken builds or tests, behaviour that changed
+  without a test, and conventions the change breaks. It verifies each finding against the
+  code, quotes it with `path:line`, rates it (`blocking` when it must change before merge,
+  `nit` when it need not), and says what it checked and found correct — a report that only
+  lists praise is not a review. It ends with one line: `verdict: clean` or
+  `verdict: not clean`. The recorded verdict is that line, copied verbatim; the author may
+  add disposition notes but must not rewrite it.
+- **Every push re-arms the gate.** Any push to the branch — a fix round, a review-driven
+  follow-up, or a rebase, even one that leaves the diff unchanged — means another isolated
+  review by a **new** subagent. Reusing the previous reviewer's context is not an isolated
+  review.
+- **Answer, do not ignore.** Every `blocking` finding is fixed, or rebutted on the pull
+  request with the code that shows it does not apply and confirmed by the reviewer in a
+  later round. Every `nit` is fixed or answered. A round is clean only when the reviewer's
+  verdict is clean, and the record lists each finding's disposition.
+- **Existing review comments are part of the gate.** A pull request that already carries
+  comments — a maintainer's, a bot's (CodeRabbit, a security scanner) or an earlier round's —
+  is analysed comment by comment against the code, not waved through because it has been
+  reviewed or because the author disagrees. A correct comment is fixed; a `nit` is fixed or
+  answered with the reason; an incorrect one is rebutted on the pull request with the code
+  that shows why. "The bot is noisy" is not a disposition.
+- **Record the round on the pull request.** Post the reviewer's report verbatim — its
+  `verdict:` line, findings and what it verified — as a comment in English, then add your
+  own notes in a separate paragraph: the reviewed head SHA, the reviewer agent, and each
+  finding's disposition. The `automerge` label goes on only after that comment exists for
+  the current head.
+- **The label is discipline, not enforcement.** No workflow removes the label when the
+  branch is pushed, and the `auto-merge` job will merge whatever head it finds when checks
+  pass. The label-triggered job merges by pull-request number once the run for the head it
+  saw is green, and it refuses the merge if the head moved (it passes that SHA to
+  `--match-head-commit`); removing the label does not cancel a job that is already queued.
+  So **the pusher removes the label, waits for any label-triggered run to finish, and only
+  then pushes**; a human merge checks that the head matches the reviewed SHA, and a pull
+  request whose head can move without a human — a Dependabot bump — is not given the label
+  at all: review the current head and merge it by hand.
+- **No exception for size.** A one-line fix and a docs-only change get the same treatment.
+  The reviewer may be told what is out of scope; it may not be told the change is too small
+  to need one.
+- **Pull requests without an agent author get the same gate.** A maintainer's own change is
+  reviewed like any other: ask for a round before labelling or merging it. A bot's pull
+  request has no one to remove the label when it rebases itself, so it is not labelled and
+  is merged by hand after a round on the head being merged (see above).
 
 The one commit that reaches `main` without a pull request is the release bump that
 `publish.yml` fast-forwards in (`update-main-version` merges `release` with `--ff-only`) —
@@ -400,10 +468,10 @@ automation ignores is not a rule.
   builds only the daemon and mocks `target/release/dwall.exe` before running
   clippy/tests.
 - Dependabot-triggered runs never receive the repository secrets, so the merge job in
-  `pr-check` skips instead of failing when they are absent. Store `AUTOMERGE_TOKEN` under
-  Settings → Secrets and variables → Dependabot to merge those automatically, or add the
-  `automerge` label by hand: a label added by a person runs `automerge-on-label.yml`,
-  which does receive it.
+  `pr-check` skips instead of failing when they are absent. A Dependabot pull request is
+  not given the `automerge` label either: the bot can rebase without removing it, and a
+  label a person adds would then merge the rebased head. Ask for a round on the current head
+  and merge the bump by hand; storing `AUTOMERGE_TOKEN` for Dependabot is unnecessary then.
 
 ## Don't
 
