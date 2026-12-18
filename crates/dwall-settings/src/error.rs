@@ -79,15 +79,55 @@ pub fn redact_urls(text: &str) -> String {
         redacted.push_str(&rest[..start]);
 
         let after = &rest[start..];
-        let end = after
+
+        // A URL ends at whitespace or a quote. Closing brackets do not end it: they
+        // occur inside valid URLs (`https://[::1]/…`, and `)` is an RFC 3986
+        // sub-delimiter), and stopping at one left the rest of the URL — including a
+        // token — in the log.
+        let candidate_end = after
             .find(|character: char| {
-                character.is_whitespace() || matches!(character, ')' | ']' | '}' | '"' | '\'')
+                character.is_whitespace() || matches!(character, '"' | '\'' | '<' | '>')
             })
             .unwrap_or(after.len());
+        let candidate = &after[..candidate_end];
+
+        // Give back closing brackets that only close the surrounding punctuation: in
+        // "…(https://example/x)" the last `)` belongs to the message, not the URL.
+        let url_end = first_unmatched_closer(candidate).unwrap_or(candidate.len());
 
         redacted.push_str("<url>");
-        rest = &after[end..];
+        rest = &after[url_end..];
     }
+}
+
+/// The byte index of the first closing bracket that has no match inside `text`.
+///
+/// Brackets that pair up are part of the URL; the first one that would close a bracket
+/// the URL does not contain closes the surrounding message instead.
+fn first_unmatched_closer(text: &str) -> Option<usize> {
+    let mut open: Vec<char> = Vec::new();
+
+    for (index, character) in text.char_indices() {
+        match character {
+            '(' | '[' | '{' => open.push(character),
+            ')' | ']' | '}' => {
+                let expected = match character {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                };
+
+                if open.last() == Some(&expected) {
+                    open.pop();
+                } else {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    None
 }
 
 impl Serialize for DwallSettingsError {
@@ -118,6 +158,30 @@ mod tests {
     #[test]
     fn a_message_without_a_url_is_unchanged() {
         assert_eq!(redact_urls("Disk full"), "Disk full");
+    }
+
+    /// A `]` or `)` can belong to the URL itself; ending the redaction at the first
+    /// one left the rest of the URL — and anything secret in it — in the text.
+    #[test]
+    fn a_redaction_does_not_stop_inside_a_url() {
+        assert_eq!(
+            redact_urls("request to https://[::1]/x?[REDACTED]=PRIVATE failed"),
+            "request to <url> failed"
+        );
+        assert_eq!(
+            redact_urls("https://mirror.example/x?token=PRIVATE"),
+            "<url>"
+        );
+    }
+
+    /// The bracket that closes the surrounding message is not part of the URL.
+    #[test]
+    fn the_punctuation_around_a_url_survives() {
+        assert_eq!(redact_urls("(https://example.com/x)"), "(<url>)");
+        assert_eq!(
+            redact_urls("a (https://example.com/x/(y)) b"),
+            "a (<url>) b"
+        );
     }
 
     #[test]
