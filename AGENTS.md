@@ -252,11 +252,11 @@ gh pr create --base main --fill
   clean round is recorded.
 - **Add the `automerge` label when the pull request is ready.** Ready means the latest
   isolated review round is clean and recorded on the pull request (see below). Adding the
-  label merges the pull request with a merge commit once the `pr-check` run for the head
-  being merged is green — a skipped check is fine, a failed one is not — either through
-  `automerge-on-label.yml` (the run has finished, which is the usual order) or through
-  `pr-check`'s own `auto-merge` job, which reads the label live while its run is still
-  going. Any root-level file and the `images/` docs assets are in the path filter, so a
+  label merges the pull request with a merge commit once the `pr-check` run it consults is
+  green — a skipped check is fine, a failed one is not — either through
+  `automerge-on-label.yml`, which pins that run's head with `--match-head-commit`, or
+  through `pr-check`'s own `auto-merge` job, which reads the label live while its run is
+  still going and merges the head of that run. Any root-level file and the `images/` docs assets are in the path filter, so a
   docs-only change still has a run for either job to consult. Without the label the pull
   request waits for a human.
 - **Label the pull request by its type.** There is no `test`, `ci` or `chore` label, so map
@@ -281,9 +281,11 @@ gh pr create --base main --fill
 Every pull request is reviewed by a **fresh subagent** before it is merged, and reviewed
 again after **every push** to its branch. The repository's automation knows only the
 `automerge` label, so this rule binds the people and agents who control it: the label is
-added only after a round is recorded, removed before any push, and every merge is checked
-against the head that was reviewed — by the label job where it can, by the person merging
-where it cannot.
+added only after a round is recorded, removed before any push, and no merge may carry a
+head other than the one the round recorded. The tooling can only check the head it sees —
+the label job pins the head of the run it read, `pr-check`'s job merges the head of its own
+run — so keeping the record and the head together is the pusher's and the merger's
+responsibility.
 
 - **Isolation is the point.** Start the reviewer as a fresh agent with no conversation
   history — in this harness, `subagent`, never `subagent_fork`, which inherits the author's
