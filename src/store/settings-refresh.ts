@@ -1,4 +1,4 @@
-// Responsibility: let a store that cannot import settings.store directly ask it to reload.
+// Responsibility: let the engine store tell the form that a stop cleared the theme.
 
 /**
  * A stop clears the theme in the config file. Reloading the file to see it would also

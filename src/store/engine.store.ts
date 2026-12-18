@@ -1,4 +1,4 @@
-// Responsibility: engine process lifecycle — run/stop plus the second-confirmation state machine for terminating.
+// Responsibility: engine process lifecycle — run, stop, and the status poll.
 
 import { createStore } from "solid-js/store";
 
