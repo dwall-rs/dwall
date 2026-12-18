@@ -133,10 +133,14 @@
         --animate-pulse: none;
         --animate-rise: none;
         --animate-fade-up: none;
-        /* The entrance/exit utilities (Select, Dialog, Toast) animate through these,
-           and the comment above promises they are removed too. */
-        --animate-in: none;
-        --animate-out: none;
+    }
+
+    /* The entrance/exit utilities (Select, Dialog, Toast) inline their animation
+       shorthand from `@theme inline`, so overriding the token here did nothing. The
+       classes themselves have to be held at rest. */
+    .animate-in,
+    .animate-out {
+        animation: none !important;
     }
 }
 
