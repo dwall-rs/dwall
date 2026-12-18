@@ -253,7 +253,9 @@ gh pr create --base main --fill
 - **Add the `automerge` label when the pull request is ready.** Ready means the latest
   isolated review round is clean and recorded on the pull request (see below). `pr-check`'s
   `auto-merge` job then merges it with `pascalgn/automerge-action` (a merge commit) as soon
-  as every check is green — a skipped check is fine, a failed one is not. Without the label
+  as every check is green — a skipped check is fine, a failed one is not. A change no path
+  filter covers — a root file such as `AGENTS.md` — starts no `pr-check`, so the label finds
+  no run to merge and the pull request is merged by hand after its round. Without the label
   the pull request waits for a human.
 - **Label the pull request by its type.** There is no `test`, `ci` or `chore` label, so map
   the commit type onto the labels that exist: `fix` → `fix`, `feat` → `feature`, `perf` →
@@ -292,10 +294,11 @@ or by hand — is of exactly the head that was reviewed.
 - **Ask for defects, not approval.** The reviewer looks for bugs, regressions, logic
   errors, data loss, security issues, broken builds or tests, behaviour that changed
   without a test, and conventions the change breaks. It verifies each finding against the
-  code, quotes it with `path:line`, rates it (`blocking` or `nit`), and says what it checked
-  and found correct — a report that only lists praise is not a review. It ends with one
-  line: `verdict: clean` or `verdict: not clean`. The recorded verdict is that line, copied
-  verbatim; the author may add disposition notes but must not rewrite it.
+  code, quotes it with `path:line`, rates it (`blocking` when it must change before merge,
+  `nit` when it need not), and says what it checked and found correct — a report that only
+  lists praise is not a review. It ends with one line: `verdict: clean` or
+  `verdict: not clean`. The recorded verdict is that line, copied verbatim; the author may
+  add disposition notes but must not rewrite it.
 - **Every push re-arms the gate.** Any push to the branch — a fix round, a review-driven
   follow-up, or a rebase, even one that leaves the diff unchanged — means another isolated
   review by a **new** subagent. Reusing the previous reviewer's context is not an isolated
@@ -305,23 +308,26 @@ or by hand — is of exactly the head that was reviewed.
   round or by the maintainer in the thread. Every `nit` is fixed or answered. A round is
   clean only when the reviewer's verdict is clean, and the record lists each finding's
   disposition.
-- **Record the round on the pull request.** Post the reviewer's summary verbatim — the
-  reviewed head SHA, the reviewer agent, the `verdict:` line, the findings, their
-  dispositions, and what it verified — as a comment in English. The `automerge` label goes
-  on only after that comment exists for the current head.
+- **Record the round on the pull request.** Post the reviewer's report verbatim — its
+  `verdict:` line, findings and what it verified — as a comment in English, then add your
+  own notes in a separate paragraph: the reviewed head SHA, the reviewer agent, and each
+  finding's disposition. The `automerge` label goes on only after that comment exists for
+  the current head.
 - **The label is discipline, not enforcement.** No workflow removes the label when the
   branch is pushed, and the `auto-merge` job will merge whatever head it finds when checks
-  pass. So **the pusher removes the label before any later push**, a human merge checks that
-  the head matches the reviewed SHA, and a pull request whose head can move without a human
-  — a Dependabot bump — is not given the label at all: review the current head and merge it
-  by hand.
+  pass. The label-triggered job merges by pull-request number once the run for the head it
+  saw is green, and removing the label does not cancel a job that is already queued. So
+  **the pusher removes the label before any later push and waits for that job to finish**, a
+  human merge checks that the head matches the reviewed SHA, and a pull request whose head
+  can move without a human — a Dependabot bump — is not given the label at all: review the
+  current head and merge it by hand.
 - **No exception for size.** A one-line fix and a docs-only change get the same treatment.
   The reviewer may be told what is out of scope; it may not be told the change is too small
   to need one.
 - **Pull requests without an agent author get the same gate.** A maintainer's own change is
-  reviewed when the maintainer asks an agent for a round. A bot's pull request has no one to
-  remove the label when it rebases itself, so it is merged by hand after a round on the head
-  being merged (see above), not by the label.
+  reviewed like any other: ask for a round before labelling or merging it. A bot's pull
+  request has no one to remove the label when it rebases itself, so it is not labelled and
+  is merged by hand after a round on the head being merged (see above).
 
 The one commit that reaches `main` without a pull request is the release bump that
 `publish.yml` fast-forwards in (`update-main-version` merges `release` with `--ff-only`) —
@@ -453,12 +459,10 @@ automation ignores is not a rule.
   builds only the daemon and mocks `target/release/dwall.exe` before running
   clippy/tests.
 - Dependabot-triggered runs never receive the repository secrets, so the merge job in
-  `pr-check` skips instead of failing when they are absent. Store `AUTOMERGE_TOKEN` under
-  Settings → Secrets and variables → Dependabot to merge those automatically, or add the
-  `automerge` label by hand: a label added by a person runs `automerge-on-label.yml`,
-  which does receive it. Add it only after that pull request's isolated review round is
-  recorded — for a Dependabot bump the maintainer asks for the round, and the bump is merged
-  by hand because the bot can rebase without removing the label.
+  `pr-check` skips instead of failing when they are absent. A Dependabot pull request is
+  not given the `automerge` label either: the bot can rebase without removing it, and a
+  label a person adds would then merge the rebased head. Ask for a round on the current head
+  and merge the bump by hand; storing `AUTOMERGE_TOKEN` for Dependabot is unnecessary then.
 
 ## Don't
 
