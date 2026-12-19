@@ -15,8 +15,8 @@ use windows::Win32::{
     Devices::DeviceAndDriverInstallation::{
         DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, HDEVINFO, SP_DEVICE_INTERFACE_DATA,
         SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SPDRP_FRIENDLYNAME,
-        SetupDiEnumDeviceInfo, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
-        SetupDiGetDeviceInterfaceDetailW, SetupDiGetDeviceRegistryPropertyW,
+        SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
+        SetupDiGetDeviceRegistryPropertyW,
     },
     Devices::Display::{
         DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
@@ -245,10 +245,7 @@ fn query_device_friendly_name(device_path: &str, device_guid: &GUID) -> DwallRes
     );
 
     let device_info_set = DeviceInfoSet::new(device_guid)?;
-    let device_index = find_device_by_path(&device_info_set, device_guid, device_path)?;
-    debug!(device_index = device_index, "Found device at index");
-
-    let device_info_data = get_device_info_data(&device_info_set, device_index)?;
+    let device_info_data = find_device_by_path(&device_info_set, device_guid, device_path)?;
     let friendly_name = get_device_friendly_name(&device_info_set, &device_info_data)?;
 
     debug!(
@@ -260,11 +257,19 @@ fn query_device_friendly_name(device_path: &str, device_guid: &GUID) -> DwallRes
     Ok(friendly_name)
 }
 
+/// Finds the device that owns the interface with the given path.
+///
+/// Interfaces and devices are enumerated by two different calls with two different
+/// indexes. Feeding an *interface* index to `SetupDiEnumDeviceInfo` (the device
+/// enumeration) only worked while both lists happened to be in the same order: a
+/// device with more than one interface, or a present device without one, shifted the
+/// index and attributed another monitor's friendly name. The detail call reports the
+/// device that owns the interface, which is the only correct source.
 fn find_device_by_path(
     device_info_set: &DeviceInfoSet,
     device_guid: &GUID,
     target_path: &str,
-) -> DwallResult<u32> {
+) -> DwallResult<SP_DEVINFO_DATA> {
     debug!(
         target_path = target_path,
         guid = ?device_guid,
@@ -291,7 +296,9 @@ fn find_device_by_path(
         )
         .is_ok()
     } {
-        if let Some(current_path) = get_device_path(device_info_set, &device_interface_data)? {
+        if let Some((current_path, device_info)) =
+            device_interface_details(device_info_set, &device_interface_data)?
+        {
             debug!(
                 index = index,
                 current_path = current_path,
@@ -300,7 +307,7 @@ fn find_device_by_path(
 
             if current_path.eq_ignore_ascii_case(target_path) {
                 debug!(index = index, "Found matching device");
-                return Ok(index);
+                return Ok(device_info);
             }
         }
 
@@ -314,10 +321,11 @@ fn find_device_by_path(
     Err(DisplayError::MatchDevice.into())
 }
 
-fn get_device_path(
+/// The device path and the owning device of one monitor interface.
+fn device_interface_details(
     device_info_set: &DeviceInfoSet,
     device_interface_data: &SP_DEVICE_INTERFACE_DATA,
-) -> DwallResult<Option<String>> {
+) -> DwallResult<Option<(String, SP_DEVINFO_DATA)>> {
     unsafe {
         let mut required_size = 0;
         let _ = SetupDiGetDeviceInterfaceDetailW(
@@ -351,13 +359,20 @@ fn get_device_path(
         );
         (*detail_data).cbSize = detail_data_size;
 
+        let mut device_info_data = SP_DEVINFO_DATA {
+            cbSize: mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            ClassGuid: GUID::zeroed(),
+            DevInst: 0,
+            Reserved: 0,
+        };
+
         if let Err(e) = SetupDiGetDeviceInterfaceDetailW(
             device_info_set.as_raw(),
             device_interface_data,
             Some(detail_data),
             buffer_size,
             None,
-            None,
+            Some(&mut device_info_data),
         ) {
             error!(error = %e, "Failed to get device interface detail");
             return Ok(None);
@@ -365,7 +380,7 @@ fn get_device_path(
 
         let device_path = PCWSTR((*detail_data).DevicePath.as_ptr());
         match device_path.to_string() {
-            Ok(path) => Ok(Some(path)),
+            Ok(path) => Ok(Some((path, device_info_data))),
             Err(e) => {
                 error!(error = %e, "Failed to convert device path to string");
                 Ok(None)
@@ -373,39 +388,6 @@ fn get_device_path(
         }
     }
 }
-
-fn get_device_info_data(
-    device_info_set: &DeviceInfoSet,
-    device_index: u32,
-) -> DwallResult<SP_DEVINFO_DATA> {
-    debug!(device_index = device_index, "Getting device info data");
-
-    let mut device_info_data = SP_DEVINFO_DATA {
-        cbSize: mem::size_of::<SP_DEVINFO_DATA>() as u32,
-        ClassGuid: GUID::zeroed(),
-        DevInst: 0,
-        Reserved: 0,
-    };
-
-    unsafe {
-        SetupDiEnumDeviceInfo(
-            device_info_set.as_raw(),
-            device_index,
-            &mut device_info_data,
-        )
-    }
-    .map_err(|e| {
-        error!(
-            device_index = device_index,
-            error = %e,
-            "Failed to get device info"
-        );
-        DisplayError::GetDeviceInfo(e)
-    })?;
-
-    Ok(device_info_data)
-}
-
 fn get_device_friendly_name(
     device_info_set: &DeviceInfoSet,
     device_info_data: &SP_DEVINFO_DATA,
