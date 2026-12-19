@@ -9,6 +9,13 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # These follow the Windows API line the current Tauri release resolves
+      # (`tauri` 2.13.x -> `windows ^0.62`); bumping them alone links a second
+      # `windows` version and breaks the WinRT types the crates exchange with
+      # Tauri. They move together with Tauri, so the bot should not offer them.
+      - dependency-name: "windows"
+      - dependency-name: "windows-future"
 
   # Every action is pinned to a commit, so without this nothing would ever offer a
   # newer one.
