@@ -3,6 +3,7 @@ name = "time"
 version.workspace = true
 repository.workspace = true
 license.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version = "1.88"
 
