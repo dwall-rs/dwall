@@ -12,9 +12,12 @@
 //! would otherwise write the same config-driven wallpaper and rotate the same log
 //! file against each other.
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError,
+    HANDLE,
+};
 use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
-use windows::core::PCWSTR;
+use windows::core::{HRESULT, PCWSTR};
 
 use crate::DwallResult;
 use crate::utils::WideStringExt;
@@ -53,20 +56,70 @@ pub fn acquire_daemon_instance() -> DwallResult<Option<DaemonInstance>> {
 /// Whether `name` currently exists as a mutex object.
 fn is_held(name: &str) -> bool {
     let name = Vec::from_str(name);
-    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, PCWSTR(name.as_ptr())) }
-        .map(|handle| {
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, PCWSTR(name.as_ptr())) } {
+        Ok(handle) => {
             unsafe {
                 let _ = CloseHandle(handle);
             }
             true
-        })
-        .unwrap_or(false)
+        }
+        Err(error) => match mutex_state(&error) {
+            // The object does not exist, so no daemon holds it.
+            MutexState::Absent => false,
+            // The object exists but belongs to a process of another integrity level: an
+            // elevated daemon that this (lowered) process may not open. It is running,
+            // and starting a second one would fight it over the wallpaper and the log
+            // file.
+            MutexState::Held => true,
+            // Any other failure is unknown; assuming "not running" would start a second
+            // daemon on a guess, so report running. The callers treat that as "already
+            // running" and start nothing.
+            MutexState::Unknown => {
+                warn!(error = %error, "could not query the daemon mutex; assuming a daemon is running");
+                true
+            }
+        },
+    }
+}
+
+/// How an attempt to open the daemon mutex ended.
+#[derive(Debug, PartialEq, Eq)]
+enum MutexState {
+    /// The object exists and this process may open it.
+    Held,
+    /// The object does not exist.
+    Absent,
+    /// The call failed for a reason that does not name the object's existence.
+    Unknown,
+}
+
+/// Classifies a failed `OpenMutexW`/`CreateMutexW` by its Win32 code.
+fn mutex_state(error: &windows::core::Error) -> MutexState {
+    let code = error.code();
+
+    if code == HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0) {
+        MutexState::Absent
+    } else if code == HRESULT::from_win32(ERROR_ACCESS_DENIED.0) {
+        // The object exists; only the access check failed.
+        MutexState::Held
+    } else {
+        MutexState::Unknown
+    }
 }
 
 /// Claims the mutex called `name`.
 fn acquire_named(name: &str) -> DwallResult<Option<DaemonInstance>> {
     let name = Vec::from_str(name);
-    let handle = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }?;
+    let handle = match unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) } {
+        Ok(handle) => handle,
+        // The object exists but belongs to a process of another integrity level: a
+        // daemon is running, this one just may not claim the mutex. That is the same
+        // outcome as losing the race, not a failure to start.
+        Err(error) if mutex_state(&error) == MutexState::Held => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    };
 
     // `CreateMutexW` succeeds for an existing object too, so the outcome has to be
     // read from the thread's last error — and only immediately after the call.
@@ -88,6 +141,19 @@ mod tests {
     /// that happens to be running on the machine.
     fn test_name() -> String {
         format!("Local\\com.thep0y.dwall.daemon.test{}", std::process::id())
+    }
+
+    #[test]
+    fn a_failed_open_maps_to_the_mutex_state() {
+        let denied = windows::core::Error::from_hresult(HRESULT::from_win32(ERROR_ACCESS_DENIED.0));
+        assert_eq!(mutex_state(&denied), MutexState::Held);
+
+        let absent =
+            windows::core::Error::from_hresult(HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0));
+        assert_eq!(mutex_state(&absent), MutexState::Absent);
+
+        let other = windows::core::Error::from_hresult(HRESULT::from_win32(1));
+        assert_eq!(mutex_state(&other), MutexState::Unknown);
     }
 
     #[test]
