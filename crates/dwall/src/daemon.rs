@@ -7,7 +7,7 @@ use std::thread::sleep;
 use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
-use time::{Date, OffsetDateTime};
+use time::{Date, Month, OffsetDateTime};
 
 use crate::DwallResult;
 use crate::config::{
@@ -101,6 +101,9 @@ enum WakeReason {
     ConfigChanged,
     /// The machine was suspended during the wait.
     Resumed,
+    /// The local calendar date changed, so a day-based wait is over even if its
+    /// nominal duration has not elapsed (a daylight-saving day is not 86 400 s).
+    DateChanged,
 }
 
 /// How much longer than asked a slice may take before it means a suspend.
@@ -117,6 +120,44 @@ const RESUME_SLACK: Duration = Duration::from_secs(30);
 /// instead of once per cycle; a metadata call per second is free next to the
 /// wallpaper updates the cycle performs.
 fn wait_for_config_change(config_watcher: &ConfigWatcher, duration: Duration) -> WakeReason {
+    wait_for_changes(config_watcher, duration, false)
+}
+
+/// Like wait_for_config_change, but also ends the wait when the local date changes.
+///
+/// The daily random draw waits until midnight, and that wait is computed from the wall
+/// clock (86 400 seconds per day). On a daylight-saving day the real midnight is an hour
+/// earlier or later, so the date is watched directly and the first slice after the
+/// rollover ends the wait; the caller then finds the new draw due without sleeping past
+/// it.
+fn wait_for_date_or_config_change(
+    config_watcher: &ConfigWatcher,
+    duration: Duration,
+) -> WakeReason {
+    wait_for_changes(config_watcher, duration, true)
+}
+
+fn wait_for_changes(
+    config_watcher: &ConfigWatcher,
+    duration: Duration,
+    watch_date: bool,
+) -> WakeReason {
+    wait_for_changes_with(config_watcher, duration, watch_date, &local_date)
+}
+
+/// The local calendar date, or None when the clock cannot be read.
+fn local_date() -> Option<(u16, Month, u8)> {
+    OffsetDateTime::now_local().ok().map(|now| now.ymd())
+}
+
+/// The slice loop, with the clock injectable so the date rollover is testable.
+fn wait_for_changes_with(
+    config_watcher: &ConfigWatcher,
+    duration: Duration,
+    watch_date: bool,
+    local_date: &dyn Fn() -> Option<(u16, Month, u8)>,
+) -> WakeReason {
+    let start_date = if watch_date { local_date() } else { None };
     let deadline = Instant::now() + duration;
 
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
@@ -149,6 +190,14 @@ fn wait_for_config_change(config_watcher: &ConfigWatcher, duration: Duration) ->
                 );
             }
         }
+
+        if let Some(start) = start_date
+            && let Some(now) = local_date()
+            && now != start
+        {
+            info!("The local date changed while waiting, starting the new day");
+            return WakeReason::DateChanged;
+        }
     }
 
     WakeReason::Timeout
@@ -159,7 +208,11 @@ fn slice_was_a_resume(requested: Duration, observed: Duration) -> bool {
     observed > requested + RESUME_SLACK
 }
 
-/// Time until the next local midnight, clamped to at least one second.
+/// Time until the next local midnight on a nominal 86 400-second day.
+///
+/// A daylight-saving day is 23 or 25 hours, so this is approximate on those two days
+/// per year; the engine loop watches the local date as well and ends the wait when it
+/// rolls over. See cap_wait_for_random_selection.
 fn seconds_until_local_midnight() -> Duration {
     let Ok(now) = OffsetDateTime::now_local() else {
         // The clock is unusable; retry the date check on the same cadence as an
@@ -799,19 +852,25 @@ impl DaemonApplication {
     }
 
     /// Caps a wait so random mode wakes for its next draw instead of sleeping through it.
-    fn cap_wait_for_random_selection(&self, wait: Duration) -> Duration {
-        let cap = match &self.random_state {
-            None => return wait,
+    ///
+    /// The flag says whether the cap is the wait for the next local midnight: on a
+    /// daylight-saving day that wait is computed on a nominal 86 400-second day, so the
+    /// loop has to watch the local date instead of trusting the duration.
+    fn cap_wait_for_random_selection(&self, wait: Duration) -> (Duration, bool) {
+        let (cap, watch_date) = match &self.random_state {
+            None => return (wait, false),
             // A theme is selected: the only event is the next local midnight.
-            Some(state) if state.current_theme.is_some() => seconds_until_local_midnight(),
+            Some(state) if state.current_theme.is_some() => (seconds_until_local_midnight(), true),
             // No theme: retry at the recorded deadline.
-            Some(_) => self
-                .random_retry_at
-                .map(|retry_at| retry_at.saturating_duration_since(Instant::now()))
-                .unwrap_or(RANDOM_SELECTION_RETRY),
+            Some(_) => (
+                self.random_retry_at
+                    .map(|retry_at| retry_at.saturating_duration_since(Instant::now()))
+                    .unwrap_or(RANDOM_SELECTION_RETRY),
+                false,
+            ),
         };
 
-        wait.min(cap).max(Duration::from_secs(1))
+        (wait.min(cap).max(Duration::from_secs(1)), watch_date)
     }
 
     /// Runs the engine loop until the configuration changes.
@@ -903,13 +962,18 @@ impl DaemonApplication {
 
             // A solar wait can be hours long; random mode still has to wake at its
             // next draw (or retry) rather than sleep through it.
-            let next_interval = self.cap_wait_for_random_selection(next_interval);
+            let (next_interval, watching_date) = self.cap_wait_for_random_selection(next_interval);
 
             // The wait already logged the change and stopped early; record the stamp
             // and rebuild from the outer loop. Continuing to the top instead re-detected
             // the same change (the stamp had not been recorded yet) and wrote a second
             // "change detected" line for a single save.
-            match wait_for_config_change(&self.config_watcher, next_interval) {
+            let wake = if watching_date {
+                wait_for_date_or_config_change(&self.config_watcher, next_interval)
+            } else {
+                wait_for_config_change(&self.config_watcher, next_interval)
+            };
+            match wake {
                 WakeReason::ConfigChanged => {
                     if let Err(e) = self.config_watcher.update_stamp() {
                         warn!(error = %e, "Failed to record the configuration file stamp");
@@ -921,6 +985,9 @@ impl DaemonApplication {
                 // the comparison in the setter would skip it until the theme's frame
                 // changes. One forced set on the next cycle clears it.
                 WakeReason::Resumed => theme_engine.reapply_lock_screen_on_next_cycle(),
+                // The date rolled over, so the loop's own due check starts the new day
+                // without waiting for the nominal (daylight-saving-blind) duration.
+                WakeReason::DateChanged => {}
                 WakeReason::Timeout => {}
             }
         }
@@ -1127,10 +1194,12 @@ mod tests {
             ..Default::default()
         });
 
-        let wait = daemon.cap_wait_for_random_selection(Duration::from_secs(2 * 86_400));
+        let (wait, watches_date) =
+            daemon.cap_wait_for_random_selection(Duration::from_secs(2 * 86_400));
 
         assert!(wait <= Duration::from_secs(86_400));
         assert!(wait >= Duration::from_secs(1));
+        assert!(watches_date, "a midnight cap must watch the local date");
     }
 
     // ── failure_backoff ─────────────────────────────────────────────────────
@@ -1501,6 +1570,46 @@ mod tests {
             WakeReason::Timeout
         );
         assert!(started.elapsed() >= Duration::from_millis(250));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_date_rollover_ends_the_date_aware_wait() {
+        use std::cell::Cell;
+
+        let (watcher, path) = watcher_for("date_rollover");
+        let dir = path.parent().unwrap().to_path_buf();
+
+        let calls = Cell::new(0u32);
+        let date = || {
+            let call = calls.get();
+            calls.set(call + 1);
+            if call == 0 {
+                Some((2026, Month::March, 28))
+            } else {
+                Some((2026, Month::March, 29))
+            }
+        };
+
+        assert_eq!(
+            wait_for_changes_with(&watcher, Duration::from_millis(250), true, &date),
+            WakeReason::DateChanged
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_date_aware_wait_still_times_out_without_a_rollover() {
+        let (watcher, path) = watcher_for("date_quiet");
+        let dir = path.parent().unwrap().to_path_buf();
+        let date = || Some((2026, Month::March, 28));
+
+        assert_eq!(
+            wait_for_changes_with(&watcher, Duration::from_millis(250), true, &date),
+            WakeReason::Timeout
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
