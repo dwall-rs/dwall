@@ -1576,9 +1576,23 @@ mod tests {
 
     #[test]
     fn a_non_midnight_wait_ignores_the_date() {
+        use std::cell::Cell;
+
         let (watcher, path) = watcher_for("date_ignored");
         let dir = path.parent().unwrap().to_path_buf();
-        let date = || Some((2026, Month::March, 28));
+
+        // The same rollover the date-aware wait catches: with the flag off, the wait
+        // must not look at the date at all, so it still times out.
+        let calls = Cell::new(0u32);
+        let date = || {
+            let call = calls.get();
+            calls.set(call + 1);
+            if call == 0 {
+                Some((2026, Month::March, 28))
+            } else {
+                Some((2026, Month::March, 29))
+            }
+        };
 
         assert_eq!(
             wait_for_changes_with(&watcher, Duration::from_millis(250), false, &date),
