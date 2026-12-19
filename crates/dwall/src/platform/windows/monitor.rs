@@ -44,9 +44,6 @@ pub enum DisplayError {
     #[error("Unable to get monitor device collection: {0:?}")]
     GetDeviceInfoSet(#[source] Option<WindowsError>),
 
-    #[error("Unable to get monitor device information: {0:?}")]
-    GetDeviceInfo(#[source] WindowsError),
-
     #[error("Unable to get target device name: {0:?}")]
     GetTargetName(#[source] WindowsError),
 
@@ -388,6 +385,7 @@ fn device_interface_details(
         }
     }
 }
+
 fn get_device_friendly_name(
     device_info_set: &DeviceInfoSet,
     device_info_data: &SP_DEVINFO_DATA,
