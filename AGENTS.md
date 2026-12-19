@@ -476,6 +476,11 @@ automation ignores is not a rule.
 - `crates/dwall-settings/build.rs` reads `DWALL_SKIP_BUILD`; CI's Rust job
   builds only the daemon and mocks `target/release/dwall.exe` before running
   clippy/tests.
+- `windows` and `windows-future` follow the Windows API line the current Tauri release
+  resolves (2.13.x → `windows ^0.62`); `dependabot.yml` ignores them so they are not
+  offered alone. When a Tauri release moves to a newer line, bump the Tauri crates and
+  these two together — a second `windows` version breaks the WinRT types the crates
+  exchange with Tauri.
 - Dependabot-triggered runs never receive the repository secrets, so the merge job in
   `pr-check` skips instead of failing when they are absent. A Dependabot pull request is
   not given the `automerge` label either: the bot can rebase without removing it, and a
