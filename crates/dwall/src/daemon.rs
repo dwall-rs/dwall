@@ -1575,6 +1575,19 @@ mod tests {
     }
 
     #[test]
+    fn a_non_midnight_wait_ignores_the_date() {
+        let (watcher, path) = watcher_for("date_ignored");
+        let dir = path.parent().unwrap().to_path_buf();
+        let date = || Some((2026, Month::March, 28));
+
+        assert_eq!(
+            wait_for_changes_with(&watcher, Duration::from_millis(250), false, &date),
+            WakeReason::Timeout
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
     fn a_date_rollover_ends_the_date_aware_wait() {
         use std::cell::Cell;
 
@@ -1592,9 +1605,17 @@ mod tests {
             }
         };
 
+        // Ten seconds is two five-second slices: a wait that only looks at the date
+        // after the full duration would take the whole ten, so the assertion covers
+        // the early return this fix exists for.
+        let started = Instant::now();
         assert_eq!(
-            wait_for_changes_with(&watcher, Duration::from_millis(250), true, &date),
+            wait_for_changes_with(&watcher, Duration::from_secs(10), true, &date),
             WakeReason::DateChanged
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "the wait must end on the first slice after the rollover"
         );
 
         let _ = std::fs::remove_dir_all(&dir);
