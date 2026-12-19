@@ -237,9 +237,7 @@ const patchAutomatic = (
 
 /** The three shapes the single `cache_minutes` number can take. */
 export type PositionCacheMode =
-  | "every-calculation"
-  | "interval"
-  | "startup-only";
+  "every-calculation" | "interval" | "startup-only";
 
 /// Which of the three modes the configuration currently describes.
 const positionCacheMode = (): PositionCacheMode => {

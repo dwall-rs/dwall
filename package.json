@@ -39,7 +39,8 @@
     "tailwind-merge": "^3.7.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
+    "@solidjs/vite-plugin": "^3.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^26.6.11",
@@ -47,7 +48,6 @@
     "cross-env": "^10.1.0",
     "tailwindcss": "^4.3.5",
     "vite": "^8.3.8",
-    "@solidjs/vite-plugin": "^3.0.1",
     "vitest": "^5.1.2"
   }
 }
