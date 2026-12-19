@@ -12,9 +12,14 @@
 //! would otherwise write the same config-driven wallpaper and rotate the same log
 //! file against each other.
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError,
+    HANDLE,
+};
 use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
-use windows::core::PCWSTR;
+use windows::core::{HRESULT, PCWSTR};
+
+use logging::warn;
 
 use crate::DwallResult;
 use crate::utils::WideStringExt;
@@ -53,20 +58,41 @@ pub fn acquire_daemon_instance() -> DwallResult<Option<DaemonInstance>> {
 /// Whether `name` currently exists as a mutex object.
 fn is_held(name: &str) -> bool {
     let name = Vec::from_str(name);
-    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, PCWSTR(name.as_ptr())) }
-        .map(|handle| {
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, PCWSTR(name.as_ptr())) } {
+        Ok(handle) => {
             unsafe {
                 let _ = CloseHandle(handle);
             }
             true
-        })
-        .unwrap_or(false)
+        }
+        // The object does not exist, so no daemon holds it.
+        Err(error) if error.code() == HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0) => false,
+        // The object exists but belongs to a process of another integrity level: an
+        // elevated daemon that this (lowered) process may not open. It is running, and
+        // starting a second one would fight it over the wallpaper and the log file.
+        Err(error) if error.code() == HRESULT::from_win32(ERROR_ACCESS_DENIED.0) => true,
+        // Any other failure is unknown; assuming "not running" would start a second
+        // daemon on a guess, so report running and let the caller decide.
+        Err(error) => {
+            warn!(error = %error, "could not query the daemon mutex; assuming a daemon is running");
+            true
+        }
+    }
 }
 
 /// Claims the mutex called `name`.
 fn acquire_named(name: &str) -> DwallResult<Option<DaemonInstance>> {
     let name = Vec::from_str(name);
-    let handle = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }?;
+    let handle = match unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) } {
+        Ok(handle) => handle,
+        // The object exists but belongs to a process of another integrity level: a
+        // daemon is running, this one just may not claim the mutex. That is the same
+        // outcome as losing the race, not a failure to start.
+        Err(error) if error.code() == HRESULT::from_win32(ERROR_ACCESS_DENIED.0) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    };
 
     // `CreateMutexW` succeeds for an existing object too, so the outcome has to be
     // read from the thread's last error — and only immediately after the call.
