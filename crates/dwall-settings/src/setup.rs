@@ -294,25 +294,52 @@ fn normalize(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Windows path equality: component by component and case-insensitive.
+/// One comparable form for both spellings of a Windows path.
+///
+/// A directory that does not exist yet is recorded as `C:\Themes`, while the same
+/// directory after `canonicalize` is `\\?\C:\Themes`. Comparing the raw components
+/// misses that match, so a forbid recorded before the directory existed would never
+/// apply again. Both forms are reduced to one lowercase string without the verbatim
+/// prefix and without a trailing separator.
+fn comparable(path: &Path) -> String {
+    let text = normalize(path).to_string_lossy().replace('/', "\\");
+
+    // `\\?\UNC\server\share` is the verbatim form of `\\server\share`.
+    let text = if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else {
+        text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
+    };
+
+    let mut text = text;
+    while text.len() > 3 && text.ends_with('\\') {
+        text.pop();
+    }
+
+    text.to_lowercase()
+}
+
+/// Windows path equality: case-insensitive and blind to the verbatim prefix.
 fn same_path(a: &Path, b: &Path) -> bool {
-    is_within(a, b) && is_within(b, a)
+    comparable(a) == comparable(b)
 }
 
 /// Whether `candidate` is `root` or inside it.
 fn is_within(root: &Path, candidate: &Path) -> bool {
-    let root: Vec<_> = root.components().collect();
-    let candidate: Vec<_> = candidate.components().collect();
+    let root = comparable(root);
+    let candidate = comparable(candidate);
 
-    if root.len() > candidate.len() {
-        return false;
+    if root == candidate {
+        return true;
     }
 
-    root.iter().zip(candidate.iter()).all(|(root, candidate)| {
-        root.as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&candidate.as_os_str().to_string_lossy())
-    })
+    let prefix = if root.ends_with('\\') {
+        root
+    } else {
+        format!("{root}\\")
+    };
+
+    candidate.starts_with(&prefix)
 }
 
 /// Lets the asset protocol read the directories the webview shows images from.
@@ -384,6 +411,13 @@ fn schedule_restart(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(500));
+
+        // The user may have closed the settings window while the reply was in flight;
+        // restarting then would reopen a window they closed.
+        if app.webview_windows().is_empty() {
+            return;
+        }
+
         app.restart();
     });
 }
@@ -615,10 +649,71 @@ mod tests {
     #[test]
     fn path_comparison_is_case_insensitive_and_prefix_bound() {
         assert!(same_path(Path::new("C:\\Themes"), Path::new("c:\\themes")));
+        assert!(same_path(
+            Path::new(r"C:\Themes"),
+            Path::new(r"\\?\C:\Themes")
+        ));
+        assert!(same_path(
+            Path::new(r"\\server\share"),
+            Path::new(r"\\?\UNC\server\share")
+        ));
         assert!(is_within(
             Path::new("C:\\Themes"),
             Path::new("C:\\Themes\\Sub")
         ));
         assert!(!is_within(Path::new("C:\\Themes"), Path::new("C:\\Other")));
+        assert!(is_within(Path::new("C:\\"), Path::new("C:\\Themes")));
+    }
+
+    #[test]
+    fn a_root_recorded_before_it_existed_still_matches_its_canonical_form() {
+        let dir = std::env::temp_dir().join(format!("dwall_scope_absent_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+
+        // Absent: the recorded form is the raw path, not the verbatim canonical one.
+        let before = plan_scope(std::slice::from_ref(&dir), &[], std::slice::from_ref(&dir));
+        assert!(!before.restart);
+
+        fs::create_dir_all(&dir).unwrap();
+
+        // Exists now: canonicalization adds `\\?\`, and the same root must still match.
+        let after = plan_scope(&before.allow, &[], std::slice::from_ref(&dir));
+        assert!(
+            after.forbid.is_empty(),
+            "the same root must not look like a move once it exists"
+        );
+
+        // A forbid recorded while absent must match the canonical path too.
+        let blocked = plan_scope(&[], &before.allow, std::slice::from_ref(&dir));
+        assert!(blocked.restart, "the recorded forbid must still apply");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_scope_state_moves_forbids_and_restarts() {
+        let first = scope_dir("state_first");
+        let second = scope_dir("state_second");
+        let state = AssetScopeState::default();
+
+        let initial = state.plan(&[normalize(&first)]);
+        assert!(!initial.restart);
+        assert!(initial.forbid.is_empty());
+
+        let moved = state.plan(&[normalize(&second)]);
+        assert!(!moved.restart);
+        assert_eq!(moved.forbid, vec![normalize(&first)]);
+
+        let back = state.plan(&[normalize(&first)]);
+        assert!(back.restart, "a forbidden root cannot be allowed again");
+
+        let parent = state.plan(&[normalize(first.parent().unwrap())]);
+        assert!(
+            parent.restart,
+            "a requested root containing a forbidden one cannot be allowed either"
+        );
+
+        let _ = fs::remove_dir_all(first);
+        let _ = fs::remove_dir_all(second);
     }
 }
