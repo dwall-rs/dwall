@@ -1,6 +1,11 @@
 //! Application setup
 
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
+};
 
 use logging::Logger;
 use tauri::Manager;
@@ -61,7 +66,9 @@ pub fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
             dwall::Config::default()
         }
     };
-    // Before anything can ask the webview to show an image.
+    // Before anything can ask the webview to show an image. The scope state lives with
+    // the app because the scope has no API that removes a pattern (see the function).
+    app.manage(AssetScopeState::default());
     allow_asset_directories(app.handle(), &config);
 
     // A partial download is kept on disk so the next attempt can resume it, but nothing
@@ -168,6 +175,146 @@ pub fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
+/// The roots the asset protocol currently allows and the roots it has forbidden.
+///
+/// `FsScope` cannot remove a pattern: `forbid_directory` is one-way and outranks every
+/// allow. Moving the themes directory back to a root that was already forbidden, or
+/// nesting a new root under an old one, therefore cannot be expressed by editing the
+/// scope — the process restarts instead and rebuilds it from the configuration.
+#[derive(Default)]
+struct AssetScopeState {
+    roots: Mutex<AssetScopeRoots>,
+}
+
+#[derive(Default)]
+struct AssetScopeRoots {
+    allowed: Vec<PathBuf>,
+    forbidden: Vec<PathBuf>,
+}
+
+impl AssetScopeState {
+    /// Plans the scope change and records it, unless the process has to restart.
+    fn plan(&self, requested: &[PathBuf]) -> ScopePlan {
+        let mut roots = self
+            .roots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let plan = plan_scope(&roots.allowed, &roots.forbidden, requested);
+
+        if !plan.restart {
+            for old in &plan.forbid {
+                if !roots
+                    .forbidden
+                    .iter()
+                    .any(|blocked| same_path(blocked, old))
+                {
+                    roots.forbidden.push(old.clone());
+                }
+            }
+
+            // The requested roots, plus any old root a requested root still covers.
+            let mut allowed = plan.allow.clone();
+            for old in &roots.allowed {
+                if !plan.forbid.iter().any(|dropped| same_path(dropped, old))
+                    && !allowed.iter().any(|kept| same_path(kept, old))
+                {
+                    allowed.push(old.clone());
+                }
+            }
+            roots.allowed = allowed;
+        }
+
+        plan
+    }
+}
+
+/// What [`allow_asset_directories`] should do for a new configuration.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ScopePlan {
+    /// Roots still allowed but no longer needed: forbid them.
+    forbid: Vec<PathBuf>,
+    /// Roots the new configuration needs.
+    allow: Vec<PathBuf>,
+    /// The scope cannot be edited into the requested shape; rebuild it by restarting.
+    restart: bool,
+}
+
+fn plan_scope(allowed: &[PathBuf], forbidden: &[PathBuf], requested: &[PathBuf]) -> ScopePlan {
+    let requested: Vec<PathBuf> = requested.iter().map(|path| normalize(path)).collect();
+
+    // Two overlaps with an earlier forbid cannot be expressed by editing the scope:
+    // a requested root inside a forbidden one (the forbid outranks the allow), and a
+    // requested root that contains a forbidden one (its subtree stays partly blocked).
+    // Either way the scope is rebuilt from scratch.
+    if requested.iter().any(|want| {
+        forbidden
+            .iter()
+            .any(|blocked| is_within(blocked, want) || is_within(want, blocked))
+    }) {
+        return ScopePlan {
+            forbid: Vec::new(),
+            allow: requested,
+            restart: true,
+        };
+    }
+
+    let mut forbid: Vec<PathBuf> = Vec::new();
+    for old in allowed {
+        let old = normalize(old);
+
+        // Still reachable through a requested root (including being it).
+        if requested.iter().any(|want| is_within(want, &old)) {
+            continue;
+        }
+
+        // The old root is a parent of a requested root: forbidding it would forbid the
+        // child too.
+        if requested.iter().any(|want| is_within(&old, want)) {
+            return ScopePlan {
+                forbid: Vec::new(),
+                allow: requested,
+                restart: true,
+            };
+        }
+
+        if !forbid.iter().any(|kept| same_path(kept, &old)) {
+            forbid.push(old);
+        }
+    }
+
+    ScopePlan {
+        forbid,
+        allow: requested,
+        restart: false,
+    }
+}
+
+/// The path as the scope will see it: `is_allowed` canonicalizes before matching.
+fn normalize(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Windows path equality: component by component and case-insensitive.
+fn same_path(a: &Path, b: &Path) -> bool {
+    is_within(a, b) && is_within(b, a)
+}
+
+/// Whether `candidate` is `root` or inside it.
+fn is_within(root: &Path, candidate: &Path) -> bool {
+    let root: Vec<_> = root.components().collect();
+    let candidate: Vec<_> = candidate.components().collect();
+
+    if root.len() > candidate.len() {
+        return false;
+    }
+
+    root.iter().zip(candidate.iter()).all(|(root, candidate)| {
+        root.as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&candidate.as_os_str().to_string_lossy())
+    })
+}
+
 /// Lets the asset protocol read the directories the webview shows images from.
 ///
 /// The scope in `tauri.conf.json` used to be `**/*`, which let the renderer ask for any
@@ -176,16 +323,49 @@ pub fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
 /// configuration is read instead, and only these three directories are reachable through
 /// `asset:` — a theme's frames live in the first two, and the library's thumbnails in the
 /// cache.
+///
+/// A root the configuration moves away from is forbidden as well, so it stops being
+/// reachable immediately instead of lasting until the next launch. Because a forbid can
+/// never be undone, moving back to that root (or nesting a new root under an old one)
+/// restarts the app, which rebuilds the scope from the configuration.
 pub fn allow_asset_directories(app: &tauri::AppHandle, config: &dwall::Config) {
-    let scope = app.asset_protocol_scope();
-    let directories = [
+    let requested: Vec<PathBuf> = [
         config.themes_directory().to_path_buf(),
         config.customized_themes_directory().to_path_buf(),
         dwall::DWALL_CACHE_DIR.join("thumbnails"),
-    ];
+    ]
+    .iter()
+    .map(|path| normalize(path))
+    .collect();
 
-    for directory in directories {
-        match scope.allow_directory(&directory, true) {
+    let plan = app.state::<AssetScopeState>().plan(&requested);
+
+    if plan.restart {
+        warn!(
+            "The asset protocol scope cannot be narrowed to the new directories; restarting to rebuild it"
+        );
+        schedule_restart(app);
+        return;
+    }
+
+    let scope = app.asset_protocol_scope();
+
+    for directory in &plan.forbid {
+        match scope.forbid_directory(directory, true) {
+            Ok(()) => info!(
+                path = %directory.display(),
+                "Forbade the asset protocol from a directory the configuration no longer serves"
+            ),
+            Err(e) => error!(
+                error = %e,
+                path = %directory.display(),
+                "Failed to forbid an obsolete asset directory"
+            ),
+        }
+    }
+
+    for directory in &plan.allow {
+        match scope.allow_directory(directory, true) {
             Ok(()) => debug!(
                 path = %directory.display(),
                 "Allowed the asset protocol to read a directory"
@@ -197,6 +377,15 @@ pub fn allow_asset_directories(app: &tauri::AppHandle, config: &dwall::Config) {
             ),
         }
     }
+}
+
+/// Restarts the app after a moment, so the save command's reply reaches the window.
+fn schedule_restart(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        app.restart();
+    });
 }
 
 /// Locate `dwall.exe` next to the settings executable.
@@ -323,5 +512,113 @@ mod tests {
     #[test]
     fn no_arguments_is_an_error() {
         assert!(resolve_daemon_path(&[]).is_err());
+    }
+
+    // ── asset protocol scope ───────────────────────────────────────────────
+
+    /// A real directory, so `normalize` canonicalizes the way the scope does.
+    fn scope_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dwall_scope_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        dir
+    }
+
+    #[test]
+    fn moving_a_root_forbids_the_old_one() {
+        let old = scope_dir("old");
+        let new = scope_dir("new");
+
+        let plan = plan_scope(std::slice::from_ref(&old), &[], std::slice::from_ref(&new));
+
+        assert!(!plan.restart);
+        assert_eq!(plan.forbid, vec![normalize(&old)]);
+        assert_eq!(plan.allow, vec![normalize(&new)]);
+
+        let _ = fs::remove_dir_all(old);
+        let _ = fs::remove_dir_all(new);
+    }
+
+    #[test]
+    fn moving_back_to_a_forbidden_root_restarts() {
+        let old = scope_dir("back");
+        let other = scope_dir("other");
+
+        let blocked = [normalize(&old)];
+        let plan = plan_scope(
+            std::slice::from_ref(&other),
+            &blocked,
+            std::slice::from_ref(&old),
+        );
+
+        assert!(plan.restart);
+        assert!(plan.forbid.is_empty());
+
+        let _ = fs::remove_dir_all(old);
+        let _ = fs::remove_dir_all(other);
+    }
+
+    #[test]
+    fn a_requested_root_containing_a_forbidden_one_restarts() {
+        let parent = scope_dir("containing");
+        let child = parent.join("child");
+        fs::create_dir_all(&child).unwrap();
+
+        let plan = plan_scope(&[], &[normalize(&child)], std::slice::from_ref(&parent));
+
+        assert!(
+            plan.restart,
+            "the new root would still contain a forbidden subtree"
+        );
+
+        let _ = fs::remove_dir_all(parent);
+    }
+    #[test]
+    fn a_root_under_an_old_one_restarts_instead_of_forbidding_the_parent() {
+        let parent = scope_dir("parent");
+        let child = parent.join("child");
+        fs::create_dir_all(&child).unwrap();
+
+        let plan = plan_scope(
+            std::slice::from_ref(&parent),
+            &[],
+            std::slice::from_ref(&child),
+        );
+
+        assert!(
+            plan.restart,
+            "forbidding the parent would forbid the child too"
+        );
+        assert!(plan.forbid.is_empty());
+
+        let _ = fs::remove_dir_all(parent);
+    }
+
+    #[test]
+    fn an_unchanged_root_leaves_the_scope_alone() {
+        let root = scope_dir("same");
+
+        let plan = plan_scope(
+            std::slice::from_ref(&root),
+            &[],
+            std::slice::from_ref(&root),
+        );
+
+        assert!(!plan.restart);
+        assert!(plan.forbid.is_empty());
+        assert_eq!(plan.allow, vec![normalize(&root)]);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn path_comparison_is_case_insensitive_and_prefix_bound() {
+        assert!(same_path(Path::new("C:\\Themes"), Path::new("c:\\themes")));
+        assert!(is_within(
+            Path::new("C:\\Themes"),
+            Path::new("C:\\Themes\\Sub")
+        ));
+        assert!(!is_within(Path::new("C:\\Themes"), Path::new("C:\\Other")));
     }
 }
