@@ -158,7 +158,13 @@ impl ThemeDownloader {
             return Err(DwallSettingsError::Cancelled);
         }
 
-        let extract_result = stage_archive(&temp_path, &zip_path, &staging_dir).await;
+        let extract_result = stage_archive(
+            &temp_path,
+            &zip_path,
+            &staging_dir,
+            Arc::clone(&cancel_flag),
+        )
+        .await;
 
         if let Err(e) = extract_result {
             cleanup_dir(&staging_dir).await;
@@ -475,10 +481,11 @@ async fn stage_archive(
     temp_path: &std::path::Path,
     zip_path: &std::path::Path,
     staging_dir: &std::path::Path,
+    cancel: Arc<AtomicBool>,
 ) -> DwallSettingsResult<()> {
     let extraction = async {
         fs::rename(temp_path, zip_path).await?;
-        archive::extract_zip(zip_path, staging_dir).await
+        archive::extract_zip(zip_path, staging_dir, cancel).await
     }
     .await;
 
@@ -846,7 +853,12 @@ azimuth = 20.0
         );
 
         runtime()
-            .block_on(stage_archive(&temp_path, &zip_path, &staging))
+            .block_on(stage_archive(
+                &temp_path,
+                &zip_path,
+                &staging,
+                Arc::new(AtomicBool::new(false)),
+            ))
             .unwrap();
 
         assert!(staging.join("solar.json").is_file());
@@ -869,7 +881,12 @@ azimuth = 20.0
         // Not a zip at all: `extract_zip` fails after the rename.
         fs::write(&temp_path, b"<html>not a zip</html>").unwrap();
 
-        let result = runtime().block_on(stage_archive(&temp_path, &zip_path, &staging));
+        let result = runtime().block_on(stage_archive(
+            &temp_path,
+            &zip_path,
+            &staging,
+            Arc::new(AtomicBool::new(false)),
+        ));
 
         assert!(result.is_err());
         assert!(
@@ -878,6 +895,32 @@ azimuth = 20.0
         );
     }
 
+    /// A cancel that arrives before the extraction starts must stop the move,
+    /// remove the intermediate archive, and keep the staging directory empty. (A cancel
+    /// that lands mid-extraction is covered by the extractor's own test.)
+    #[test]
+    fn a_cancelled_extraction_removes_the_archive() {
+        let root = scratch_themes_directory("stage_cancelled");
+        let temp_path = root.join("Demo.zip.tmp");
+        let zip_path = root.join("Demo.zip");
+        let staging = root.join("Demo.staging");
+        fs::create_dir_all(&staging).unwrap();
+        write_zip(
+            &temp_path,
+            &[("Demo/solar.json", b"[]"), ("Demo/jpg/1.jpg", b"x")],
+        );
+
+        let cancel = Arc::new(AtomicBool::new(true));
+        let result = runtime().block_on(stage_archive(&temp_path, &zip_path, &staging, cancel));
+
+        assert!(matches!(result, Err(DwallSettingsError::Cancelled)));
+        assert!(!zip_path.exists(), "the archive must be removed on cancel");
+        assert!(!temp_path.exists());
+        assert!(
+            !staging.join("solar.json").exists(),
+            "a cancelled extraction must not install files"
+        );
+    }
     // ── ScratchGuard ────────────────────────────────────────────────────────
 
     /// Dropping the future is what cancelling an invoke does; the scratch paths must

@@ -4,6 +4,8 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::fs as async_fs;
 use zip::ZipArchive;
@@ -36,17 +38,21 @@ const COPY_BUFFER_BYTES: usize = 64 * 1024;
 ///
 /// Runs on a blocking thread (deflate + file writes) and streams from the archive
 /// file instead of loading it into memory.
-pub async fn extract_zip(zip_path: &Path, target_dir: &Path) -> DwallSettingsResult<()> {
+pub async fn extract_zip(
+    zip_path: &Path,
+    target_dir: &Path,
+    cancel: Arc<AtomicBool>,
+) -> DwallSettingsResult<()> {
     let zip_path = zip_path.to_path_buf();
     let target_dir = target_dir.to_path_buf();
 
-    tauri::async_runtime::spawn_blocking(move || extract_zip_blocking(&zip_path, &target_dir))
-        .await
-        .map_err(|e| DwallSettingsError::Other(e.to_string()))?
-}
-
-fn extract_zip_blocking(zip_path: &Path, target_dir: &Path) -> DwallSettingsResult<()> {
-    extract_with_limit(zip_path, target_dir, MAX_EXTRACTED_BYTES)
+    tauri::async_runtime::spawn_blocking(move || {
+        extract_with_cancel(&zip_path, &target_dir, MAX_EXTRACTED_BYTES, &|| {
+            cancel.load(Ordering::Relaxed)
+        })
+    })
+    .await
+    .map_err(|e| DwallSettingsError::Other(e.to_string()))?
 }
 
 /// Extracts `zip_path` into `target_dir`, writing at most `max_bytes`.
@@ -56,11 +62,30 @@ fn extract_zip_blocking(zip_path: &Path, target_dir: &Path) -> DwallSettingsResu
 /// handing the archive to the crate's extractor — which copies each entry without a
 /// limit — let an archive that declares 1 KiB per entry and expands a thousandfold
 /// pass the check and fill the disk.
+#[cfg(test)]
 fn extract_with_limit(
     zip_path: &Path,
     target_dir: &Path,
     max_bytes: u64,
 ) -> DwallSettingsResult<()> {
+    extract_with_cancel(zip_path, target_dir, max_bytes, &|| false)
+}
+
+/// [`extract_with_limit`] with a cancellation flag.
+///
+/// `cancelled` is polled before every entry and before every copy chunk, so the cancel
+/// button stops a large entry in progress instead of waiting for the whole archive.
+fn extract_with_cancel(
+    zip_path: &Path,
+    target_dir: &Path,
+    max_bytes: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> DwallSettingsResult<()> {
+    if cancelled() {
+        info!("Archive extraction cancelled before any entry was written");
+        return Err(DwallSettingsError::Cancelled);
+    }
+
     let file = File::open(zip_path).map_err(|e| {
         error!(
             zip_path = %zip_path.display(),
@@ -111,6 +136,15 @@ fn extract_with_limit(
     let mut written = 0u64;
 
     for index in 0..zip.len() {
+        if cancelled() {
+            info!(
+                entries_done = index,
+                written_bytes = written,
+                "Archive extraction cancelled"
+            );
+            return Err(DwallSettingsError::Cancelled);
+        }
+
         let mut entry = zip.by_index(index)?;
 
         // The entry's own name is checked before it is resolved into a path: a name
@@ -189,7 +223,12 @@ fn extract_with_limit(
             e
         })?;
 
-        written += match copy_bounded(&mut entry, &mut out, max_bytes.saturating_sub(written)) {
+        written += match copy_bounded(
+            &mut entry,
+            &mut out,
+            max_bytes.saturating_sub(written),
+            cancelled,
+        ) {
             Ok(copied) => copied,
             Err(e) => {
                 // A refusal must not leave a truncated entry behind: the caller
@@ -255,11 +294,16 @@ fn copy_bounded(
     reader: &mut impl Read,
     writer: &mut impl Write,
     limit: u64,
+    cancelled: &dyn Fn() -> bool,
 ) -> DwallSettingsResult<u64> {
     let mut buffer = [0u8; COPY_BUFFER_BYTES];
     let mut written = 0u64;
 
     loop {
+        if cancelled() {
+            return Err(DwallSettingsError::Cancelled);
+        }
+
         let read = reader.read(&mut buffer)?;
         if read == 0 {
             return Ok(written);
@@ -357,6 +401,61 @@ mod tests {
         (target, dir)
     }
 
+    #[test]
+    fn extraction_is_cancelled_before_the_first_entry() {
+        let dir = scratch("cancel_first");
+        let zip_path = write_archive(&dir, &archive(&[("Theme/a.jpg", b"a")]));
+        let target = dir.join("out");
+
+        let error = extract_with_cancel(&zip_path, &target, MAX_EXTRACTED_BYTES, &|| true)
+            .expect_err("a cancelled extraction must not run");
+
+        assert!(matches!(error, DwallSettingsError::Cancelled));
+        assert!(!target.exists(), "a cancel must not create the target");
+    }
+
+    /// Cancelling while an entry is being copied must stop between chunks, not after
+    /// the whole entry, and must not leave the partially written file behind.
+    #[test]
+    fn a_cancel_mid_entry_stops_copying_and_removes_the_partial_file() {
+        let dir = scratch("cancel_mid");
+        let big = vec![b'x'; 512 * 1024];
+        let zip_path = write_archive(&dir, &archive(&[("Theme/big.bin", &big)]));
+        let target = dir.join("out");
+
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        let partial_bytes = std::sync::atomic::AtomicU64::new(0);
+        let cancelled = || {
+            let check = checks.fetch_add(1, Ordering::Relaxed);
+
+            // The cancel has to land inside `copy_bounded`, after the entry file exists
+            // and at least one chunk has been written; polling only at entry boundaries
+            // would let this single-entry archive finish.
+            if check == 3 {
+                partial_bytes.store(
+                    std::fs::metadata(target.join("big.bin"))
+                        .map(|meta| meta.len())
+                        .unwrap_or(0),
+                    Ordering::Relaxed,
+                );
+            }
+
+            check >= 3
+        };
+
+        let error = extract_with_cancel(&zip_path, &target, MAX_EXTRACTED_BYTES, &cancelled)
+            .expect_err("a cancelled extraction must not finish");
+
+        assert!(matches!(error, DwallSettingsError::Cancelled));
+        assert!(
+            partial_bytes.load(Ordering::Relaxed) > 0,
+            "the cancel must land after the entry was partially written"
+        );
+        assert!(
+            !target.join("big.bin").exists(),
+            "a cancelled entry must not leave a partial file behind"
+        );
+    }
     #[test]
     fn a_single_shared_root_directory_is_unwrapped() {
         let (target, _dir) = extract_ok(
@@ -575,7 +674,10 @@ mod tests {
     fn copying_stops_exactly_at_the_limit() {
         let mut source = Cursor::new(vec![b'x'; 10]);
         let mut sink = Vec::new();
-        assert_eq!(copy_bounded(&mut source, &mut sink, 10).unwrap(), 10);
+        assert_eq!(
+            copy_bounded(&mut source, &mut sink, 10, &|| false).unwrap(),
+            10
+        );
         assert_eq!(
             sink.len(),
             10,
@@ -587,7 +689,7 @@ mod tests {
         // the extraction rests on, independent of what the zip crate trusts.
         let mut source = Cursor::new(vec![b'x'; 11]);
         let mut sink = Vec::new();
-        let error = copy_bounded(&mut source, &mut sink, 10)
+        let error = copy_bounded(&mut source, &mut sink, 10, &|| false)
             .expect_err("eleven bytes may not fit through a ten byte limit")
             .to_string();
 
