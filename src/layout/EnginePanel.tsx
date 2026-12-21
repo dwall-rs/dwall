@@ -90,18 +90,18 @@ export function EnginePanel() {
                 : "bg-muted-foreground",
             )}
           />
-          <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium">
+          <span class="min-w-0 flex-1 truncate text-body font-medium">
             {engineStore.running
               ? t("app.engine.runningShort")
               : t("app.engine.stoppedShort")}
           </span>
-          <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+          <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-caption text-muted-foreground">
             {t(mode() === "random" ? "app.mode.random" : "app.mode.fixed")}
           </span>
         </div>
 
         <Show when={engineStore.running}>
-          <div class="mt-2.5 flex items-center gap-2 rounded-lg bg-muted/55 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+          <div class="mt-2.5 flex items-center gap-2 rounded-lg bg-muted/55 px-2.5 py-1.5 font-mono text-label text-muted-foreground">
             <Loading fallback={<span>—</span>}>
               <Show when={p()} fallback={<span>—</span>}>
                 {(pos) => (
@@ -137,7 +137,7 @@ export function EnginePanel() {
 
         <Show when={engineStore.lastError}>
           {(error) => (
-            <div class="mt-2.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-warning">
+            <div class="mt-2.5 flex items-start gap-1.5 text-label leading-relaxed text-warning">
               <TriangleAlert class="mt-0.5 size-3 shrink-0" />
               <p data-selectable class="line-clamp-3 min-w-0" title={error()}>
                 {error()}
@@ -150,7 +150,7 @@ export function EnginePanel() {
           <button
             type="button"
             onClick={() => void openLocationSettings()}
-            class="mt-2 inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+            class="mt-2 inline-flex cursor-pointer items-center gap-1 text-label font-medium text-primary hover:underline"
           >
             <MapPin class="size-3" />
             {t("app.engine.openLocationSettings")}

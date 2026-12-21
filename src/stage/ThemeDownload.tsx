@@ -54,7 +54,7 @@ export function ThemeDownload(props: Props) {
             style={{ width: width() }}
           />
         </div>
-        <span class="font-mono text-[11px] text-muted-foreground">
+        <span class="font-mono text-label text-muted-foreground">
           {downloadStore.percent === null
             ? t("stage.downloading")
             : `${t("stage.downloading")} ${downloadStore.percent}%`}
@@ -69,7 +69,7 @@ export function ThemeDownload(props: Props) {
         {(error) => (
           <p
             data-selectable
-            class="max-w-90 text-center font-mono text-[11px] leading-relaxed text-destructive"
+            class="max-w-90 text-center font-mono text-label leading-relaxed text-destructive"
           >
             {t("stage.downloadFailed")} {error()}
           </p>

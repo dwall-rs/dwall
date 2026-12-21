@@ -122,19 +122,19 @@ export function ThemesView() {
       </PageHeader>
 
       <Show when={fixed()}>
-        <div class="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-muted-foreground">
+        <div class="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-body-sm text-muted-foreground">
           <Monitor class="size-3.5 shrink-0 text-primary" />
           <span>{t("themes.choosingFor", { name: scopeName() })}</span>
           <span class="text-border-2">·</span>
-          <span class="font-mono text-[10.5px]">
+          <span class="font-mono text-label">
             {selectedTheme()?.name ?? "—"}
           </span>
         </div>
       </Show>
 
       <Show when={!fixed()}>
-        <div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[12px] border border-border bg-card/60 px-3.5 py-2.5 text-[11.5px] text-muted-foreground">
-          <span class="font-mono text-[11px] text-foreground">
+        <div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[12px] border border-border bg-card/60 px-3.5 py-2.5 text-body-sm text-muted-foreground">
+          <span class="font-mono text-label text-foreground">
             {t("themes.poolCount", {
               selected: randomStore.selected.length,
               excluded: Math.max(
@@ -172,7 +172,7 @@ export function ThemesView() {
             value={query()}
             onInput={(value) => setQuery(String(value))}
             placeholder={t("library.search")}
-            class="h-9 rounded-full border-border bg-card pl-8.5 text-[12px]"
+            class="h-9 rounded-full border-border bg-card pl-8.5 text-body-sm"
           />
         </div>
 
@@ -184,14 +184,14 @@ export function ThemesView() {
                 aria-pressed={filter() === item.value ? "true" : "false"}
                 onClick={() => setFilter(item.value)}
                 class={clsx(
-                  "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                   filter() === item.value
                     ? "bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08)]"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {item.label}
-                <span class="font-mono text-[9.5px] opacity-60">
+                <span class="font-mono text-caption opacity-60">
                   {item.count}
                 </span>
               </button>
@@ -199,7 +199,7 @@ export function ThemesView() {
           </For>
         </div>
 
-        <span class="ml-auto font-mono text-[10.5px] text-muted-foreground">
+        <span class="ml-auto font-mono text-label text-muted-foreground">
           {t("themes.count", { n: list().length })}
         </span>
       </div>
@@ -208,10 +208,10 @@ export function ThemesView() {
         <div class="mb-5 flex items-start gap-3 rounded-[12px] border border-destructive/40 bg-card p-4">
           <TriangleAlert class="mt-0.5 size-4 shrink-0 text-destructive" />
           <div class="min-w-0 flex-1">
-            <p class="text-[12.5px] font-medium">{t("library.loadFailed")}</p>
+            <p class="text-body font-medium">{t("library.loadFailed")}</p>
             <p
               data-selectable
-              class="mt-1 break-all font-mono text-[10.5px] text-muted-foreground"
+              class="mt-1 break-all font-mono text-label text-muted-foreground"
             >
               {catalogStore.error}
             </p>
@@ -232,7 +232,7 @@ export function ThemesView() {
           catalogStore.status === "idle" || catalogStore.status === "loading"
         }
       >
-        <p class="py-10 text-center text-[12px] text-muted-foreground">
+        <p class="py-10 text-center text-body-sm text-muted-foreground">
           {t("common.loading")}
         </p>
       </Show>
@@ -240,10 +240,10 @@ export function ThemesView() {
       <Show when={catalogStore.status === "ready" && all().length === 0}>
         <div class="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-center">
           <Images class="size-9 text-muted-foreground/40" />
-          <p class="font-display text-[16px] font-semibold">
+          <p class="font-display text-subhead font-semibold">
             {t("themes.emptyTitle")}
           </p>
-          <p class="max-w-[38ch] text-[12px] leading-relaxed text-muted-foreground">
+          <p class="max-w-[38ch] text-body-sm leading-relaxed text-muted-foreground">
             {t("themes.emptyDesc")}
           </p>
           <Button
@@ -265,7 +265,7 @@ export function ThemesView() {
       >
         <div class="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-center">
           <Search class="size-8 text-muted-foreground/40" />
-          <p class="text-[12.5px] text-muted-foreground">
+          <p class="text-body text-muted-foreground">
             {t("themes.noResults", { query: query().trim() })}
           </p>
           <Button
@@ -291,7 +291,7 @@ export function ThemesView() {
           where the user can confirm it without going back to the stage. */}
       <Show when={showFixedBar()}>
         <div class="sticky bottom-4 z-30 mt-6 flex flex-wrap items-center gap-3 rounded-[14px] border border-border bg-popover/95 px-3.5 py-2.5 shadow-[0_16px_40px_rgba(0,0,0,.18)] backdrop-blur-md">
-          <span class="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
+          <span class="flex min-w-0 items-center gap-2 text-body-sm text-muted-foreground">
             <span class="size-1.5 shrink-0 rounded-full bg-warning animate-bdot" />
             <span class="truncate">
               {t("themes.choosingFor", { name: scopeName() })}
@@ -333,7 +333,7 @@ export function ThemesView() {
 
       <Show when={!fixed() && randomDirty()}>
         <div class="sticky bottom-4 z-30 mt-6 flex flex-wrap items-center gap-3 rounded-[14px] border border-border bg-popover/95 px-3.5 py-2.5 shadow-[0_16px_40px_rgba(0,0,0,.18)] backdrop-blur-md">
-          <span class="flex items-center gap-2 text-[12px]">
+          <span class="flex items-center gap-2 text-body-sm">
             <span class="size-1.5 rounded-full bg-warning animate-bdot" />
             {t("themes.poolCount", {
               selected: randomStore.selected.length,

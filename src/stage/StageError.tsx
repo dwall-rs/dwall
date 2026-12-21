@@ -14,12 +14,12 @@ interface Props {
 export function StageError(props: Props) {
   return (
     <div class="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-[18px] border border-destructive/30 bg-destructive-dim px-6 text-center">
-      <p class="font-display text-[15px] font-semibold">
+      <p class="font-display text-subhead font-semibold">
         {t("common.operationFailed")}
       </p>
       <p
         data-selectable
-        class="max-w-[58ch] font-mono text-[11px] leading-relaxed text-destructive"
+        class="max-w-[58ch] font-mono text-label leading-relaxed text-destructive"
       >
         {props.message}
       </p>

@@ -401,10 +401,10 @@ export function EngineSection() {
         />
       </Show>
       <div class="border-b border-border px-[18px] py-4">
-        <div class="text-[14.5px] font-bold!">
+        <div class="text-subhead font-bold!">
           {t("settings.engine.onBattery")}
         </div>
-        <div class="mt-1 max-w-110 text-[12px] leading-relaxed text-muted-foreground">
+        <div class="mt-1 max-w-110 text-body-sm leading-relaxed text-muted-foreground">
           {t("settings.engine.onBatteryDesc")}
         </div>
       </div>
@@ -435,7 +435,7 @@ export function EngineSection() {
             <Show when={settingsStore.config?.battery_wallpaper}>
               <span
                 data-selectable
-                class="mt-1 block truncate font-mono text-[11px] text-foreground/70"
+                class="mt-1 block truncate font-mono text-label text-foreground/70"
               >
                 {settingsStore.config?.battery_wallpaper}
               </span>

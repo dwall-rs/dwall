@@ -32,7 +32,7 @@ export function UpdateCheck() {
           <div class="rounded-xl border border-primary/30 bg-primary/10 p-3">
             <div class="flex items-center gap-2">
               <Download class="size-3.5 shrink-0 text-primary" />
-              <span class="font-display text-[12.5px] font-bold text-primary">
+              <span class="font-display text-body font-bold text-primary">
                 {t("settings.about.available", {
                   version: updateStore.version ?? "",
                 })}
@@ -45,7 +45,7 @@ export function UpdateCheck() {
                   <DialogTrigger
                     variant="ghost"
                     size="xs"
-                    class="ml-auto h-auto shrink-0 px-1.5 py-0 text-[11px] font-normal text-primary hover:bg-primary/10"
+                    class="ml-auto h-auto shrink-0 px-1.5 py-0 text-label font-normal text-primary hover:bg-primary/10"
                   >
                     {t("settings.about.whatsNew")}
                   </DialogTrigger>
@@ -76,7 +76,7 @@ export function UpdateCheck() {
 
         <Match when={updateStore.status === "downloading"}>
           <div class="rounded-xl border border-border-2 bg-secondary p-3">
-            <div class="flex items-center gap-2 font-mono text-[11.5px] text-muted-foreground">
+            <div class="flex items-center gap-2 font-mono text-body-sm text-muted-foreground">
               <LoaderCircle class="size-3.5 shrink-0 animate-spin text-primary" />
               {t("settings.about.downloading")}
               {percent() != null && (
@@ -99,7 +99,7 @@ export function UpdateCheck() {
         </Match>
 
         <Match when={updateStore.status === "latest"}>
-          <div class="flex items-center gap-2 font-mono text-[11.5px] text-muted-foreground">
+          <div class="flex items-center gap-2 font-mono text-body-sm text-muted-foreground">
             <Check class="size-3.5 shrink-0 text-success" />
             {t("settings.about.upToDate")}
             <Button
@@ -114,7 +114,7 @@ export function UpdateCheck() {
         </Match>
 
         <Match when={updateStore.status === "ready"}>
-          <div class="flex items-center gap-2 font-mono text-[11.5px] text-muted-foreground">
+          <div class="flex items-center gap-2 font-mono text-body-sm text-muted-foreground">
             <Check class="size-3.5 shrink-0 text-success" />
             {t("settings.about.ready")}
             <Button
@@ -130,7 +130,7 @@ export function UpdateCheck() {
 
         <Match when={updateStore.status === "error"}>
           <div class="rounded-xl border border-destructive/30 bg-destructive/10 p-3">
-            <div class="flex items-center gap-2 font-mono text-[11.5px] text-destructive">
+            <div class="flex items-center gap-2 font-mono text-body-sm text-destructive">
               <TriangleAlert class="size-3.5 shrink-0" />
               {t("settings.about.failed")}
             </div>

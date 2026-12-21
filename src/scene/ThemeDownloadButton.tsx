@@ -64,7 +64,7 @@ export function ThemeDownloadButton(props: Props) {
         aria-label={t("stage.cancelDownload")}
         onClick={cancel}
         class={clsx(
-          "flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border bg-background/85 px-1.5 font-mono text-[10px] text-foreground shadow-[0_2px_8px_rgba(0,0,0,.24)] backdrop-blur-md transition-colors hover:bg-accent",
+          "flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border bg-background/85 px-1.5 font-mono text-caption text-foreground shadow-[0_2px_8px_rgba(0,0,0,.24)] backdrop-blur-md transition-colors hover:bg-accent",
           props.class,
         )}
       >

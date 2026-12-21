@@ -72,20 +72,20 @@ export function ThemePanel(props: Props) {
   return (
     <section class="rounded-[16px] border border-border bg-card p-4 shadow-[0_1px_2px_rgba(0,0,0,.04)]">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-[11px] font-semibold text-muted-foreground">
+        <h2 class="text-label font-semibold text-muted-foreground">
           {t("workspace.theme")}
         </h2>
-        <span class="flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
+        <span class="flex items-center gap-1 font-mono text-caption text-muted-foreground">
           <Monitor class="size-3" />
           {scopeName()}
         </span>
       </div>
 
-      <div class="mt-2.5 font-display text-[23px] font-semibold leading-tight tracking-[-0.02em]">
+      <div class="mt-2.5 font-display text-title font-semibold leading-tight tracking-[-0.02em]">
         {props.theme.name}
       </div>
 
-      <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px] text-muted-foreground">
+      <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-label text-muted-foreground">
         <span>{t("workspace.frameCount", { n: props.frameCount })}</span>
         <span class="text-border-2">·</span>
         <span>
@@ -95,7 +95,7 @@ export function ThemePanel(props: Props) {
 
       <div
         class={clsx(
-          "mt-3 flex items-center gap-1.5 text-[11.5px]",
+          "mt-3 flex items-center gap-1.5 text-body-sm",
           status().tone,
         )}
       >

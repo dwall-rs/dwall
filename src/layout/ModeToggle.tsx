@@ -44,7 +44,7 @@ export function ModeToggle() {
               title={t(item.hint)}
               onClick={() => setMode(item.value)}
               class={clsx(
-                "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-body font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                 active()
                   ? "bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08)]"
                   : "text-muted-foreground hover:text-foreground",

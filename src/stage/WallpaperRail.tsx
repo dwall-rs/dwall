@@ -35,10 +35,10 @@ export function WallpaperRail(props: Props) {
   return (
     <section aria-label={t("workspace.frames")} class="min-w-0">
       <div class="mb-2.5 flex items-baseline justify-between gap-3">
-        <h2 class="text-[12px] font-semibold text-foreground">
+        <h2 class="text-body-sm font-semibold text-foreground">
           {t("workspace.frames")}
         </h2>
-        <span class="font-mono text-[10.5px] text-muted-foreground">
+        <span class="font-mono text-label text-muted-foreground">
           {t("workspace.frameCount", { n: props.wallpapers.length })}
         </span>
       </div>
@@ -73,12 +73,12 @@ export function WallpaperRail(props: Props) {
                   index={wp.index}
                   class="transition-transform duration-300 group-hover:scale-[1.03]"
                 />
-                <span class="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/82 to-transparent px-1.5 pb-1 pt-3 font-mono text-[8.5px] text-white/85">
+                <span class="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/82 to-transparent px-1.5 pb-1 pt-3 font-mono text-caption text-white/85">
                   {formatAngle(wp.solar.altitude)}° ·{" "}
                   {formatAngle(wp.solar.azimuth)}°
                 </span>
                 <Show when={matched()}>
-                  <span class="absolute left-1 top-1 rounded-[3px] bg-warning px-1 py-px font-mono text-[7.5px] font-bold tracking-wide text-warning-foreground">
+                  <span class="absolute left-1 top-1 rounded-[3px] bg-warning px-1 py-px font-mono text-caption font-bold tracking-wide text-warning-foreground">
                     {t("stage.match")}
                   </span>
                 </Show>

@@ -62,13 +62,13 @@ export function SettingsSaveBar() {
             <Show
               when={!settingsStore.saveError}
               fallback={
-                <span class="flex items-center gap-1.5 text-[12px] text-destructive">
+                <span class="flex items-center gap-1.5 text-body-sm text-destructive">
                   <TriangleAlert class="size-3.5 shrink-0" />
                   {t("settings.saveFailed")}
                 </span>
               }
             >
-              <span class="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+              <span class="flex items-center gap-1.5 text-body-sm text-muted-foreground">
                 <span class="size-1.5 rounded-full bg-warning animate-bdot" />
                 {t("settings.unsaved")}
               </span>

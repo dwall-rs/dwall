@@ -49,10 +49,10 @@ export function AboutSection() {
             alt={t("settings.about.logoAlt")}
             class="size-8 drag-none"
           />
-          <div class="font-display text-[34px] font-semibold leading-none tracking-[-0.035em]">
+          <div class="font-display text-display font-semibold leading-none tracking-[-0.035em]">
             <Loading fallback={"…"}>{info()?.version ?? "…"}</Loading>
           </div>
-          <div class="font-mono text-[10.5px] text-muted-foreground">
+          <div class="font-mono text-label text-muted-foreground">
             {t("settings.about.tagline")}
           </div>
           <UpdateCheck />
@@ -109,8 +109,8 @@ function LinkRow(props: {
         {props.icon}
       </span>
       <span class="min-w-0 flex-1">
-        <span class="block text-[12.5px] font-semibold">{props.title}</span>
-        <span class="mt-0.5 block text-[10.5px] text-muted-foreground">
+        <span class="block text-body font-semibold">{props.title}</span>
+        <span class="mt-0.5 block text-label text-muted-foreground">
           {props.sub}
         </span>
       </span>

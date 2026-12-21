@@ -130,6 +130,12 @@ bun run build   # release: vite build + daemon release + tauri bundle
 - **SolidJS**, not React. Fine-grained reactivity (`createSignal`,
   `createStore`, `<Show>`, `<For>`) — no virtual DOM, no hooks.
 - **Tailwind v4** for styling; keep class names with the component.
+- **One type scale.** Eight steps defined as `--text-caption` … `--text-display` in
+  `src/styles/index.css` (10/11/12/13/15/17/22/34 px). Use `text-caption`,
+  `text-label`, `text-body-sm`, `text-body`, `text-subhead`, `text-heading`,
+  `text-title` or `text-display`; never add an arbitrary `text-[Npx]`. Nothing renders
+  below 10 px: the window runs at 125%/150% Windows scaling, where smaller text is
+  unreadable.
 - **TypeScript** is checked with `tsgo --noEmit`; **Biome** formats and lints
   (2-space indent, double quotes). Run `bun run check`.
 - **Path aliases**: `@/` and `~/` both resolve to `src/`.

@@ -82,10 +82,10 @@ export function Sidebar() {
           class="size-9 shrink-0 drag-none"
         />
         <div class="min-w-0">
-          <div class="font-display text-[17px] font-semibold leading-none tracking-[-0.02em]">
+          <div class="font-display text-heading font-semibold leading-none tracking-[-0.02em]">
             DWALL
           </div>
-          <div class="mt-1.5 truncate text-[10.5px] leading-none text-muted-foreground">
+          <div class="mt-1.5 truncate text-label leading-none text-muted-foreground">
             {t("app.tagline")}
           </div>
         </div>
@@ -101,7 +101,7 @@ export function Sidebar() {
                 aria-current={active() ? "page" : undefined}
                 onClick={() => setView(item.view)}
                 class={clsx(
-                  "group relative flex h-10 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13px] font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  "group relative flex h-10 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left text-body font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                   active()
                     ? "bg-sidebar-accent text-sidebar-foreground"
                     : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
@@ -122,7 +122,7 @@ export function Sidebar() {
                 <span class="min-w-0 flex-1 truncate">{t(item.label)}</span>
                 <Show when={item.badge?.()}>
                   {(badge) => (
-                    <span class="rounded-full bg-sidebar px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+                    <span class="rounded-full bg-sidebar px-1.5 py-0.5 font-mono text-caption leading-none text-muted-foreground">
                       {badge()}
                     </span>
                   )}
@@ -143,10 +143,10 @@ export function Sidebar() {
           <div class="flex h-10 items-center gap-2 rounded-[10px] px-2.5">
             <SunMoon class="size-4 shrink-0 text-muted-foreground" />
             <div class="min-w-0 flex-1">
-              <div class="text-[12.5px] leading-tight text-muted-foreground">
+              <div class="text-body leading-tight text-muted-foreground">
                 {t("app.appearance.title")}
               </div>
-              <div class="mt-0.5 truncate font-mono text-[9.5px] leading-tight text-muted-foreground/80">
+              <div class="mt-0.5 truncate font-mono text-caption leading-tight text-muted-foreground/80">
                 {appearanceLabel()}
               </div>
             </div>
