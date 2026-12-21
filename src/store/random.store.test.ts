@@ -123,6 +123,19 @@ describe("random store: keeping the pool across fixed mode", () => {
     expect(store.randomStore.applied).toBe(false);
   });
 
+  test("a random configuration without a pool forgets the stored copy", async () => {
+    rememberPool(["Alpha"]);
+    vi.resetModules();
+    const store = await import("./random.store");
+
+    store.syncFromConfig(
+      { wallpaper_mode: { mode: "random", pool: null } } as never,
+      ["Alpha", "Beta"],
+    );
+
+    expect(store.randomStore.selected).toEqual(["Alpha", "Beta"]);
+    expect(storage.get("random-pool")).toBeUndefined();
+  });
   test("a random configuration without a pool still means all themes", async () => {
     rememberPool(["Alpha"]);
     vi.resetModules();

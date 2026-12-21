@@ -3,7 +3,11 @@ import { createStore } from "solid-js";
 
 import type { Config } from "@/models/config";
 import { seedPool } from "@/models/pool";
-import { rememberedPool, rememberPool } from "./random-pool-memory";
+import {
+  clearRememberedPool,
+  rememberedPool,
+  rememberPool,
+} from "./random-pool-memory";
 import { applyWallpaperMode } from "./settings.store";
 
 interface RandomState {
@@ -31,8 +35,14 @@ const syncFromConfig = (config: Config | null, availableIds: string[]) => {
   // random configuration with `pool: null` still means all installed themes.
   const configured = mode?.mode === "random" ? mode.pool : rememberedPool();
 
-  if (mode?.mode === "random" && mode.pool && mode.pool.length > 0) {
-    rememberPool(mode.pool);
+  if (mode?.mode === "random") {
+    if (mode.pool && mode.pool.length > 0) {
+      rememberPool(mode.pool);
+    } else {
+      // `pool: null` means every installed theme; a pool remembered from an older
+      // configuration must not come back on the next fixed-mode load.
+      clearRememberedPool();
+    }
   }
 
   // Only themes whose frames are on disk can enter the pool; the library offers the

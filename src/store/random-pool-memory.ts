@@ -34,6 +34,14 @@ export const rememberedPool = (): string[] | null => {
   }
 };
 
+/** Forgets the remembered pool, for a configuration that explicitly means all themes. */
+export const clearRememberedPool = (): void => {
+  try {
+    storage()?.removeItem(KEY);
+  } catch {
+    // Nothing to do: without storage there is no remembered copy either.
+  }
+};
 /**
  * Remembers a pool that was saved (or loaded) in random mode.
  *

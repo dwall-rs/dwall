@@ -13,17 +13,33 @@ vi.stubGlobal("localStorage", {
   clear: () => storage.clear(),
 });
 
-import { rememberedPool, rememberPool } from "./random-pool-memory";
+import {
+  clearRememberedPool,
+  rememberedPool,
+  rememberPool,
+} from "./random-pool-memory";
 
 beforeEach(() => {
   storage.clear();
 });
 
 describe("random pool memory", () => {
-  test("a saved pool survives the module reload a window restart performs", () => {
-    rememberPool(["Alpha", "Beta"]);
+  test("a saved pool survives the module reload a window restart performs", async () => {
+    (await import("./random-pool-memory")).rememberPool(["Alpha", "Beta"]);
 
-    expect(rememberedPool()).toEqual(["Alpha", "Beta"]);
+    // A window restart starts from a fresh module instance; nothing may be cached in
+    // memory or the stored copy would be the only thing that matters.
+    vi.resetModules();
+    const reloaded = await import("./random-pool-memory");
+
+    expect(reloaded.rememberedPool()).toEqual(["Alpha", "Beta"]);
+  });
+
+  test("clearing forgets the stored pool", () => {
+    rememberPool(["Alpha"]);
+    clearRememberedPool();
+
+    expect(rememberedPool()).toBeNull();
   });
 
   /// The save path refuses an empty pool, so an empty value can only be a corrupt
