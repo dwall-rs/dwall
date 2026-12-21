@@ -19,7 +19,7 @@ export function SettingsGroup(props: Props) {
         <span class="grid size-7 shrink-0 place-items-center rounded-[9px] bg-accent text-accent-foreground">
           {props.icon}
         </span>
-        <h2 class="font-display text-[18px] font-semibold tracking-[-0.015em]">
+        <h2 class="font-display text-heading font-semibold tracking-[-0.015em]">
           {props.title}
         </h2>
       </div>

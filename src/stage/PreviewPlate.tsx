@@ -133,10 +133,10 @@ export function PreviewPlate(props: Props) {
         when={displayed()}
         fallback={
           <div class="flex h-full w-full flex-col items-center justify-center gap-2 bg-card text-center">
-            <span class="font-display text-[16px] font-semibold">
+            <span class="font-display text-subhead font-semibold">
               {props.themeName}
             </span>
-            <span class="text-[12px] text-muted-foreground">
+            <span class="text-body-sm text-muted-foreground">
               {t("stage.notInstalled")}
             </span>
           </div>
@@ -191,23 +191,23 @@ export function PreviewPlate(props: Props) {
             <div class="absolute left-4 right-4 top-4 flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
-                  <h2 class="truncate font-display text-[21px] font-semibold leading-tight text-white drop-shadow-sm">
+                  <h2 class="truncate font-display text-title font-semibold leading-tight text-white drop-shadow-sm">
                     {props.themeName}
                   </h2>
                   <Show when={wp().wallpaper.index === props.matchedIndex}>
-                    <span class="flex shrink-0 items-center gap-1 rounded-full border border-white/20 bg-black/35 px-2 py-0.5 font-mono text-[9px] text-white/90 backdrop-blur-md">
+                    <span class="flex shrink-0 items-center gap-1 rounded-full border border-white/20 bg-black/35 px-2 py-0.5 font-mono text-caption text-white/90 backdrop-blur-md">
                       <Sparkles class="size-3 text-solar" />
                       {t("stage.matched")}
                     </span>
                   </Show>
                 </div>
-                <div class="mt-1 truncate font-mono text-[10.5px] text-white/60">
+                <div class="mt-1 truncate font-mono text-label text-white/60">
                   {props.scopeName}
                 </div>
               </div>
 
               <div class="flex shrink-0 items-center gap-1.5">
-                <span class="rounded-full border border-white/15 bg-black/35 px-2.5 py-1 font-mono text-[10px] text-white/80 backdrop-blur-md">
+                <span class="rounded-full border border-white/15 bg-black/35 px-2.5 py-1 font-mono text-caption text-white/80 backdrop-blur-md">
                   {t("stage.altitude")}{" "}
                   {formatAngle(wp().wallpaper.solar.altitude)}° ·{" "}
                   {t("stage.azimuth")}{" "}
@@ -245,7 +245,7 @@ export function PreviewPlate(props: Props) {
 
             <div class="absolute inset-x-4 bottom-4 flex items-end justify-between gap-4">
               <div class="min-w-0">
-                <div class="font-mono text-[10.5px] text-white/65">
+                <div class="font-mono text-label text-white/65">
                   {t("workspace.frameOf", {
                     current: position() + 1,
                     total: props.wallpapers.length,
@@ -274,10 +274,10 @@ export function PreviewPlate(props: Props) {
           <div class="p-4">
             <div class="mb-3 flex items-center justify-between gap-3 pr-8">
               <div class="min-w-0">
-                <div class="truncate font-display text-[15px] font-semibold">
+                <div class="truncate font-display text-subhead font-semibold">
                   {props.themeName}
                 </div>
-                <div class="mt-0.5 font-mono text-[10.5px] text-white/55">
+                <div class="mt-0.5 font-mono text-label text-white/55">
                   {props.scopeName}
                   <Show when={props.wallpaper}>
                     {(wp) =>

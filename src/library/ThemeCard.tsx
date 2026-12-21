@@ -95,7 +95,7 @@ export function ThemeCard(props: Props) {
         </Show>
 
         <Show when={applied()}>
-          <span class="absolute left-2 top-2 rounded-full bg-black/45 px-2 py-0.5 font-mono text-[9px] text-white/85 backdrop-blur-md">
+          <span class="absolute left-2 top-2 rounded-full bg-black/45 px-2 py-0.5 font-mono text-caption text-white/85 backdrop-blur-md">
             {t("themes.applied")}
           </span>
         </Show>
@@ -109,12 +109,12 @@ export function ThemeCard(props: Props) {
 
       <div class="flex items-center justify-between gap-2 px-3 py-2.5">
         <div class="min-w-0">
-          <div class="truncate text-[12.5px] font-semibold leading-tight">
+          <div class="truncate text-body font-semibold leading-tight">
             {theme().name}
           </div>
           <div
             class={clsx(
-              "mt-0.5 truncate font-mono text-[9.5px]",
+              "mt-0.5 truncate font-mono text-caption",
               applied()
                 ? "text-success"
                 : needsDownload()

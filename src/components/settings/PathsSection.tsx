@@ -73,7 +73,7 @@ export function PathsSection() {
           <div class="flex justify-between gap-2">
             <div
               data-selectable
-              class="flex flex-1 items-center gap-2 overflow-hidden rounded-lg border border-border-2 bg-secondary px-3 py-2.25 font-mono text-[12px] text-muted-foreground"
+              class="flex flex-1 items-center gap-2 overflow-hidden rounded-lg border border-border-2 bg-secondary px-3 py-2.25 font-mono text-body-sm text-muted-foreground"
             >
               <Folder class="size-3.5 shrink-0 text-muted-foreground" />
               <span class="truncate">
@@ -163,7 +163,7 @@ export function PathsSection() {
                   value={settingsStore.config?.network as string}
                   onChange={(v) => patch({ network: v })}
                   placeholder="https://ghproxy.example/https://github.com/<owner>/<repo>"
-                  class="font-mono text-[12px]"
+                  class="font-mono text-body-sm"
                 />
                 <InputGroupAddon align="inline-end">
                   <InputGroupButton
@@ -195,7 +195,7 @@ export function PathsSection() {
                       value={socks().host}
                       onChange={(v) => patchSocks5({ host: v })}
                       placeholder="127.0.0.1"
-                      class="font-mono text-[12px]"
+                      class="font-mono text-body-sm"
                     />
                   </Field>
                   <Field>
@@ -210,7 +210,7 @@ export function PathsSection() {
                           port: normalizeInteger(v, 1, 65535, 1080),
                         })
                       }
-                      class="font-mono text-[12px]"
+                      class="font-mono text-body-sm"
                     />
                   </Field>
                 </FieldGroup>

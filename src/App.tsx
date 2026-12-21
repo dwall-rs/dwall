@@ -47,12 +47,12 @@ export default function App() {
         // Last-resort net: a render-time throw would otherwise leave a blank window.
         // The stage's resources guard their own error state; this catches the rest.
         <div class="flex h-screen flex-col items-center justify-center gap-4 p-8 text-center">
-          <p class="font-display text-[15px] font-semibold">
+          <p class="font-display text-subhead font-semibold">
             {t("common.operationFailed")}
           </p>
           <p
             data-selectable
-            class="max-w-150 font-mono text-[11.5px] text-muted-foreground"
+            class="max-w-150 font-mono text-body-sm text-muted-foreground"
           >
             {String(error())}
           </p>

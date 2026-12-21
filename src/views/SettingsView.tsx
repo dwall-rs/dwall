@@ -92,7 +92,7 @@ export function SettingsView() {
       <PageHeader title={t("settings.title")} subtitle={t("settings.subtitle")}>
         <span
           class={clsx(
-            "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-medium",
+            "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-label font-medium",
             failed()
               ? "border-destructive/35 bg-destructive-dim text-destructive"
               : dirty()
@@ -138,7 +138,7 @@ export function SettingsView() {
                   aria-current={isActive() ? "true" : undefined}
                   onClick={() => jump(section.id)}
                   class={clsx(
-                    "group flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-[9px] px-2.5 text-left text-[12px] font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                    "group flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-[9px] px-2.5 text-left text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                     isActive()
                       ? "bg-card text-foreground shadow-[inset_0_0_0_1px_var(--border)]"
                       : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
@@ -163,12 +163,12 @@ export function SettingsView() {
               <div class="flex items-start gap-2.5">
                 <TriangleAlert class="mt-0.5 size-4 shrink-0 text-destructive" />
                 <div class="min-w-0 flex-1">
-                  <p class="text-[13px] font-semibold">
+                  <p class="text-body font-semibold">
                     {t("settings.loadFailed")}
                   </p>
                   <p
                     data-selectable
-                    class="mt-1 break-all font-mono text-[10.5px] leading-relaxed text-muted-foreground"
+                    class="mt-1 break-all font-mono text-label leading-relaxed text-muted-foreground"
                   >
                     {settingsStore.error}
                   </p>
@@ -186,7 +186,7 @@ export function SettingsView() {
           </Show>
 
           <Show when={!ready() && !failed()}>
-            <p class="mb-8 text-[12px] text-muted-foreground">
+            <p class="mb-8 text-body-sm text-muted-foreground">
               {t("common.loading")}
             </p>
           </Show>

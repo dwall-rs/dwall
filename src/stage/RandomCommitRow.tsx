@@ -18,7 +18,7 @@ export function RandomCommitRow() {
       <section class="rounded-[16px] border border-warning/25 bg-warning-dim p-3.5">
         <div class="flex items-start gap-2">
           <span class="mt-1 size-1.5 shrink-0 rounded-full bg-warning animate-bdot" />
-          <p class="text-[11px] leading-relaxed text-warning">
+          <p class="text-label leading-relaxed text-warning">
             {t("scope.randomDirty", {
               n: randomStore.selected.length,
               excluded: Math.max(

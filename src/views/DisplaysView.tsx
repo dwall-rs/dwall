@@ -57,12 +57,12 @@ export function DisplaysView() {
           <div class="flex items-start gap-3">
             <MonitorOff class="mt-0.5 size-4.5 shrink-0 text-destructive" />
             <div class="min-w-0 flex-1">
-              <p class="text-[13px] font-semibold">
+              <p class="text-body font-semibold">
                 {t("common.operationFailed")}
               </p>
               <p
                 data-selectable
-                class="mt-1 font-mono text-[11px] leading-relaxed text-destructive"
+                class="mt-1 font-mono text-label leading-relaxed text-destructive"
               >
                 {catalogStore.error}
               </p>
@@ -80,7 +80,7 @@ export function DisplaysView() {
       </Show>
 
       <Show when={modeStore.mode === "random"}>
-        <div class="mb-5 rounded-[12px] border border-border bg-card/60 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-muted-foreground">
+        <div class="mb-5 rounded-[12px] border border-border bg-card/60 px-3.5 py-2.5 text-body-sm leading-relaxed text-muted-foreground">
           {t("displays.randomNote")}
         </div>
       </Show>
@@ -97,16 +97,14 @@ export function DisplaysView() {
           </div>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2">
-              <h2 class="text-[13.5px] font-semibold">
-                {t("displays.unified")}
-              </h2>
+              <h2 class="text-body font-semibold">{t("displays.unified")}</h2>
               <Show when={isApplied("all")}>
-                <span class="rounded-full bg-success-dim px-2 py-0.5 font-mono text-[9px] text-success">
+                <span class="rounded-full bg-success-dim px-2 py-0.5 font-mono text-caption text-success">
                   {t("displays.applied")}
                 </span>
               </Show>
             </div>
-            <p class="mt-1 max-w-[72ch] text-[11.5px] leading-relaxed text-muted-foreground">
+            <p class="mt-1 max-w-[72ch] text-body-sm leading-relaxed text-muted-foreground">
               {t("displays.unifiedDesc")}
             </p>
           </div>
@@ -130,8 +128,8 @@ export function DisplaysView() {
             />
           </div>
           <div class="min-w-0 flex-1">
-            <div class="text-[12px] font-medium">{unifiedTheme().name}</div>
-            <div class="mt-0.5 font-mono text-[9.5px] text-muted-foreground">
+            <div class="text-body-sm font-medium">{unifiedTheme().name}</div>
+            <div class="mt-0.5 font-mono text-caption text-muted-foreground">
               {isApplied("all")
                 ? t("displays.applied")
                 : isConfiguredTheme("all")
@@ -178,8 +176,8 @@ export function DisplaysView() {
           hidden: catalogStore.status === "error",
         })}
       >
-        <h2 class="text-[12px] font-semibold">{t("displays.individual")}</h2>
-        <span class="font-mono text-[10px] text-muted-foreground">
+        <h2 class="text-body-sm font-semibold">{t("displays.individual")}</h2>
+        <span class="font-mono text-caption text-muted-foreground">
           {t("displays.monitorCount", { n: monitors().length })}
         </span>
       </div>
@@ -194,10 +192,10 @@ export function DisplaysView() {
             )}
           >
             <MonitorOff class="size-8 text-muted-foreground/40" />
-            <p class="font-display text-[15px] font-semibold">
+            <p class="font-display text-subhead font-semibold">
               {t("displays.noMonitors")}
             </p>
-            <p class="max-w-[38ch] text-[11.5px] text-muted-foreground">
+            <p class="max-w-[38ch] text-body-sm text-muted-foreground">
               {t("displays.noMonitorsDesc")}
             </p>
           </div>
@@ -234,7 +232,7 @@ export function DisplaysView() {
                       }
                     />
                     <div class="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/75 to-transparent px-3 pb-2 pt-8">
-                      <div class="font-display text-[14px] font-semibold text-white">
+                      <div class="font-display text-subhead font-semibold text-white">
                         {monitor.name}
                       </div>
                     </div>
@@ -242,15 +240,15 @@ export function DisplaysView() {
 
                   <div class="flex flex-wrap items-center gap-3 px-3.5 py-3">
                     <div class="min-w-0 flex-1">
-                      <div class="font-mono text-[9.5px] text-muted-foreground">
+                      <div class="font-mono text-caption text-muted-foreground">
                         {t("displays.currentTheme")}
                       </div>
-                      <div class="mt-0.5 truncate text-[12.5px] font-medium">
+                      <div class="mt-0.5 truncate text-body font-medium">
                         {theme().name}
                       </div>
                       <div
                         class={clsx(
-                          "mt-1 font-mono text-[9.5px]",
+                          "mt-1 font-mono text-caption",
                           applied() ? "text-success" : "text-muted-foreground",
                         )}
                       >
@@ -298,7 +296,7 @@ export function DisplaysView() {
       </Show>
 
       <Show when={catalogStore.status === "loading"}>
-        <p class="mt-6 text-center text-[12px] text-muted-foreground">
+        <p class="mt-6 text-center text-body-sm text-muted-foreground">
           {t("common.loading")}
         </p>
       </Show>

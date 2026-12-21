@@ -35,13 +35,13 @@ function Spans(props: { text: string }): JSX.Element {
 
 export function ReleaseNotes(props: { markdown: string }) {
   return (
-    <div class="flex flex-col gap-2.5 text-[12.5px] leading-relaxed text-muted-foreground">
+    <div class="flex flex-col gap-2.5 text-body leading-relaxed text-muted-foreground">
       <For each={parseReleaseNotes(props.markdown)}>
         {(block) => (
           <Switch>
             <Match when={asHeading(block)}>
               {(heading) => (
-                <h3 class="font-display text-[13px] font-bold text-foreground">
+                <h3 class="font-display text-body font-bold text-foreground">
                   {heading().text}
                 </h3>
               )}

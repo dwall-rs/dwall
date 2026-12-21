@@ -194,7 +194,7 @@ export function SunPathPanel(props: Props) {
 
       <div class="relative flex items-start justify-between gap-3">
         <div class="min-w-0">
-          <div class="flex items-baseline gap-1.5 text-[10.5px] font-medium tracking-[0.02em] text-white/45">
+          <div class="flex items-baseline gap-1.5 text-label font-medium tracking-[0.02em] text-white/45">
             <span>{t("stage.sunPath")}</span>
             {/* Which position the arc describes. It is the only thing on screen that
                 can tell a wrong location from a wrong calculation: these numbers come
@@ -203,7 +203,7 @@ export function SunPathPanel(props: Props) {
                 skipped — the user typed those and reads them in the settings group. */}
             <Show when={source()?.automatic}>
               <span
-                class="font-mono text-[9px] text-white/25"
+                class="font-mono text-caption text-white/25"
                 title={`${t("stage.location")} ${source()!.latitude.toFixed(4)}, ${source()!.longitude.toFixed(4)}`}
               >
                 {source()!.latitude.toFixed(2)},{" "}
@@ -212,21 +212,21 @@ export function SunPathPanel(props: Props) {
             </Show>
           </div>
           <div class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono">
-            <span class="text-[22px] leading-none text-white">
+            <span class="text-title leading-none text-white">
               {formatAngle(props.current.altitude)}°
             </span>
-            <span class="text-[10px] text-white/45">
+            <span class="text-caption text-white/45">
               {t("app.engine.altitude")}
             </span>
-            <span class="text-[22px] leading-none text-white">
+            <span class="text-title leading-none text-white">
               {formatAngle(props.current.azimuth)}°
             </span>
-            <span class="text-[10px] text-white/45">
+            <span class="text-caption text-white/45">
               {t("app.engine.azimuth")}
             </span>
           </div>
         </div>
-        <span class="flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2 py-1 font-mono text-[9.5px] text-white/65">
+        <span class="flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2 py-1 font-mono text-caption text-white/65">
           <span
             class={clsx(
               "size-1.5 rounded-full",
@@ -381,13 +381,13 @@ export function SunPathPanel(props: Props) {
         </div>
 
         <span
-          class="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-[#0b121b]/80 px-1.5 py-0.5 font-mono text-[8.5px] text-white/40"
+          class="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-[#0b121b]/80 px-1.5 py-0.5 font-mono text-caption text-white/40"
           style={{ top: `${hor()}%` }}
         >
           {t("stage.horizon")}
         </span>
         <span
-          class="absolute -left-0.5 -translate-y-1/2 font-mono text-[8.5px] text-white/35"
+          class="absolute -left-0.5 -translate-y-1/2 font-mono text-caption text-white/35"
           style={{ top: `${Y_BOT}%` }}
         >
           {(Math.round(domain().lo) || 0).toFixed(0)}°
@@ -402,7 +402,7 @@ export function SunPathPanel(props: Props) {
         >
           {(mark) => (
             <span
-              class="absolute bottom-0 -translate-x-1/2 font-mono text-[9px] text-white/35"
+              class="absolute bottom-0 -translate-x-1/2 font-mono text-caption text-white/35"
               style={{ left: `${xForAzimuth(mark.az)}%` }}
             >
               {mark.label}
@@ -412,7 +412,7 @@ export function SunPathPanel(props: Props) {
       </div>
 
       <Show when={hoverSun()}>
-        <span class="pointer-events-none absolute right-3 top-3 rounded-md border border-white/10 bg-[#111b27]/95 px-2 py-1 font-mono text-[10px] text-white/80 shadow-lg backdrop-blur">
+        <span class="pointer-events-none absolute right-3 top-3 rounded-md border border-white/10 bg-[#111b27]/95 px-2 py-1 font-mono text-caption text-white/80 shadow-lg backdrop-blur">
           {props.current.altitude < 0 ? "☾" : "☀"}{" "}
           {props.current.altitude.toFixed(1)}° ·{" "}
           {props.current.azimuth.toFixed(1)}°

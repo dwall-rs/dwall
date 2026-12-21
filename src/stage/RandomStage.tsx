@@ -33,10 +33,10 @@ function NoThemeCard() {
   return (
     <div class="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-[18px] border border-dashed border-border-2 bg-card/50 text-center">
       <CalendarDays class="size-8 text-muted-foreground/50" />
-      <div class="font-display text-[16px] font-semibold">
+      <div class="font-display text-subhead font-semibold">
         {t("workspace.noThemeYet")}
       </div>
-      <p class="max-w-[42ch] px-4 text-[12px] leading-relaxed text-muted-foreground">
+      <p class="max-w-[42ch] px-4 text-body-sm leading-relaxed text-muted-foreground">
         {t("workspace.noThemeDesc")}
       </p>
       <Button size="sm" onClick={() => setView("themes")}>
@@ -233,13 +233,13 @@ export function RandomStage() {
 
         <section class="min-w-0">
           <div class="mb-2.5 flex items-baseline justify-between gap-3">
-            <h2 class="text-[12px] font-semibold text-foreground">
+            <h2 class="text-body-sm font-semibold text-foreground">
               {t("workspace.poolPreview")}
             </h2>
             <button
               type="button"
               onClick={() => setView("themes")}
-              class="cursor-pointer text-[11px] font-medium text-primary hover:underline"
+              class="cursor-pointer text-label font-medium text-primary hover:underline"
             >
               {t("workspace.editPool")}
             </button>
@@ -251,7 +251,7 @@ export function RandomStage() {
               <button
                 type="button"
                 onClick={() => setView("themes")}
-                class="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-dashed border-border-2 px-4 py-8 text-[12px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                class="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-dashed border-border-2 px-4 py-8 text-body-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
               >
                 <Plus class="size-4" />
                 {t("themes.addToPool")}
@@ -266,7 +266,7 @@ export function RandomStage() {
                       themeId={item.id}
                       class="transition-transform duration-300 group-hover:scale-[1.03]"
                     />
-                    <div class="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 to-transparent px-2 pb-1.5 pt-5 text-[10.5px] font-medium text-white">
+                    <div class="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 to-transparent px-2 pb-1.5 pt-5 text-label font-medium text-white">
                       {item.name}
                     </div>
                   </div>
@@ -280,32 +280,32 @@ export function RandomStage() {
       <aside class="flex min-w-0 flex-col gap-4">
         <section class="rounded-[16px] border border-border bg-card p-4">
           <div class="flex items-center justify-between gap-2">
-            <h2 class="text-[11px] font-semibold text-muted-foreground">
+            <h2 class="text-label font-semibold text-muted-foreground">
               {t("workspace.pool")}
             </h2>
-            <span class="rounded-full bg-accent px-2 py-0.5 font-mono text-[9.5px] text-accent-foreground">
+            <span class="rounded-full bg-accent px-2 py-0.5 font-mono text-caption text-accent-foreground">
               {t("stage.stats.periodValue")}
             </span>
           </div>
 
           <div class="mt-2 flex items-baseline gap-2">
-            <span class="font-display text-[38px] font-semibold leading-none tracking-[-0.03em] text-warning">
+            <span class="font-display text-display font-semibold leading-none tracking-[-0.03em] text-warning">
               {randomStore.selected.length}
             </span>
-            <span class="font-mono text-[11px] text-muted-foreground">
+            <span class="font-mono text-label text-muted-foreground">
               / {total()}
             </span>
           </div>
-          <p class="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+          <p class="mt-1.5 text-label leading-relaxed text-muted-foreground">
             {t("themes.poolSubtitle")}
           </p>
 
           <div class="mt-3 flex items-center justify-between border-t border-border pt-3">
             <div class="min-w-0">
-              <div class="font-mono text-[9.5px] text-muted-foreground">
+              <div class="font-mono text-caption text-muted-foreground">
                 {t("workspace.today")}
               </div>
-              <div class="mt-1 truncate text-[12px] font-medium">
+              <div class="mt-1 truncate text-body-sm font-medium">
                 {todayName() ?? t("workspace.noThemeYet")}
               </div>
             </div>
@@ -318,7 +318,7 @@ export function RandomStage() {
           </div>
 
           <Show when={randomStore.selected.length === 0}>
-            <p class="mt-2.5 text-[10.5px] leading-relaxed text-warning">
+            <p class="mt-2.5 text-label leading-relaxed text-warning">
               {t("scope.randomEmpty")}
             </p>
           </Show>

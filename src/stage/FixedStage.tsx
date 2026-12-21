@@ -185,10 +185,10 @@ export function FixedStage() {
             <Show when={theme().needsDownload && !installed()}>
               <div class="flex items-center justify-between gap-4 rounded-[14px] border border-border bg-card px-4 py-3">
                 <div class="min-w-0">
-                  <div class="text-[12.5px] font-medium">
+                  <div class="text-body font-medium">
                     {t("stage.notInstalled")}
                   </div>
-                  <div class="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
+                  <div class="mt-0.5 font-mono text-label text-muted-foreground">
                     {theme().name}
                   </div>
                 </div>

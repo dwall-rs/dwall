@@ -21,6 +21,19 @@
         Consolas, "Liberation Mono", "Noto Sans SC", "Noto Sans TC",
         "Noto Sans JP", "Noto Sans KR", monospace;
 
+    /* Type scale: eight steps instead of the 24 ad-hoc `text-[Npx]` values the UI had
+       grown. Captions start at 10px — 7.5–9.5px text is unreadable at the 125%/150%
+       Windows scaling the app runs at. Do not add arbitrary pixel sizes to components;
+       pick the nearest step. */
+    --text-caption: 10px;
+    --text-label: 11px;
+    --text-body-sm: 12px;
+    --text-body: 13px;
+    --text-subhead: 15px;
+    --text-heading: 17px;
+    --text-title: 22px;
+    --text-display: 34px;
+
     --animate-accordion-down: accordion-down
         var(--tw-animation-duration, var(--tw-duration, 0.2s))
         var(--tw-ease, ease-out) var(--tw-animation-delay, 0s)

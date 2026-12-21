@@ -30,7 +30,7 @@ export function SettingsRow(props: Props) {
       )}
     >
       <FieldContent class="gap-1">
-        <FieldTitle class="flex items-center gap-1.5 text-[13.5px] font-semibold">
+        <FieldTitle class="flex items-center gap-1.5 text-body font-semibold">
           {props.label}
           <Check
             class={clsx(
@@ -40,7 +40,7 @@ export function SettingsRow(props: Props) {
           />
         </FieldTitle>
         <Show when={props.desc}>
-          <FieldDescription class="max-w-[62ch] text-[11.5px] leading-relaxed">
+          <FieldDescription class="max-w-[62ch] text-body-sm leading-relaxed">
             {props.desc}
           </FieldDescription>
         </Show>
