@@ -208,24 +208,18 @@ pub async fn find_files_in_dir(dir: &Path, extension: &str) -> std::io::Result<V
 
 #[derive(Debug, thiserror::Error)]
 pub enum DirectoryMoveError {
-    #[error("destination directory already exists")]
-    DestinationExists,
+    /// The destination exists and already holds something.
+    ///
+    /// The folder picker only returns directories that exist, so refusing every existing
+    /// destination made every move fail. An empty directory is a fine destination and is
+    /// removed just before the staged tree is renamed into place; a populated one would
+    /// have to be merged, which cannot be undone if the move is interrupted.
+    #[error("destination directory is not empty")]
+    DestinationNotEmpty,
     #[error("copy failed: {0}")]
     CopyFailed(std::io::Error),
     #[error("remove failed: {0}")]
     RemoveFailed(std::io::Error),
-}
-
-impl From<DirectoryMoveError> for DwallSettingsResult<()> {
-    fn from(err: DirectoryMoveError) -> Self {
-        match err {
-            DirectoryMoveError::DestinationExists => {
-                Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into())
-            }
-            DirectoryMoveError::CopyFailed(io_err) => Err(io_err.into()),
-            DirectoryMoveError::RemoveFailed(io_err) => Err(io_err.into()),
-        }
-    }
 }
 
 async fn copy_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
@@ -248,9 +242,18 @@ async fn copy_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether a directory holds anything (a path that cannot be listed counts as non-empty,
+/// so the caller refuses rather than deletes it).
+fn destination_is_non_empty(path: &Path) -> bool {
+    std::fs::read_dir(path)
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(true)
+}
+
 fn validate_directory_move(source: &Path, destination: &Path) -> Result<(), DirectoryMoveError> {
-    if destination.exists() {
-        return Err(DirectoryMoveError::DestinationExists);
+    // Picking the directory that is already configured is not a move.
+    if same_directory(source, destination) {
+        return Ok(());
     }
 
     // Moving a directory into itself would copy forever and then delete the copy.
@@ -259,6 +262,19 @@ fn validate_directory_move(source: &Path, destination: &Path) -> Result<(), Dire
             std::io::ErrorKind::InvalidInput,
             "Destination is inside the source directory",
         )));
+    }
+
+    if destination.exists() {
+        if !destination.is_dir() {
+            return Err(DirectoryMoveError::CopyFailed(std::io::Error::new(
+                std::io::ErrorKind::NotADirectory,
+                "Destination is not a directory",
+            )));
+        }
+
+        if destination_is_non_empty(destination) {
+            return Err(DirectoryMoveError::DestinationNotEmpty);
+        }
     }
 
     if !source.exists() {
@@ -303,6 +319,19 @@ fn comparable_components(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Whether both paths name the same directory, including through a junction or an 8.3
+/// alias: the picker can return the current directory spelled differently.
+fn same_directory(a: &Path, b: &Path) -> bool {
+    if comparable_components(a) == comparable_components(b) {
+        return true;
+    }
+
+    match (resolved_form(a), resolved_form(b)) {
+        (Some(a), Some(b)) => comparable_components(&a) == comparable_components(&b),
+        _ => false,
+    }
+}
+
 /// The path with its longest existing prefix resolved, or `None` when even that
 /// fails (a missing drive, an unreadable parent).
 ///
@@ -344,6 +373,10 @@ async fn perform_directory_move(
     source: &Path,
     destination: &Path,
 ) -> Result<(), DirectoryMoveError> {
+    if same_directory(source, destination) {
+        return Ok(());
+    }
+
     if !source.exists() {
         return Ok(());
     }
@@ -358,9 +391,24 @@ async fn perform_directory_move(
 
     // Copy beside the destination and rename it into place: a copy that fails halfway
     // leaves the destination untouched, so the move can be retried instead of failing
-    // on a half-written tree that `DestinationExists` then refuses forever.
+    // on a half-written tree that the exists check then refuses forever.
     if let Err(err) = copy_dir(source, &staging).await {
         let _ = fs::remove_dir_all(&staging).await;
+        return Err(DirectoryMoveError::CopyFailed(err));
+    }
+
+    // Validation left the destination absent or empty; the rename needs the name free.
+    if destination.exists()
+        && let Err(err) = fs::remove_dir(destination).await
+    {
+        let _ = fs::remove_dir_all(&staging).await;
+
+        // Something may have filled the directory between validation and this point;
+        // report the same condition instead of a raw OS error.
+        if destination_is_non_empty(destination) {
+            return Err(DirectoryMoveError::DestinationNotEmpty);
+        }
+
         return Err(DirectoryMoveError::CopyFailed(err));
     }
 
@@ -704,7 +752,7 @@ mod tests {
     }
 
     /// A move that died between the copy and the rename used to leave the destination
-    /// half written, and the next attempt refused it with `DestinationExists`.
+    /// half written, and the next attempt refused it as an existing destination.
     #[tokio::test]
     async fn a_leftover_staging_directory_does_not_block_the_next_move() {
         let (root, source) = scratch_tree("move_stale");
@@ -727,16 +775,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn move_directory_refuses_an_existing_destination_and_keeps_the_source() {
+    async fn move_directory_refuses_a_non_empty_destination_and_keeps_the_source() {
         let (root, source) = scratch_tree("move_taken");
         let destination = root.join("destination");
         std::fs::create_dir_all(&destination).unwrap();
+        std::fs::write(destination.join("occupied.txt"), b"x").unwrap();
 
         assert!(matches!(
             move_directory(source.clone(), destination.clone()).await,
-            Err(DirectoryMoveError::DestinationExists)
+            Err(DirectoryMoveError::DestinationNotEmpty)
         ));
         assert!(source.exists(), "the source must survive a refused move");
+        assert_eq!(
+            std::fs::read(destination.join("occupied.txt")).unwrap(),
+            b"x",
+            "the occupied destination must be left alone"
+        );
     }
 
     #[tokio::test]
@@ -748,6 +802,77 @@ mod tests {
             .unwrap();
 
         assert!(!root.join("destination").exists());
+    }
+
+    /// The folder picker only returns directories that exist, so an empty one is the
+    /// normal destination of a move; refusing it made every directory change fail.
+    #[tokio::test]
+    async fn move_directory_moves_into_an_existing_empty_directory() {
+        let (root, source) = scratch_tree("move_empty_destination");
+        let destination = root.join("destination");
+        std::fs::create_dir_all(&destination).unwrap();
+
+        move_directory(source.clone(), destination.clone())
+            .await
+            .unwrap();
+
+        assert!(!source.exists(), "the source should be gone");
+        assert_eq!(std::fs::read(destination.join("a.txt")).unwrap(), b"a");
+        assert!(!staging_directory(&destination).exists());
+    }
+
+    #[tokio::test]
+    async fn move_directory_to_the_same_path_is_a_no_op() {
+        let (root, source) = scratch_tree("move_same");
+
+        move_directory(source.clone(), source.clone())
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read(source.join("a.txt")).unwrap(), b"a");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn validate_directory_move_refuses_a_file_destination() {
+        let dir = std::env::temp_dir().join("dwall_move_file_destination");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source");
+        let destination = dir.join("destination.txt");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(&destination, b"not a directory").unwrap();
+
+        let error = validate_directory_move(&source, &destination).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                DirectoryMoveError::CopyFailed(io) if io.kind() == std::io::ErrorKind::NotADirectory
+            ),
+            "a file destination must be reported as not a directory, got {error}"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn validate_directory_move_accepts_an_empty_destination() {
+        let source = std::env::temp_dir().join("dwall_move_validate_source");
+        let destination = std::env::temp_dir().join("dwall_move_validate_destination");
+        let _ = std::fs::remove_dir_all(&source);
+        let _ = std::fs::remove_dir_all(&destination);
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&destination).unwrap();
+
+        assert!(validate_directory_move(&source, &destination).is_ok());
+
+        std::fs::write(destination.join("occupied.txt"), b"x").unwrap();
+        assert!(matches!(
+            validate_directory_move(&source, &destination),
+            Err(DirectoryMoveError::DestinationNotEmpty)
+        ));
+
+        let _ = std::fs::remove_dir_all(source);
+        let _ = std::fs::remove_dir_all(destination);
     }
 
     // ── find_files_in_dir ───────────────────────────────────────────────────
