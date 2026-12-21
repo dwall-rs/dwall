@@ -895,8 +895,9 @@ azimuth = 20.0
         );
     }
 
-    /// A cancel that lands while the archive is being extracted must stop the move,
-    /// remove the intermediate archive, and keep the staging directory empty.
+    /// A cancel that arrives before the extraction starts must stop the move,
+    /// remove the intermediate archive, and keep the staging directory empty. (A cancel
+    /// that lands mid-extraction is covered by the extractor's own test.)
     #[test]
     fn a_cancelled_extraction_removes_the_archive() {
         let root = scratch_themes_directory("stage_cancelled");

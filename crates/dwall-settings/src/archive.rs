@@ -424,12 +424,33 @@ mod tests {
         let target = dir.join("out");
 
         let checks = std::sync::atomic::AtomicUsize::new(0);
-        let cancelled = || checks.fetch_add(1, Ordering::Relaxed) >= 3;
+        let partial_bytes = std::sync::atomic::AtomicU64::new(0);
+        let cancelled = || {
+            let check = checks.fetch_add(1, Ordering::Relaxed);
+
+            // The cancel has to land inside `copy_bounded`, after the entry file exists
+            // and at least one chunk has been written; polling only at entry boundaries
+            // would let this single-entry archive finish.
+            if check == 3 {
+                partial_bytes.store(
+                    std::fs::metadata(target.join("big.bin"))
+                        .map(|meta| meta.len())
+                        .unwrap_or(0),
+                    Ordering::Relaxed,
+                );
+            }
+
+            check >= 3
+        };
 
         let error = extract_with_cancel(&zip_path, &target, MAX_EXTRACTED_BYTES, &cancelled)
             .expect_err("a cancelled extraction must not finish");
 
         assert!(matches!(error, DwallSettingsError::Cancelled));
+        assert!(
+            partial_bytes.load(Ordering::Relaxed) > 0,
+            "the cancel must land after the entry was partially written"
+        );
         assert!(
             !target.join("big.bin").exists(),
             "a cancelled entry must not leave a partial file behind"
