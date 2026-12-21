@@ -222,18 +222,6 @@ pub enum DirectoryMoveError {
     RemoveFailed(std::io::Error),
 }
 
-impl From<DirectoryMoveError> for DwallSettingsResult<()> {
-    fn from(err: DirectoryMoveError) -> Self {
-        match err {
-            DirectoryMoveError::DestinationNotEmpty => {
-                Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into())
-            }
-            DirectoryMoveError::CopyFailed(io_err) => Err(io_err.into()),
-            DirectoryMoveError::RemoveFailed(io_err) => Err(io_err.into()),
-        }
-    }
-}
-
 async fn copy_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
     create_dir_if_missing(dest).await?;
 
@@ -254,9 +242,17 @@ async fn copy_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether a directory holds anything (a path that cannot be listed counts as non-empty,
+/// so the caller refuses rather than deletes it).
+fn destination_is_non_empty(path: &Path) -> bool {
+    std::fs::read_dir(path)
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(true)
+}
+
 fn validate_directory_move(source: &Path, destination: &Path) -> Result<(), DirectoryMoveError> {
     // Picking the directory that is already configured is not a move.
-    if comparable_components(source) == comparable_components(destination) {
+    if same_directory(source, destination) {
         return Ok(());
     }
 
@@ -276,8 +272,7 @@ fn validate_directory_move(source: &Path, destination: &Path) -> Result<(), Dire
             )));
         }
 
-        let mut entries = std::fs::read_dir(destination).map_err(DirectoryMoveError::CopyFailed)?;
-        if entries.next().is_some() {
+        if destination_is_non_empty(destination) {
             return Err(DirectoryMoveError::DestinationNotEmpty);
         }
     }
@@ -324,6 +319,19 @@ fn comparable_components(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Whether both paths name the same directory, including through a junction or an 8.3
+/// alias: the picker can return the current directory spelled differently.
+fn same_directory(a: &Path, b: &Path) -> bool {
+    if comparable_components(a) == comparable_components(b) {
+        return true;
+    }
+
+    match (resolved_form(a), resolved_form(b)) {
+        (Some(a), Some(b)) => comparable_components(&a) == comparable_components(&b),
+        _ => false,
+    }
+}
+
 /// The path with its longest existing prefix resolved, or `None` when even that
 /// fails (a missing drive, an unreadable parent).
 ///
@@ -365,7 +373,7 @@ async fn perform_directory_move(
     source: &Path,
     destination: &Path,
 ) -> Result<(), DirectoryMoveError> {
-    if comparable_components(source) == comparable_components(destination) {
+    if same_directory(source, destination) {
         return Ok(());
     }
 
@@ -394,6 +402,13 @@ async fn perform_directory_move(
         && let Err(err) = fs::remove_dir(destination).await
     {
         let _ = fs::remove_dir_all(&staging).await;
+
+        // Something may have filled the directory between validation and this point;
+        // report the same condition instead of a raw OS error.
+        if destination_is_non_empty(destination) {
+            return Err(DirectoryMoveError::DestinationNotEmpty);
+        }
+
         return Err(DirectoryMoveError::CopyFailed(err));
     }
 
@@ -818,6 +833,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[test]
+    fn validate_directory_move_refuses_a_file_destination() {
+        let dir = std::env::temp_dir().join("dwall_move_file_destination");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source");
+        let destination = dir.join("destination.txt");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(&destination, b"not a directory").unwrap();
+
+        let error = validate_directory_move(&source, &destination).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                DirectoryMoveError::CopyFailed(io) if io.kind() == std::io::ErrorKind::NotADirectory
+            ),
+            "a file destination must be reported as not a directory, got {error}"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
     #[test]
     fn validate_directory_move_accepts_an_empty_destination() {
         let source = std::env::temp_dir().join("dwall_move_validate_source");
