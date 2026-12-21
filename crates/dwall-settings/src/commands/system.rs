@@ -81,11 +81,32 @@ pub async fn move_directory_cmd(
     source: std::path::PathBuf,
     destination: std::path::PathBuf,
 ) -> DwallSettingsResult<()> {
-    validate_directory(&source, "source")?;
-    validate_directory(&destination, "destination")?;
-    move_directory(source, destination)
-        .await
-        .map_err(Into::into)
+    let result: DwallSettingsResult<()> = async {
+        validate_directory(&source, "source")?;
+        validate_directory(&destination, "destination")?;
+        move_directory(source.clone(), destination.clone())
+            .await
+            .map_err(DwallSettingsError::from)
+    }
+    .await;
+
+    match &result {
+        Ok(()) => debug!(
+            source = %source.display(),
+            destination = %destination.display(),
+            "Moved the themes directory"
+        ),
+        // The renderer shows a toast, and that toast used to be the only trace: the log
+        // file, which outlives the window, had nothing about a failed move.
+        Err(e) => error!(
+            error = %e,
+            source = %source.display(),
+            destination = %destination.display(),
+            "Failed to move the themes directory"
+        ),
+    }
+
+    result
 }
 
 #[tauri::command]
