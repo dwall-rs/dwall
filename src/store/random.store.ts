@@ -3,6 +3,7 @@ import { createStore } from "solid-js";
 
 import type { Config } from "@/models/config";
 import { seedPool } from "@/models/pool";
+import { rememberedPool, rememberPool } from "./random-pool-memory";
 import { applyWallpaperMode } from "./settings.store";
 
 interface RandomState {
@@ -24,10 +25,19 @@ const [randomStore, setRandomStore] = createStore<RandomState>({
 /** Seed the candidate pool from the config (called once config + theme catalog are loaded). */
 const syncFromConfig = (config: Config | null, availableIds: string[]) => {
   const mode = config?.wallpaper_mode;
-  const pool = mode?.mode === "random" ? mode.pool : null;
+  // The pool lives inside the random variant, so applying fixed mode writes it away.
+  // A remembered pool is the copy that survives that switch: when the configuration is
+  // fixed, seed from it instead of replacing a curated selection with every theme. A
+  // random configuration with `pool: null` still means all installed themes.
+  const configured = mode?.mode === "random" ? mode.pool : rememberedPool();
+
+  if (mode?.mode === "random" && mode.pool && mode.pool.length > 0) {
+    rememberPool(mode.pool);
+  }
+
   // Only themes whose frames are on disk can enter the pool; the library offers the
   // download for the rest (see `models/pool`).
-  const selected = seedPool(pool, availableIds);
+  const selected = seedPool(configured ?? null, availableIds);
   setRandomStore((state) => {
     state.selected = selected;
     state.saved = [...selected];
@@ -74,6 +84,8 @@ const save = async () => {
       mode: "random",
       pool: payload,
     });
+    rememberPool(payload);
+
     setRandomStore((state) => {
       state.saved = payload;
       state.applied = true;
