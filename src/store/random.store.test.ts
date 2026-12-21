@@ -8,6 +8,21 @@ vi.mock("./settings.store", () => ({
   applyWallpaperMode: mocks.applyWallpaperMode,
 }));
 
+const storage = new Map<string, string>();
+
+vi.stubGlobal("localStorage", {
+  getItem: (key: string) => storage.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    storage.set(key, value);
+  },
+  removeItem: (key: string) => {
+    storage.delete(key);
+  },
+  clear: () => storage.clear(),
+});
+
+import { rememberPool } from "./random-pool-memory";
+
 /** A fresh store holding `pool`, as a window that just loaded a random configuration. */
 async function storeWithPool(pool: string[]) {
   vi.resetModules();
@@ -21,6 +36,7 @@ async function storeWithPool(pool: string[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  storage.clear();
 });
 
 describe("random store: saving the pool", () => {
@@ -84,5 +100,62 @@ describe("random store: saving the pool", () => {
 
     expect(store.randomStore.saving).toBe(false);
     expect(store.isDirty(store.randomStore)).toBe(true);
+  });
+});
+
+describe("random store: keeping the pool across fixed mode", () => {
+  /// The pool is part of the random variant, so applying fixed mode writes it away;
+  /// the remembered copy is what stops the next load from seeding every installed
+  /// theme over a curated selection.
+  test("a fixed configuration restores the pool remembered from random mode", async () => {
+    rememberPool(["Alpha", "Beta"]);
+    vi.resetModules();
+    const store = await import("./random.store");
+
+    store.syncFromConfig(
+      {
+        wallpaper_mode: { mode: "fixed", monitor_specific_wallpapers: {} },
+      } as never,
+      ["Alpha", "Beta", "Gamma"],
+    );
+
+    expect(store.randomStore.selected).toEqual(["Alpha", "Beta"]);
+    expect(store.randomStore.applied).toBe(false);
+  });
+
+  test("a random configuration without a pool forgets the stored copy", async () => {
+    rememberPool(["Alpha"]);
+    vi.resetModules();
+    const store = await import("./random.store");
+
+    store.syncFromConfig(
+      { wallpaper_mode: { mode: "random", pool: null } } as never,
+      ["Alpha", "Beta"],
+    );
+
+    expect(store.randomStore.selected).toEqual(["Alpha", "Beta"]);
+    expect(storage.get("random-pool")).toBeUndefined();
+  });
+  test("a random configuration without a pool still means all themes", async () => {
+    rememberPool(["Alpha"]);
+    vi.resetModules();
+    const store = await import("./random.store");
+
+    store.syncFromConfig(
+      { wallpaper_mode: { mode: "random", pool: null } } as never,
+      ["Alpha", "Beta"],
+    );
+
+    expect(store.randomStore.selected).toEqual(["Alpha", "Beta"]);
+  });
+
+  test("a saved pool is remembered for the next fixed-mode load", async () => {
+    mocks.applyWallpaperMode.mockResolvedValue(undefined);
+
+    const store = await storeWithPool(["Alpha", "Beta"]);
+    store.toggle("Beta");
+    await store.save();
+
+    expect(JSON.parse(storage.get("random-pool") ?? "null")).toEqual(["Alpha"]);
   });
 });
