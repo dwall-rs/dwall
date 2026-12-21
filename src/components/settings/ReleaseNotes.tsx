@@ -22,7 +22,7 @@ function Spans(props: { text: string }): JSX.Element {
     <For each={parseReleaseNoteSpans(props.text)}>
       {(span) =>
         span.code ? (
-          <code class="rounded bg-foreground/8 px-1 py-px font-mono text-[0.92em]">
+          <code class="rounded bg-foreground/8 px-1 py-px font-mono text-body-sm">
             {span.text}
           </code>
         ) : (
