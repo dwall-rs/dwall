@@ -391,7 +391,7 @@ async fn perform_directory_move(
 
     // Copy beside the destination and rename it into place: a copy that fails halfway
     // leaves the destination untouched, so the move can be retried instead of failing
-    // on a half-written tree that `DestinationExists` then refuses forever.
+    // on a half-written tree that the exists check then refuses forever.
     if let Err(err) = copy_dir(source, &staging).await {
         let _ = fs::remove_dir_all(&staging).await;
         return Err(DirectoryMoveError::CopyFailed(err));
@@ -752,7 +752,7 @@ mod tests {
     }
 
     /// A move that died between the copy and the rename used to leave the destination
-    /// half written, and the next attempt refused it with `DestinationExists`.
+    /// half written, and the next attempt refused it as an existing destination.
     #[tokio::test]
     async fn a_leftover_staging_directory_does_not_block_the_next_move() {
         let (root, source) = scratch_tree("move_stale");
