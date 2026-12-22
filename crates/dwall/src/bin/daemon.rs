@@ -295,9 +295,29 @@ fn init_logger() -> dwall::DwallResult<()> {
     Ok(())
 }
 
+/// A stderr logger for `--check-config`.
+///
+/// The release daemon logs to a file, and opening that file rotates it on every open;
+/// a command whose job is to validate an edit must not rotate the log of the daemon
+/// that is still running. It also has to put the unknown-key warning where a headless
+/// user looks — the console — instead of in the file the daemon owns.
+fn init_console_logger() {
+    let _ = Logger::default()
+        // Only warnings and errors: the command's own report is on stdout, and a
+        // start-up debug stream would bury the one line that matters.
+        .with_level(logging::log::LevelFilter::Warn)
+        .init();
+}
 /// Validates a configuration file and reports what it would do.
 fn check_config(path: Option<PathBuf>) -> ExitCode {
     let path = path.unwrap_or_else(config_path);
+
+    // The reader warns about keys it does not know; without a logger that warning is
+    // dropped, and `--check-config` is exactly where a hand-edited file is diagnosed.
+    // Best effort: a logger installed earlier in the process (the tests call this
+    // function repeatedly) already gives the warning a destination, and a logging
+    // failure must not turn a valid configuration into an invalid one.
+    init_console_logger();
 
     match ConfigReader::read_from_path(&path) {
         Ok(config) => {

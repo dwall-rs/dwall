@@ -637,6 +637,16 @@ pub struct RawConfig {
         deserialize_with = "deserialize_interval"
     )]
     interval: u16,
+
+    /// Top-level keys this version does not know.
+    ///
+    /// They are captured rather than rejected: a misspelled key keeps its default and
+    /// gets a warning, so a hand-edited file never stops the daemon or the settings
+    /// window from starting — the window is where such a file gets fixed. Keys inside
+    /// the tagged/untagged tables (`network`, `position_source`, `wallpaper_mode`) are
+    /// still ignored by serde's own buffering and are not reported here.
+    #[serde(flatten)]
+    unknown: HashMap<String, toml::Value>,
 }
 
 impl From<RawConfig> for Config {
@@ -669,6 +679,43 @@ impl From<RawConfig> for Config {
     }
 }
 
+/// Parses `content` into the migration struct, reporting the keys serde had to skip.
+///
+/// Unknown keys are a warning, not an error: serde ignores them by default, so a
+/// misspelled key silently kept its default. Rejecting them would turn a typo in a
+/// hand-edited file into a daemon that refuses to start — the settings window, the
+/// place built to fix such a file, would refuse to open for the same reason. The
+/// returned paths are logged by the caller; they are key names only, because a value
+/// can carry a token.
+fn parse_raw_config(content: &str) -> Result<(RawConfig, Vec<String>), ConfigError> {
+    let raw_config: RawConfig = toml::from_str(content).map_err(|e| {
+        error!(error = %e, "Failed to parse configuration");
+        ConfigError::from(e)
+    })?;
+
+    let unknown = raw_config.unknown.keys().cloned().collect();
+
+    Ok((raw_config, unknown))
+}
+
+/// The keys a warning may name: at most 16, each shortened so one pathological key
+/// cannot fill the log line.
+fn reportable_unknown_keys(keys: &[String]) -> Vec<String> {
+    const MAX_REPORTED_UNKNOWN_KEYS: usize = 16;
+    const MAX_REPORTED_KEY_CHARS: usize = 64;
+
+    keys.iter()
+        .take(MAX_REPORTED_UNKNOWN_KEYS)
+        .map(|key| {
+            let mut short: String = key.chars().take(MAX_REPORTED_KEY_CHARS).collect();
+            if key.chars().count() > MAX_REPORTED_KEY_CHARS {
+                short.push('…');
+            }
+            short
+        })
+        .collect()
+}
+
 // ── Config file I/O ─────────────────────────────────────────────────────────
 
 /// Reads configuration from the filesystem.
@@ -685,10 +732,22 @@ impl ConfigReader {
         debug!(path = %config_path.display(), "Reading configuration file");
 
         let content = fs::read_to_string(config_path)?;
-        let raw_config: RawConfig = toml::from_str(&content).map_err(|e| {
-            error!(error = %e, "Failed to parse configuration");
-            ConfigError::Deserialization(e)
-        })?;
+        let (raw_config, unknown_keys) = parse_raw_config(&content)?;
+
+        if !unknown_keys.is_empty() {
+            let count = unknown_keys.len();
+            // Bounded: a pathological file could list thousands of keys, and this log
+            // is the daemon's normal output.
+            let reported = reportable_unknown_keys(&unknown_keys);
+
+            warn!(
+                count = count,
+                omitted = count - reported.len(),
+                keys = ?reported,
+                "Configuration contains unknown keys; they are ignored"
+            );
+        }
+
         let config = Config::from(raw_config);
 
         config.validate()?;
@@ -1060,6 +1119,95 @@ mod tests {
         assert_eq!(deserialized.wallpaper_mode, original.wallpaper_mode);
     }
 
+    /// The reader is where the warning is emitted; an unknown key must still produce a
+    /// usable configuration instead of an error.
+    #[test]
+    fn reading_a_file_with_an_unknown_key_still_returns_a_config() {
+        let path =
+            std::env::temp_dir().join(format!("dwall_unknown_key_{}.toml", std::process::id()));
+        fs::write(&path, "intervall = 30\nimage_format = \"png\"\n").unwrap();
+
+        let config =
+            ConfigReader::read_from_path(&path).expect("an unknown key must not fail the read");
+
+        assert_eq!(
+            config.interval(),
+            DEFAULT_INTERVAL_SECONDS,
+            "the typo keeps the default"
+        );
+        assert_eq!(
+            *config.image_format(),
+            ImageFormat::Png,
+            "known keys still apply"
+        );
+
+        let _ = fs::remove_file(&path);
+    }
+    /// A misspelled key used to be silently ignored; it must now be reported, and the
+    /// configuration must still load with that key's default in place.
+    #[test]
+    fn an_unknown_key_is_reported_and_the_config_still_loads() {
+        let content = "intervall = 30\n";
+
+        let (raw, unknown) =
+            parse_raw_config(content).expect("an unknown key must not fail the parse");
+        let config = Config::from(raw);
+
+        assert_eq!(unknown, vec!["intervall".to_string()]);
+        assert_eq!(
+            config.interval(),
+            DEFAULT_INTERVAL_SECONDS,
+            "the misspelled key keeps its default instead of failing the load"
+        );
+    }
+
+    /// The warning line is bounded in both directions: a file with many unknown keys, or
+    /// one with an enormous key, must not fill the log.
+    #[test]
+    fn the_unknown_key_report_is_bounded_and_shortened() {
+        let many: Vec<String> = (0..20).map(|i| format!("extra{i}")).collect();
+        assert_eq!(reportable_unknown_keys(&many).len(), 16);
+
+        let long = reportable_unknown_keys(&["k".repeat(200)]);
+        assert_eq!(long.len(), 1);
+        assert_eq!(
+            long[0].chars().count(),
+            65,
+            "64 characters plus an ellipsis"
+        );
+        assert!(long[0].ends_with('…'));
+    }
+    /// The deserializer aliases exist for old spellings; they are known keys, not typos.
+    #[test]
+    fn legacy_aliases_are_not_reported_as_unknown() {
+        let content = "coordinate_source = { type = \"AUTOMATIC\" }\n\
+auto_detect_color_mode = true\ngithub_mirror_template = \"https://example.com\"\n";
+
+        let (raw, unknown) = parse_raw_config(content).expect("aliases must parse");
+
+        assert!(
+            unknown.is_empty(),
+            "documented aliases must not be reported: {unknown:?}"
+        );
+        assert!(matches!(
+            Config::from(raw).network(),
+            Some(Network::GitHubMirrorTemplate(_))
+        ));
+    }
+
+    /// Everything the writer emits must be recognised by the reader, or every start would
+    /// warn about a key the app wrote itself and the warning would become noise.
+    #[test]
+    fn a_serialized_configuration_has_no_unknown_keys() {
+        let content = toml::to_string_pretty(&Config::default()).unwrap();
+
+        let (_, unknown) = parse_raw_config(&content).unwrap();
+
+        assert!(
+            unknown.is_empty(),
+            "the writer emitted keys the reader does not know: {unknown:?}"
+        );
+    }
     /// Test RawConfig migration from legacy github_mirror_template
     #[test]
     fn raw_config_migration_github_mirror() {
@@ -1080,6 +1228,7 @@ mod tests {
             ),
             wallpaper_mode: None,
             interval: 15,
+            unknown: HashMap::new(),
         };
 
         let config: Config = raw.into();
@@ -1114,6 +1263,7 @@ mod tests {
             ),
             wallpaper_mode: None,
             interval: 15,
+            unknown: HashMap::new(),
         };
 
         let config: Config = raw.into();
@@ -1148,6 +1298,7 @@ mod tests {
             monitor_specific_wallpapers: MonitorSpecificWallpapers::Individual(map.clone()),
             wallpaper_mode: None, // Old config without wallpaper_mode
             interval: 15,
+            unknown: HashMap::new(),
         };
 
         let config: Config = raw.into();

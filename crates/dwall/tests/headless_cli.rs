@@ -240,6 +240,57 @@ fn check_config_on_a_missing_file_reports_defaults_and_exits_zero() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A misspelled key is a warning, not an error: the summary still prints, the exit
+/// code stays 0, and the key's documented default is what takes effect.
+#[test]
+fn check_config_warns_about_an_unknown_key_and_still_exits_zero() {
+    let dir = scratch_dir("unknown_key");
+    let config_path = dir.join("config.toml");
+    // No `interval` key: the summary has to show the 15s default to prove the typo did
+    // not fail the file and did not take effect either.
+    fs::write(
+        &config_path,
+        format!(
+            "intervall = 1\nthemes_directory = \"{themes}\"\n\
+             customized_themes_directory = \"{customized}\"\n",
+            themes = toml_path(&dir.join("themes")),
+            customized = toml_path(&dir.join("customize")),
+        ),
+    )
+    .expect("failed to write the scratch config");
+
+    let output = run_dwall([
+        OsStr::new("--check-config"),
+        OsStr::new("--config"),
+        config_path.as_os_str(),
+    ]);
+
+    assert_exit(&output, 0);
+
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("configuration OK:"),
+        "an unknown key must not fail the configuration:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("interval: 15s"),
+        "the typo must keep the default interval:\n{stdout}"
+    );
+
+    // The command logs to the console in every build (it must not touch the daemon's
+    // log file); the warning, not the daemon's start, is what a hand-edited file needs.
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("unknown keys"),
+        "no warning for the misspelled key:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("intervall"),
+        "the warning does not name the key:\n{stderr}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
 /// `--once` refuses to apply a second cycle while a daemon runs: exit code 5.
 ///
 /// The daemon's guard is its named mutex, so the test holds that mutex itself
