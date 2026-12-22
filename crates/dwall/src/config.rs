@@ -18,7 +18,7 @@ use crate::{
 /// How often the daemon recomputes the sun's position and re-checks the wallpaper.
 ///
 /// Derived, not guessed: `worst_case_solar_rates` measures the fastest altitude change
-/// over a year at latitudes 0–65° at 0.0066°/s, so the default interval lets the
+/// over six sampled months at latitudes 0–65° at 0.0066°/s, so the default interval lets the
 /// applied frame lag the sun by 0.098° of altitude; 30 seconds would reach 0.197°.
 /// The selector picks the frame by the angle between sun directions, and curated themes
 /// space their frames by degrees, so this stays well inside the spacing the frame was
