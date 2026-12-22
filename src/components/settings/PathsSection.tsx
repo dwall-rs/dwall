@@ -210,8 +210,7 @@ export function PathsSection() {
                           port: normalizeInteger(v, 1, 65535, 1080),
                         })
                       }
-                      class="font-mono"
-                      style={{ "font-size": "var(--text-body-sm)" }}
+                      class="font-mono text-body-sm"
                     />
                   </Field>
                 </FieldGroup>
