@@ -897,8 +897,10 @@ impl DaemonApplication {
 
     /// Runs the engine loop until the configuration changes.
     ///
-    /// The configuration is passed as well: the loop needs it to look at the theme
-    /// pool when a random draw has to be replaced.
+    /// The configuration is passed as well: the loop needs it for the theme directories
+    /// when a random draw has to be replaced. It does not read the pool off it — this
+    /// configuration's mode has already been rewritten to `Fixed` — the pool comes from
+    /// [`RandomModeState::pool`].
     fn run_engine_loop(
         &mut self,
         theme_engine: &PlatformEngine<'_>,
