@@ -98,16 +98,35 @@ fn clear_theme_config_at(path: &Path) -> DwallSettingsResult<()> {
 /// The daemon is located by executable name and session, so this also stops a
 /// portable or headless copy that was started outside this settings app — and it
 /// waits for the process to really exit, because its mutex is what the next start
-/// has to claim. The theme selection is cleared first, so reopening the settings
-/// window does not start the daemon again.
+/// has to claim.
+///
+/// The theme selection is cleared once the process is gone, so reopening the
+/// settings window does not start the daemon again. Clearing it first was the wrong
+/// order: a stop that fails left the user's only copy of that choice overwritten,
+/// and the window cannot restore it.
 #[tauri::command]
 pub async fn stop_engine() -> DwallSettingsResult<bool> {
     tauri::async_runtime::spawn_blocking(|| -> DwallSettingsResult<bool> {
-        clear_theme_config()?;
-        Ok(stop_daemon()?.is_some())
+        stop_then_clear(|| Ok(stop_daemon()?.is_some()), clear_theme_config)
     })
     .await
     .map_err(|e| crate::error::DwallSettingsError::Other(e.to_string()))?
+}
+
+/// Stops the daemon, then clears the theme selection.
+///
+/// The clear has to happen for "stop" to mean "no wallpaper": the selection is what
+/// makes the window start the daemon, so leaving it behind would start it again the
+/// next time the window opens. The order matters the other way too — the selection is
+/// the user's only copy of that choice, so it is cleared only after the stop
+/// succeeded.
+fn stop_then_clear(
+    stop: impl FnOnce() -> DwallSettingsResult<bool>,
+    clear: impl FnOnce() -> DwallSettingsResult<()>,
+) -> DwallSettingsResult<bool> {
+    let terminated = stop()?;
+    clear()?;
+    Ok(terminated)
 }
 
 #[cfg(test)]
@@ -143,5 +162,46 @@ mod tests {
         clear_theme_mode(&mut config);
 
         assert!(!crate::daemon::should_run(&config));
+    }
+
+    /// The theme mapping is the user's only copy of that choice, and stopping the
+    /// daemon can fail. Clearing it first lost the mapping when the stop failed.
+    #[test]
+    fn a_failed_stop_keeps_the_theme_selection() {
+        let cleared = std::cell::Cell::new(false);
+
+        let result = stop_then_clear(
+            || {
+                Err(crate::error::DwallSettingsError::Other(
+                    "access denied".to_string(),
+                ))
+            },
+            || {
+                cleared.set(true);
+                Ok(())
+            },
+        );
+
+        assert!(result.is_err(), "the stop failure has to be reported");
+        assert!(
+            !cleared.get(),
+            "a failed stop must not clear the configured theme"
+        );
+    }
+
+    #[test]
+    fn a_successful_stop_then_clears_the_theme_selection() {
+        let cleared = std::cell::Cell::new(false);
+
+        let result = stop_then_clear(
+            || Ok(true),
+            || {
+                cleared.set(true);
+                Ok(())
+            },
+        );
+
+        assert!(result.unwrap());
+        assert!(cleared.get(), "a completed stop has to clear the selection");
     }
 }
