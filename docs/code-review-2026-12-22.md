@@ -8,14 +8,14 @@
 
 ## 0. 结论摘要
 
-**总评：工程质量高，架构与内存纪律真实落实，不是文档口号。** 近 35k 行 Rust 生产代码里没有一个生产路径的 unwrap/expect/panic 出口；错误类型集中；注释普遍解释"为什么"；测试密度高（全仓约 750 个 #[test]，其中 crates/dwall 378 个）；全量 fmt/clippy（含发布特性组合）/test 与前端 check/test/build 全部通过。
+**总评：工程质量高，架构与内存纪律真实落实，不是文档口号。** 近 35k 行 Rust 生产代码里，daemon 的生产路径没有可达的 unwrap/expect 出口（仅有的两处 invariant 形式——utils.rs:98 的 unreachable! 与 settings filesystem.rs:233 的 unwrap——都有构造性保证，见 §9.1）；错误类型集中；注释普遍解释"为什么"；测试密度高（全仓约 750 个 #[test]，其中 crates/dwall 378 个）；全量 fmt/clippy（含发布特性组合）/test 与前端 check/test/build 全部通过。
 
-本次独立审查发现 **12 项严重、约 50 项一般、约 25 项细节** 问题。它们几乎都不是"编译/测试能抓到"的类型，可归为五条主线：
+本次独立审查发现 **11 项严重、约 75 项一般、约 25 项细节** 问题。它们几乎都不是"编译/测试能抓到"的类型，可归为五条主线：
 
 1. **daemon 与设置端对共享状态的语义不一致。** 同一份 config.toml、同一个"停止引擎"动作、同一个 pool 语义，在两个二进制里以不同严格度和不同顺序解释，产生真实的数据丢失与功能失效路径（S-1、S-2，以及第 3 节里配置/路径校验不对称的几项）。
 2. **"只报一次"的日志策略只落在了一个出口。** 锁屏、重试、电池、注册表、显示器枚举等路径仍每周期多条 warn/error，会把 5 MB × 6 份的日志预算冲掉——这恰是日志预算要保护的排障证据（S-3、S-6，以及 3.2/3.3/3.4 节里几处每周期重复的失败日志）。
 3. **每周期重复工作仍在。** 同一主题目录一个周期解析 3 次、同一份注册表值读 2–3 次；是 CPU/IO 问题，且与 AGENTS.md「避免 per-cycle heap clones」直接相关（见 3.3、3.4 节与 8.4 节）。
-4. **边界输入没有上限。** 主题文件大小与帧数完全不受限，是把 daemon 私有内存从 2 MB 推到几十/几百 MB 的现实路径；下载路径另有"future 被丢弃后残留无法回收"和"无标记删除"两个缺口（S-5、S-11、S-12）。
+4. **边界输入没有上限。** 主题文件大小与帧数完全不受限，是把 daemon 私有内存从 2 MB 推到几十/几百 MB 的现实路径；下载路径另有"无标记删除"的缺口（S-5、S-11）。另有一处 staging 残留只在下载 future 因 panic 展开而丢弃时才可达，按可达性归入一般项（见 3.7 节）。
 5. **前端有两处"Rust 唯一真相源"破口**（更新下载源规则被复刻且复刻错、Rust 常量在 TS 里散落硬编码），以及一处测试保真度缺陷：store 测试跑在 Solid 服务端构建上，界面响应性回归无法被发现（S-8、S-9）。
 
 **没有 blocking 级问题**（默认配置下必然发生的崩溃、安全绕过或数据丢失）。最接近的是 S-2（停止引擎失败时丢主题映射）与 S-11（无标记删除），二者需附加失败或异常命名条件，故定严重而非阻断。
@@ -37,7 +37,6 @@
 | S-9 | 测试保真度 | vitest.config.ts:9 | store 测试实际跑在 Solid 服务端构建上，写 store 不触发响应式更新 |
 | S-10 | 维护性 | src/lib/positioner/ | 1574 行 @neut/ui 内部实现副本，零引用零测试 |
 | S-11 | 数据丢失 | theme/downloader.rs:127 | 下载前无标记删除 <id>.staging / <id>.old，与清理路径规则自相矛盾 |
-| S-12 | 资源泄漏 | theme/downloader.rs:66 | 下载 future 被丢弃（关窗/取消 invoke）后遗留无标记 staging（最大 2 GiB）永不回收，且与下次下载共用固定路径 |
 
 ---
 
@@ -84,7 +83,7 @@
 - 未做多日 soak，无增长结论基于 100 周期；未运行 nightly/安装包构建链。
 
 ---
-## 2. 严重问题（12 项）
+## 2. 严重问题（11 项）
 
 ### S-1 随机模式"放弃当日主题"时忽略用户配置的 pool（功能失效，条件窄）
 
@@ -208,13 +207,7 @@
 - **影响**：validate_theme_id 允许主题 id 以 .staging/.old 结尾（这两个后缀只用于长度余量），daemon 也按目录名应用主题。若主题根下存在名为 Demo.staging / Demo.old 的已安装或手工放置主题，用户点下载 Demo 时会在**下载成功之前**永久删掉它（下载随后 404 也无法恢复）。触发条件窄（当前静态 catalog 的 id 不带这些后缀），但这是模块自己声明为"合法"的命名空间，且同一文件里 cleanup_partials_older_than 还会按后缀删除用户放在主题目录里的 .zip（7 天后消失）。
 - **建议**：下载路径复用 is_collectable_artifact 的判定；但只加标记判断还不够——ScratchGuard 在检查之前就已 armed（downloader.rs:122-128），对既有未标记目录提前返回错误时 Drop 仍会删掉它，因此 guard 必须只对本次下载自己创建的目录生效。等价且更简单的做法是把 staging/backup 改成不可能与主题 id 冲突的形式（如 <id>.dwall-staging-<nonce>）。补"已安装主题名为 X.staging 时下载 X 不得删除它"的测试。
 
-### S-12 下载 future 被丢弃后遗留无标记 staging 且永不回收，并与下次下载共用固定路径
-
-- **位置**：crates/dwall-settings/src/theme/downloader.rs:43-80（ScratchGuard::drop 同步 remove_dir_all）、:161-167（stage_archive 是 spawn_blocking，不可取消）；crates/dwall-settings/src/archive.rs:49-56、:127（解压开始即 create_dir_all(target_dir)）
-- **现象**：future 被 drop（取消 invoke / 关窗）时，guard 在 runtime 线程上同步删 staging，但 spawn_blocking 的解压任务仍在运行，它开头就会把目录重建出来继续写 → 留下一个**没有 .dwall-staging 标记**的 <id>.staging。而 is_collectable_artifact 对目录要求标记，cleanup 永远不会回收它（最大 2 GiB）；更糟的是它与下一次下载同一主题共用固定路径，旧任务可能继续往新任务的 staging 里写。
-- **建议**：guard 里先置 cancel 标志再删除，并等阻塞任务结束（把 JoinHandle 存进 guard）；或每次下载用带 nonce 的唯一 staging 目录，让残留天然可被"无主目录"规则回收。
-
-## 3. 一般问题（按领域，约 50 项）
+## 3. 一般问题（按领域，约 75 项）
 
 ### 3.1 daemon 主循环 / 配置 / 随机模式
 
@@ -278,7 +271,7 @@
 | logging/src/lib.rs:626-638 | prune_backups 遇到第一个删除失败就 return Err：最旧一份被占用时，每轮多一份新备份、旧备份永远删不掉，MAX_BACKUP_LOGS 失效 | 删除失败继续，最后汇总 |
 | logging/src/lib.rs:285-292,368-387 | 每条记录 now_local()（Windows 上 GetTimeZoneInformation + SystemTime::now）+ format_record 一次 String + 无缓冲 File 一次 WriteFile；written 计数在写失败时也累加 | 按秒缓存 offset；成功后再累加 |
 | crates/dwall/build.rs:4-10 | 这里的 cargo:rustc-env=DWALL_LOG 是死代码（只作用于本 package，真正读取方在 logging crate） | 删除，注入唯一化到 logging/build.rs |
-| logging 默认级别 | 没开 max-level-info 时 logging/build.rs 把 DWALL_LOG=debug 烘进二进制，而 nightly 构建链（tauri.debug.conf.json → build:daemon-debug）正好落在这一侧 → 公开发布的 nightly 默认 verbose，把 debug! 里的经纬度写进日志（geolocation.rs:144-151 注释明确说坐标是个人数据、不进默认流）；docs/headless.md:207-212 却写成需要 DWALL_LOG=debug | 默认级别改 Info，或坐标日志降到 trace；文档补 nightly 默认 verbose |
+| logging 默认级别 | 没开 max-level-info 时 logging/build.rs 把 DWALL_LOG=debug 烘进二进制，而 nightly 构建链（tauri.debug.conf.json → build:daemon-debug）正好落在这一侧 → 公开发布的 nightly 默认 verbose，把 debug! 里的经纬度写进日志（geolocation.rs:144-151 注释明确说坐标是个人数据、不进默认流）；docs/headless.md:207-212 却写成需要 DWALL_LOG=debug | 不要把 nightly 的默认 verbose 改掉（nightly.yml:324/374 明确把它当特性，docs/headless.md:209-212 也已说明）；把坐标日志降到 trace!，并补一句 nightly 默认 verbose |
 
 ### 3.6 设置端 / 进程 / 窗口
 
@@ -312,6 +305,7 @@
 | downloader.rs:66-80; thumbnail/storage.rs:49-54; filesystem.rs:247-251; theme/status.rs:60-74 | 若干阻塞 IO 在 async 上下文（含 Drop 里删 2 GiB 目录、缩略图 touch、read_dir、读配置） | spawn_blocking 或 async 版本 |
 | commands/update.rs:131-137 | 日志把 proxy 原文写进 info（socks5h:// 允许 user:pass@host），与紧邻注释"只记 host"矛盾 | 只记 host 或 proxy_configured |
 | archive.rs:188-224 | 解压写盘未处理长路径（>260），深目录+长 id 会得到裸 ERROR_PATH_NOT_FOUND | verbatim 前缀或明确错误 |
+| theme/downloader.rs:66-80 | ScratchGuard 的 Drop 在解压任务仍在跑时同步删 staging；若下载 future 因 panic 展开而被丢弃，spawn_blocking 会把目录重建出来，留下无标记的 <id>.staging。取消/关窗**不会**丢弃该 future（Tauri 2 的 respond_async 用 async_runtime::spawn，运行时是静态 OnceLock；进程被杀时标记已在、cleanup 可回收），因此可达性仅限 panic | 把解压 JoinHandle 交给 guard 再删除，或改用带 nonce 的唯一 staging 目录；顺带修正 downloader.rs:69-72 的注释 |
 
 ### 3.8 前端
 
@@ -363,7 +357,7 @@
 2. **daemon 与 GUI 的边界是"文件 + 进程生命周期"，没有 IPC**：daemon 从不依赖 GUI、不做主题管理、不联网；GUI 只通过 config 文件、互斥量、日志文件与它交互。这条产品级约束在代码里有清晰体现（dwall lib.rs 的公开面、daemon 只有 --check-config/--once 等出口）。
 3. **抽象是被"挣来"的**：四个 provider trait（Position/Monitor/Wallpaper/ColorScheme）都有第二个 mock 实现（tests/trait_mocks.rs），ThemeEngine 因此可测；反过来，Repository/Service 这类抽象一个都没有，没有为了分层而分层。
 4. **错误类型收敛**：DwallError 一层 #[from] 聚合 + location_unavailable() 把"用户设置导致的不可恢复"集中在一处，而不是散在 HRESULT 比较里；ConfigWriter 的原子写（唯一临时名 + write_all + sync_all + rename + 失败清理）在两个二进制间共享，跨进程安全。
-5. **内存纪律落到代码**：显示器快照 Rc 共享、主题数据 Rc 复用、thread_local 定长槽缓存、LRU 有容量、友好名缓存按在连显示器 prune、日志无内存缓冲、零后台线程（生产代码 std::thread::spawn 只出现在测试；实测稳定 3 线程全是 COM/WinRT 的）。
+5. **内存纪律落到代码**：显示器快照 Rc 共享、主题数据 Rc 复用、thread_local 定长槽缓存、LRU 有容量、友好名缓存按在连显示器 prune、日志无内存缓冲、daemon 零后台线程（生产代码 std::thread::spawn 只出现在测试；settings 端另有一处为重启调度而 spawn，setup.rs:412；实测 daemon 稳定 3 线程全是 COM/WinRT 的）。
 
 ### 5.2 结构性问题
 
@@ -372,7 +366,7 @@
 3. **Config 被就地改写成"本周期应用目标"，丢掉用户意图**：apply_wallpaper_mode 把 Random 改写成 Fixed 后继续用同一个 Config 类型传递，导致 random_pool() 读不到用户 pool（S-1 根因）。**建议**：区分 UserConfig 与 ResolvedTargets（或把 pool 存进 RandomModeState）。
 4. **SRP 例外清单（按"是否值得拆"排序）**：
    - setup.rs（719 行，5 种职责：日志、updater 插件、daemon 路径解析、config 读取回退、资产作用域算法 + 500 行测试）——最该拆，至少拆出 asset_scope 与 daemon_path。
-   - theme/downloader.rs（1243 行，5 种职责：下载重试、staging 生命周期、校验、原子替换、启动期清理）——S-11/S-12 的成因正是"清理策略与下载策略没有同一个实现点"；可对称于 thumbnail/ 拆成 staging/cleanup。
+   - theme/downloader.rs（1243 行，5 种职责：下载重试、staging 生命周期、校验、原子替换、启动期清理）——S-11 与 panic 路径下 staging 竞态的成因正是"清理策略与下载策略没有同一个实现点"；可对称于 thumbnail/ 拆成 staging/cleanup。
    - commands/catalog.rs（556 行）：installed 判定、缩略图排序、custom theme 过滤属于业务规则，按 AGENTS 更适合 theme/catalog.rs。
    - utils.rs（484 行）：宽字符串工具 + 类型化 thread_local 缓存，两类无关能力，名字也不是能力名（AGENTS 要求模块名 = 能力名）。
    - solar.rs（1686 行）：纯天文计算 + 定位错误类型 + 配置策略/缓存接线（TTL 钳位、thread-local vs SharedCache）三件事。
@@ -480,7 +474,7 @@
 
 1. **给主题文件加大小/帧数上限（S-5）**。这是审查里最现实的一条能把常驻内存从 2 MB 推到几十/几百 MB 的路径，也是唯一值得做的"内存优化"项（配置文件同样被整体读入、字符串常驻，但它是重载替换而不是累积，见 8.6）。约 10 行 + 2 个测试，风险仅是拒绝超大但合法的主题（建议 256 帧，与 u8 索引域一致）。
 2. **周期内只解析一次主题（3.3 节）**。同一主题目录一个周期被解析 3 次（显示器循环、锁屏、schedule probe），每次 canonicalize + metadata + 2 个 PathBuf。改成引擎代内解析一次 Rc<ThemeData> 复用：每周期少 8–12 次分配、5–8 次文件元数据调用、1 次 canonicalize；常驻只多几百字节。**收益是 CPU/IO，不是内存**，但它正是 AGENTS.md「避免 per-cycle heap clones」要消除的类型。
-3. **把默认日志级别与 max-level-info 解耦（3.5 节）**。没开 max-level-info 的 release 构建默认就是 debug 级：debug! 全在，且**默认执行**——每周期约 8–12 条记录 × 每条 2 次分配 + 1 次无缓冲写，15 s 周期约 5 万行/天，5 MB 日志约 16 小时轮转一次。同时这决定 nightly 是否把经纬度写进日志。
+3. **把坐标日志移出 nightly 的默认 verbose 流（3.5 节）**。没开 max-level-info 的 release 构建默认就是 debug 级：debug! 全在，且**默认执行**——每周期约 8–12 条记录 × 每条 2 次分配 + 1 次无缓冲写，15 s 周期约 5 万行/天，5 MB 日志约 16 小时轮转一次。但 nightly 的 verbose 是有意设计（nightly.yml:324/374 明确把它当特性），不应改默认级别；真正该改的是把经纬度那条 debug! 降到 trace!，并在 docs/headless.md 写明 nightly 默认 verbose。
 
 此外两件"顺手但别抱期望"的事：把注册表读从每周期 2–3 次降到 1 次（3.4 节，省的是 syscall）；把 setupapi/shell32 的注释改对（收益 KB 级，或加 delayload/feature 拆分）。
 
@@ -570,7 +564,7 @@ docs/technical-comparison.md:75-89 的口径是：私有工作集约 2 MB（Task
 
 ### P1（下一个迭代：安全 / 资源 / 一致性）
 
-- S-11/S-12：downloader 复用 is_collectable_artifact 判定；guard 先置 cancel 再清理并等阻塞任务；或每次用带 nonce 的唯一 staging。
+- S-11（以及仅 panic 路径可达的 guard 竞态）：downloader 复用 is_collectable_artifact 判定；guard 只对本次下载创建的目录生效；或每次用带 nonce 的唯一 staging。
 - S-8：让后端返回 UpdateSource/changelog URL；否则按 Rust 规则修前端并补测试。
 - S-9：vitest 补 ssr.resolve.conditions + 响应式冒烟测试；确认 SERVER_WRITE 消失。
 - S-7：set_monitor_wallpaper 增加 force，或把 mtime/长度纳入比较签名。
@@ -590,7 +584,7 @@ docs/technical-comparison.md:75-89 的口径是：私有工作集约 2 MB（Task
 
 ### 一条"体系性"建议
 
-上述 12 项严重问题里，7 项（S-1/S-3/S-5/S-6/S-11/S-12 与第 3 节多数一般项）都来自**同一类结构性缺口**：重要不变量（pool 语义、路径校验、失败日志策略、artifact 生命周期、输入上界）没有单一实现点，于是同一规则在 2–4 个调用点各写一遍，其中一两处写错。比逐条修更省事的是：把"daemon 侧配置校验"下沉到 dwall::config::validate、把"失败报告"抽成 FailureReporter、把"artifact 生命周期"收敛到 downloader 的一个子模块。这三处收敛之后，同类缺陷会成批消失。
+上述 11 项严重问题里，7 项（S-1/S-3/S-5/S-6/S-11 与第 3 节多数一般项）都来自**同一类结构性缺口**：重要不变量（pool 语义、路径校验、失败日志策略、artifact 生命周期、输入上界）没有单一实现点，于是同一规则在 2–4 个调用点各写一遍，其中一两处写错。比逐条修更省事的是：把"daemon 侧配置校验"下沉到 dwall::config::validate、把"失败报告"抽成 FailureReporter、把"artifact 生命周期"收敛到 downloader 的一个子模块。这三处收敛之后，同类缺陷会成批消失。
 
 ---
 
