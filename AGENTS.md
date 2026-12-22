@@ -447,7 +447,11 @@ automation ignores is not a rule.
   problem it does not have is the wrong trade.
 - The config file is `%APPDATA%\dwall\config.toml` and is shared by both
   binaries through `dwall::config` / `dwall::config::ConfigReader`. The daemon
-  writes a commented default file when it is missing.
+  writes a commented default file when it is missing. Unknown top-level keys are
+  captured by `RawConfig` and logged as a warning, never rejected: a typo keeps its
+  default, because the settings window is where a broken file gets fixed. Keys inside
+  the tagged/untagged tables (`network`, `position_source`, `wallpaper_mode`) are not
+  reported: serde buffers those before field dispatch.
 - `dwall.exe` is also the headless control surface (`--check-config`, `--once`,
   `--install-autostart`, `--config`); see `docs/headless.md`. Its exit codes are
   part of that interface.
