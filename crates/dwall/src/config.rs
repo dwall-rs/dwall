@@ -888,15 +888,6 @@ pub(crate) fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<
     Ok(())
 }
 
-/// The identity of the configuration file at one instant.
-///
-/// The modification time alone is not enough where the filesystem clock is
-/// coarse: FAT and exFAT store it with a two-second resolution and a network
-/// share can be no better, so a rewrite inside the same tick keeps the old
-/// timestamp and the daemon would keep running on the previous configuration.
-/// The length comes from the same `fs::metadata` result and catches the common
-/// case — a rewrite that changes the document's size — for the cost of eight
-/// bytes and one comparison, with no extra syscall, content read or allocation.
 #[cfg(test)]
 mod tests {
     use super::*;
