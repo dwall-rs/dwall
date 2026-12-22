@@ -1179,18 +1179,101 @@ mod tests {
         );
     }
 
+    /// One site and date, with the values published for it.
+    struct PublishedNoon {
+        label: &'static str,
+        latitude: f64,
+        longitude: f64,
+        month: Month,
+        day: u8,
+        /// The `solar_noon` UTC instant, as seconds of the UTC day.
+        published_second: u32,
+        expected_altitude: f64,
+        expected_azimuth: Option<f64>,
+    }
+
+    /// Published solar-noon values against the position this code computes.
+    ///
+    /// Times are the `solar_noon` UTC instants from `api.sunrise-sunset.org` for each
+    /// site and date (queried 2026-12-22); the culmination altitude is the solstice
+    /// triangle `90° - |latitude - declination|` with the published obliquity of 23.44°.
+    /// The old 24 h snapshot recorded 126 raw numbers with no independent source, so any
+    /// self-consistent implementation — a wrong sign included — was accepted.
     #[test]
-    fn snapshot_solar_position_24h() {
-        let position = Position::from_raw_position(45.0, 116.0, 0.0); // Beijing
-        let mut results: Vec<(u8, f64, f64)> = Vec::new();
+    fn solar_position_matches_published_solar_noon() {
+        let cases = [
+            PublishedNoon {
+                label: "Beijing, June solstice",
+                latitude: 39.9042,
+                longitude: 116.4074,
+                month: Month::June,
+                day: 21,
+                published_second: 4 * 3600 + 16 * 60 + 7,
+                expected_altitude: 90.0 - 39.9042 + 23.44,
+                expected_azimuth: Some(180.0),
+            },
+            PublishedNoon {
+                label: "Beijing, December solstice",
+                latitude: 39.9042,
+                longitude: 116.4074,
+                month: Month::December,
+                day: 21,
+                published_second: 4 * 3600 + 12 * 60 + 16,
+                expected_altitude: 90.0 - 39.9042 - 23.44,
+                expected_azimuth: Some(180.0),
+            },
+            PublishedNoon {
+                label: "Sydney, June solstice",
+                latitude: -33.8688,
+                longitude: 151.2093,
+                month: Month::June,
+                day: 21,
+                published_second: 3600 + 56 * 60 + 53,
+                expected_altitude: 90.0 - (23.44 - -33.8688),
+                expected_azimuth: Some(0.0),
+            },
+            PublishedNoon {
+                label: "Equator, March equinox",
+                latitude: 0.0,
+                longitude: 0.0,
+                month: Month::March,
+                day: 20,
+                published_second: 12 * 3600 + 7 * 60 + 27,
+                expected_altitude: 90.0,
+                expected_azimuth: None,
+            },
+        ];
 
-        for hour in 0..24u8 {
-            let dt = UtcDateTime::new(2026, Month::June, 21, hour, 0, 0).unwrap();
-            let solar = SolarPosition::new(&position, &dt);
-            results.push((hour, solar.altitude(), solar.azimuth()));
+        for case in cases {
+            let position = Position::from_raw_position(case.latitude, case.longitude, 0.0);
+            let (altitude, azimuth, second) =
+                meridian_crossing(&position, 2026, case.month, case.day);
+
+            assert!(
+                (i64::from(second) - i64::from(case.published_second)).abs() <= 120,
+                "{}: culmination at {second}s of the UTC day, published {}s",
+                case.label,
+                case.published_second,
+            );
+            assert!(
+                (altitude - case.expected_altitude).abs() <= 0.25,
+                "{}: altitude {altitude:.3}°, expected {:.3}°",
+                case.label,
+                case.expected_altitude,
+            );
+
+            if let Some(expected) = case.expected_azimuth {
+                let error = (azimuth - expected)
+                    .abs()
+                    .min((azimuth - expected - 360.0).abs())
+                    .min((azimuth - expected + 360.0).abs());
+                assert!(
+                    error <= 0.25,
+                    "{}: meridian azimuth {azimuth:.3}°, expected {expected:.3}°",
+                    case.label,
+                );
+            }
         }
-
-        insta::assert_json_snapshot!("solar_position_24h_beijing", results);
     }
 
     // ── Physics invariants ──────────────────────────────────────────────────
@@ -1198,9 +1281,9 @@ mod tests {
     // These check the geometry against facts that hold for any correct solar
     // implementation — the meridian crossing, the solstice triangle, the obliquity and
     // the equation of time — so they catch a wrong sign or a wrong formula that a
-    // self-consistent set of snapshots cannot. They are *not* a comparison against a
-    // reference ephemeris: that needs a citable table of published values, which this
-    // checkout does not carry.
+    // self-consistent set of snapshots cannot. They are not a full reference ephemeris;
+    // `solar_position_matches_published_solar_noon` is the citable spot check, and these
+    // are the invariants that hold between its samples.
 
     /// Every day of 2026, so an annual curve can be walked without an ordinal-date API.
     fn days_of_year() -> Vec<(Month, u8)> {
