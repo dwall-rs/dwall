@@ -202,6 +202,20 @@ export function EngineSection() {
           control={
             <div class="flex items-center gap-2">
               <Select
+                items={[
+                  {
+                    value: "every-calculation",
+                    label: t("settings.engine.cacheEveryCalculation"),
+                  },
+                  {
+                    value: "interval",
+                    label: t("settings.engine.cacheInterval"),
+                  },
+                  {
+                    value: "startup-only",
+                    label: t("settings.engine.cacheStartupOnly"),
+                  },
+                ]}
                 value={positionCacheMode()}
                 onValueChange={(value) => {
                   setPositionCacheMode(value as PositionCacheMode);
