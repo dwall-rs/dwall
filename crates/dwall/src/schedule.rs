@@ -6,9 +6,9 @@
 //! question "when does the answer next change?", so the loop can sleep exactly until
 //! then and keep the interval only as the period after which it recomputes anyway.
 //!
-//! The search never re-implements the decision: the caller passes the same function
-//! the cycle uses, evaluated at a future instant. A schedule that disagreed with the
-//! cycle would be worse than no schedule at all.
+//! The search evaluates the daemon's own output function, and the cycle evaluates the
+//! same one: a schedule that disagreed with the cycle would be worse than no schedule
+//! at all.
 
 use std::time::Duration;
 
@@ -156,10 +156,7 @@ pub(crate) fn probe_targets(
 /// question cannot be answered right now (a theme directory that moved, a monitor
 /// list that could not be read) — the caller then falls back to its plain interval
 /// instead of guessing.
-pub(crate) fn images_at(
-    targets: &[Rc<ThemeData>],
-    solar_position: &SolarPosition,
-) -> Option<Vec<u8>> {
+fn images_at(targets: &[Rc<ThemeData>], solar_position: &SolarPosition) -> Option<Vec<u8>> {
     targets
         .iter()
         .map(|theme_data| {
@@ -210,6 +207,7 @@ pub(crate) fn next_event_within<C: ColorSchemeProvider>(
         output_at(position, at, current_scheme, targets, color_scheme_applier)
     })
 }
+
 #[cfg(test)]
 mod tests {
     use time::{Month, Offset};

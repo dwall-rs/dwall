@@ -488,10 +488,8 @@ where
 
     /// The themes the schedule probe will read, resolved once per probe.
     ///
-    /// Resolving a theme canonicalizes its directory and stats the manifest, and the
-    /// search evaluates the output a few thousand times — once per 30 seconds of the
-    /// horizon. Doing that inside the probe made one schedule several thousand trips to
-    /// the filesystem for an answer that cannot change between two probe instants.
+    /// Delegates to `schedule::probe_targets`; the display list is read here because
+    /// this type owns the monitor provider and the error log that goes with it.
     fn resolve_probe_targets(&self) -> Option<Vec<Rc<ThemeData>>> {
         let monitors = match self.monitor_provider.get_monitors() {
             Ok(monitors) => monitors,
@@ -555,6 +553,7 @@ where
             &self.color_scheme_applier,
         )
     }
+
     /// The scheme the schedule measures changes against: the one the system shows now.
     ///
     /// `None` when the light/dark switch is off, or when the current scheme cannot be
