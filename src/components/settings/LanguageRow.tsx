@@ -10,10 +10,15 @@ import { LANGUAGES, locale, setLocale, type Locale } from "@/i18n";
 import { For } from "solid-js";
 
 const OPTIONS = Object.entries(LANGUAGES) as [Locale, string][];
+const ITEMS = OPTIONS.map(([value, label]) => ({ value, label }));
 
 export function LanguageRow() {
   return (
-    <Select value={locale()} onValueChange={(v) => setLocale(v as Locale)}>
+    <Select
+      items={ITEMS}
+      value={locale()}
+      onValueChange={(v) => setLocale(v as Locale)}
+    >
       <SelectTrigger class="min-w-37.5" variant="outline">
         <SelectValue />
       </SelectTrigger>

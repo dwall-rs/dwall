@@ -28,6 +28,7 @@ import { t } from "@/i18n";
 import {
   createMemo,
   createSignal,
+  For,
   Loading,
   onSettled,
   refresh,
@@ -51,6 +52,24 @@ import {
 } from "@/ipc";
 import { colorSchemePauseStore } from "@/store/color-scheme-pause.store";
 import { toast } from "@neut/ui/components/toast";
+
+/// The position-cache choices: one list feeds both the trigger's label table and the
+/// menu, so a renamed or added option cannot make the selected label disagree with the
+/// list it came from.
+const CACHE_MODE_OPTIONS = [
+  {
+    value: "every-calculation",
+    labelKey: "settings.engine.cacheEveryCalculation",
+  },
+  { value: "interval", labelKey: "settings.engine.cacheInterval" },
+  { value: "startup-only", labelKey: "settings.engine.cacheStartupOnly" },
+] as const;
+
+const cacheModeItems = () =>
+  CACHE_MODE_OPTIONS.map((option) => ({
+    value: option.value,
+    label: t(option.labelKey),
+  }));
 
 export function EngineSection() {
   const { flash, ok } = useSaveFlash();
@@ -202,6 +221,7 @@ export function EngineSection() {
           control={
             <div class="flex items-center gap-2">
               <Select
+                items={cacheModeItems()}
                 value={positionCacheMode()}
                 onValueChange={(value) => {
                   setPositionCacheMode(value as PositionCacheMode);
@@ -212,15 +232,13 @@ export function EngineSection() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="every-calculation">
-                    {t("settings.engine.cacheEveryCalculation")}
-                  </SelectItem>
-                  <SelectItem value="interval">
-                    {t("settings.engine.cacheInterval")}
-                  </SelectItem>
-                  <SelectItem value="startup-only">
-                    {t("settings.engine.cacheStartupOnly")}
-                  </SelectItem>
+                  <For each={cacheModeItems()}>
+                    {(option) => (
+                      <SelectItem value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    )}
+                  </For>
                 </SelectContent>
               </Select>
               <Show when={positionCacheMode() === "interval"}>
