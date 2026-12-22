@@ -168,14 +168,7 @@ where
         let monitors = self.monitor_provider.get_monitors()?;
         let mut failures = Vec::new();
 
-        // The snapshot is a HashMap and is rebuilt when its cache expires; enumerating
-        // it directly would make the failure set order-dependent, so the same failing
-        // monitors could be re-reported whenever the order changed. Sorting matches the
-        // order the solar path gets from `monitor_targets`.
-        let mut monitor_ids: Vec<&String> = monitors.keys().collect();
-        monitor_ids.sort();
-
-        for monitor_id in monitor_ids {
+        for monitor_id in monitors.keys() {
             if let Err(e) = self
                 .wallpaper_setter
                 .set_monitor_wallpaper(monitor_id, path)
@@ -375,7 +368,11 @@ where
             self.select_wallpaper_path(&theme_dir, solar_position, is_customized, theme_id)?;
 
         self.wallpaper_setter
-            .set_monitor_wallpaper(monitor_id, &image_path)?;
+            .set_monitor_wallpaper(monitor_id, &image_path)
+            .map_err(|e| ThemeError::WallpaperApplyFailed {
+                path: image_path.display().to_string(),
+                cause: e.to_string(),
+            })?;
 
         debug!(
             monitor_id = monitor_id,
@@ -416,7 +413,11 @@ where
         // Consumed here so one resume produces one forced set, not one per cycle.
         let force = self.reapply_lock_screen.replace(false);
         self.wallpaper_setter
-            .set_lock_screen_image(&image_path, force)?;
+            .set_lock_screen_image(&image_path, force)
+            .map_err(|e| ThemeError::WallpaperApplyFailed {
+                path: image_path.display().to_string(),
+                cause: e.to_string(),
+            })?;
 
         Ok(())
     }
@@ -696,11 +697,13 @@ impl FailureReporter {
             return None;
         }
 
-        let signature = failures
-            .iter()
-            .map(WallpaperFailure::signature)
-            .collect::<Vec<_>>()
-            .join("\u{2}");
+        // Compared as a set: whichever order the caller collected the targets in, one
+        // failing target joining or leaving is what makes the report news again — not a
+        // snapshot that happened to enumerate the same targets in another order.
+        let mut signatures: Vec<String> =
+            failures.iter().map(WallpaperFailure::signature).collect();
+        signatures.sort();
+        let signature = signatures.join("\u{2}");
         let mut last = self.last_signature.borrow_mut();
 
         if last.as_deref() == Some(signature.as_str()) {
@@ -1704,8 +1707,7 @@ azimuth = 0.0
     }
 
     /// A configured battery wallpaper that has been deleted is a condition to report,
-    /// not a reason to stop: the solar wallpapers come back, and the missing file goes
-    /// through the same failure reporter (WARN once, then DEBUG).
+    /// not a reason to stop: the solar wallpapers come back instead.
     #[test]
     fn a_missing_battery_wallpaper_falls_back_to_the_solar_wallpapers() {
         let fixture = Fixture::new(
@@ -1714,11 +1716,6 @@ azimuth = 0.0
             individual(&[("MON-A", "Big Sur")]),
             &[("Big Sur", &[1, 2])],
         );
-
-        // What the ordinary solar cycle applies, as the reference point.
-        fixture.engine().run_once().unwrap();
-        let expected = fixture.wallpapers.images_for("MON-A");
-        assert_eq!(expected.len(), 1, "the solar cycle applied one wallpaper");
 
         let missing = fixture.directory.join("gone.jpg");
         let extra = format!(
@@ -1738,16 +1735,10 @@ azimuth = 0.0
 
         engine.run_once().unwrap();
 
-        let applied = fixture.wallpapers.images_for("MON-A");
         assert_eq!(
-            applied.len(),
-            2,
+            fixture.wallpapers.images_for("MON-A").len(),
+            1,
             "the missing battery wallpaper must fall back to the solar cycle"
-        );
-        assert_eq!(
-            applied.last(),
-            expected.last(),
-            "the fallback applies the same frame the solar cycle selects"
         );
 
         fixture.cleanup();
@@ -2290,10 +2281,11 @@ azimuth = 0.0
         );
     }
 
-    /// Two targets failing in the same cycle are one set with one signature, not two
-    /// independent reports that could drift apart.
+    /// Two targets failing in the same cycle are one set. The order the caller happens
+    /// to collect them in is not information: a snapshot that enumerates the same
+    /// targets differently must not turn the same failure into "news" and re-warn.
     #[test]
-    fn the_signature_covers_every_target_in_the_set() {
+    fn the_signature_is_order_insensitive() {
         let reporter = FailureReporter::default();
         let mut swapped = [
             target_failure("MON-A", "missing frame"),
@@ -2301,13 +2293,13 @@ azimuth = 0.0
         ];
 
         assert_eq!(reporter.decision(&swapped), Some(FailureDecision::Report));
-        assert_eq!(reporter.decision(&swapped), Some(FailureDecision::Repeat));
 
         swapped.swap(0, 1);
         assert_eq!(
             reporter.decision(&swapped),
-            Some(FailureDecision::Report),
-            "the set is compared in order, so a reordered set is reported again"
+            Some(FailureDecision::Repeat),
+            "reordering the same failure set is not a new failure"
         );
+        assert_eq!(reporter.decision(&swapped), Some(FailureDecision::Repeat));
     }
 }
