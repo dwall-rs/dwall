@@ -612,7 +612,7 @@ pub(crate) struct DailyRandomThemeSelector {
 }
 
 impl DailyRandomThemeSelector {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             last_applied_date: None,
             shuffle_order: Vec::new(),
@@ -621,7 +621,7 @@ impl DailyRandomThemeSelector {
     }
 
     /// Check if theme needs to be switched (new day or first run)
-    pub fn needs_switch(&self, today: &Date) -> bool {
+    pub(crate) fn needs_switch(&self, today: &Date) -> bool {
         match self.last_applied_date {
             None => true,
             Some(ref date) => date != today,
@@ -632,7 +632,7 @@ impl DailyRandomThemeSelector {
     ///
     /// Returns `None` if no themes are available. When all themes have been
     /// used, reshuffles and starts a new round.
-    pub fn select_next<T: AsRef<str>>(&mut self, available_themes: &[T]) -> Option<String> {
+    pub(crate) fn select_next<T: AsRef<str>>(&mut self, available_themes: &[T]) -> Option<String> {
         if available_themes.is_empty() {
             return None;
         }
@@ -675,7 +675,7 @@ impl DailyRandomThemeSelector {
     }
 
     /// Mark that a theme was applied for the given date
-    pub fn mark_applied(&mut self, today: &Date) {
+    pub(crate) fn mark_applied(&mut self, today: &Date) {
         self.last_applied_date = Some(*today);
     }
 
@@ -685,7 +685,7 @@ impl DailyRandomThemeSelector {
     /// rolled again, and it is placed first in a fresh shuffle so it does not
     /// repeat tomorrow while other candidates remain. Returns `false` (leaving
     /// the selector untouched) when the theme is no longer available.
-    pub fn restore<T: AsRef<str>>(
+    pub(crate) fn restore<T: AsRef<str>>(
         &mut self,
         theme_id: &str,
         available: &[T],
