@@ -23,7 +23,7 @@ use crate::{
 /// The selector picks the frame by the angle between sun directions, and curated themes
 /// space their frames by degrees, so this stays well inside the spacing the frame was
 /// chosen for.
-/// `the_default_interval_keeps_the_sun_within_a_twelfth_of_a_degree` pins it.
+/// `the_default_interval_keeps_the_sun_within_an_eighth_of_a_degree` pins it.
 const DEFAULT_INTERVAL_SECONDS: u16 = 15;
 const MIN_INTERVAL_SECONDS: u16 = 1;
 const MAX_INTERVAL_SECONDS: u16 = 3600;
@@ -1622,10 +1622,11 @@ auto_detect_color_mode = true\ngithub_mirror_template = \"https://example.com\"\
 
     /// The altitude lag the default interval must stay under, in degrees.
     ///
-    /// Just above the measured 0.098° and below the 0.197° that 30 seconds would reach.
-    const MAX_ALTITUDE_LAG_DEGREES: f64 = 0.12;
+    /// The measured 15 s lag is 0.098° and 30 s would reach 0.197°, so an eighth of a
+    /// degree (0.125°) accepts the default and rejects doubling it.
+    const MAX_ALTITUDE_LAG_DEGREES: f64 = 0.125;
 
-    /// The worst-case angular rate of the sun over a year at latitudes 0–65°,
+    /// The worst-case angular rate of the sun over six sampled months at latitudes 0–65°,
     /// in degrees per second, for altitude and azimuth.
     ///
     /// This is the quantity the detection interval has to be compared against, and it
@@ -1685,10 +1686,10 @@ auto_detect_color_mode = true\ngithub_mirror_template = \"https://example.com\"\
     /// The default interval must keep the sun within the bound its rationale states.
     ///
     /// 15 seconds at the worst measured altitude rate is 0.098°, 30 seconds would reach
-    /// 0.197°, so the 0.12° bound rejects doubling the default without rejecting the
-    /// current value.
+    /// 0.197°, so the eighth-of-a-degree bound rejects doubling the default without
+    /// rejecting the current value.
     #[test]
-    fn the_default_interval_keeps_the_sun_within_a_twelfth_of_a_degree() {
+    fn the_default_interval_keeps_the_sun_within_an_eighth_of_a_degree() {
         let (altitude_rate, _azimuth_rate) = worst_case_solar_rates();
         let lag = altitude_rate * f64::from(DEFAULT_INTERVAL_SECONDS);
 
