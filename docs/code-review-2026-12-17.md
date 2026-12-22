@@ -181,6 +181,8 @@ UI 能回显守护进程最后一条错误、`ConfigFailureLog` / `empty_cycle_r
 （`settings` / `theme` / `fixed` / `random` / `catalog` / `download` / `update` / `engine` / `ui`，
 写配置只有一个队列）。以下是可以再切一刀的地方：
 
+**2026-12-22 更新：本节 6 项已完成，对应 PR #980–#985（见 §10 的表）；以下建议保留为历史记录。**
+
 1. **`crates/dwall/src/theme.rs`（1561 行，含测试）承担五件事**：主题目录解析、数据读取与 LRU 缓存、校验、
    池过滤、随机选择（`SimpleRng` + `DailyRandomThemeSelector`）。建议拆成 `theme/load.rs`、`theme/validate.rs`、
    `theme/random.rs` 三个子模块（仍在 feature 目录内，不违反 AGENTS 的"按能力不按层"）。
@@ -304,9 +306,19 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 
 另：§7 第 14 条（`random_state` 临时文件断言）与第 15 条里 `theme.rs` 的无用等待已在 main 上复核为已修复；第 15 条的 `config.rs` 测试名与注释仍待修（见下）。
 
+### 第 5 节（结构）后续：已完成
+
+| 项 | PR | 处置 |
+| --- | --- | --- |
+| 5.1 `theme.rs` 拆分 | #984 `e6dae8e` | `theme/{mod,load,validate,random}.rs`；公开路径不变 |
+| 5.2 `theme_engine` 调度部分 | #985 `45568e2` | 探测逻辑移入 `schedule.rs`，`monitor_targets` 移到 `monitor.rs`，引擎保留薄委托 |
+| 5.3 `ConfigWatcher` 独立 | #983 `b1c704a` | `config_watcher.rs`（含 `FileStamp`、`stamp_differs` 与测试） |
+| 5.4 `commands/system.rs` 拆分 | #981 `c1a878d` | `commands/{autostart,update}.rs`，IPC 命令名不变 |
+| 5.5 `theme.rs` 公开面收窄 | #980 `d4299fd` | 仅守护进程使用的项改 `pub(crate)`；删除无调用者的 `random_state::write` 与死变体；`Option<&[String]>` |
+| 5.6 URL 路由合并 | #982 `ba282e8` | `GitHubUrl` 统一构造与解析；`latest` 别名渲染修复 |
+
 **未修复（2026-12-22 复核后）**：
 
-- 第 5 节的模块拆分与公开面收窄（`theme.rs`/`theme_engine.rs`/`config.rs`/`commands/system.rs` 拆分、`theme.rs` 公开面与 `random_state::write`、`Option<&Vec<String>>`、死错误变体，以及 update/mirror 的 URL 路由合并）。
 - 24 h 快照的 oracle（§7 第 15 条）：`solar.rs` 的 `insta` 快照没有独立数值来源，任何实现都能被 `accept`。
 - §7 第 15 条的 `config.rs` 部分：`the_default_interval_keeps_the_frame_within_a_tenth_of_its_neighbour` 的名字与 `/6.0` 断言不符，两处注释仍引用已不存在的 `wallpaper::solar_distance`。
 
