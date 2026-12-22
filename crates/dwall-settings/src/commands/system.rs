@@ -4,6 +4,7 @@
 
 use crate::error::{DwallSettingsError, DwallSettingsResult};
 use crate::filesystem::{move_directory, validate_directory};
+
 /// The Windows user locale as a BCP-47 tag (for example `zh-CN`).
 ///
 /// The webview can report `en-US` even on a Chinese system, so the frontend's
