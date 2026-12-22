@@ -390,6 +390,18 @@ where
         self.reapply_lock_screen.set(true);
     }
 
+    /// The failure set the last reported cycle went through, for the tests.
+    #[cfg(test)]
+    fn reported_failure_signature(&self) -> Option<String> {
+        self.failures.last_signature.borrow().clone()
+    }
+
+    /// The battery failure the last resolution reported, for the tests.
+    #[cfg(test)]
+    fn reported_battery_signature(&self) -> Option<String> {
+        self.battery_failures.last_signature.borrow().clone()
+    }
+
     /// Applies the lock screen wallpaper if enabled
     fn process_lock_screen(
         &self,
@@ -1735,10 +1747,89 @@ azimuth = 0.0
 
         engine.run_once().unwrap();
 
+        let applied = fixture.wallpapers.images_for("MON-A");
         assert_eq!(
-            fixture.wallpapers.images_for("MON-A").len(),
+            applied.len(),
             1,
             "the missing battery wallpaper must fall back to the solar cycle"
+        );
+        assert!(
+            applied[0].ends_with(".jpg") && applied[0] != "gone.jpg",
+            "the applied image has to be the solar frame, not the missing battery file: {applied:?}"
+        );
+
+        fixture.cleanup();
+    }
+
+    /// The lock screen is part of the same reported set as the monitors: with the
+    /// backend no longer logging, a lock-screen failure that is not folded in would be
+    /// invisible.
+    #[test]
+    fn a_failing_lock_screen_is_reported_with_the_monitor_failures() {
+        let mut fixture = Fixture::new(
+            "lock_screen_failure",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        )
+        .with_lock_screen();
+        fixture.wallpapers = RecordingWallpapers::failing_lock_screen();
+
+        let engine = fixture.engine();
+        engine
+            .process_theme_cycle_at(&fixture.position, &summer_noon())
+            .unwrap();
+
+        let signature = engine
+            .reported_failure_signature()
+            .expect("a failing lock screen has to be reported");
+        assert!(
+            signature.contains("lock screen"),
+            "the lock-screen failure has to join the monitor set: {signature}"
+        );
+
+        fixture.cleanup();
+    }
+
+    /// A missing battery wallpaper is its own reported condition: the solar cycle that
+    /// runs afterwards must not clear it, which is why the two reporters are separate.
+    #[test]
+    fn a_missing_battery_wallpaper_is_reported_on_its_own() {
+        let fixture = Fixture::new(
+            "battery_missing_report",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        );
+        let missing = fixture.directory.join("gone.jpg");
+        let extra = format!(
+            r#""battery_wallpaper":{}"#,
+            serde_json::to_string(&missing.to_string_lossy()).unwrap()
+        );
+        let config = fixture.config_with_extra(&extra);
+        let engine = ThemeEngine::new(
+            &config,
+            &fixture.directory,
+            fixture.wallpapers.clone(),
+            Rc::clone(&fixture.monitors),
+            fixture.scheme.clone(),
+            FixedPosition(fixture.position),
+            || true,
+        );
+
+        engine.run_once().unwrap();
+
+        let signature = engine
+            .reported_battery_signature()
+            .expect("a missing battery wallpaper has to be reported");
+        assert!(signature.contains("battery wallpaper"), "{signature}");
+        assert!(
+            signature.contains("gone.jpg"),
+            "the report has to name the file: {signature}"
+        );
+        assert!(
+            engine.reported_failure_signature().is_none(),
+            "the solar fallback succeeded, so the monitor set reports nothing"
         );
 
         fixture.cleanup();
