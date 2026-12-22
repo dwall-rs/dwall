@@ -1,7 +1,6 @@
 //! Theme update engine: applies wallpapers and color scheme for a single cycle.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -10,9 +9,8 @@ use time::OffsetDateTime;
 
 use crate::DwallResult;
 use crate::color_scheme::{ColorScheme, ColorSchemeApplier, ColorSchemeProvider};
-use crate::config::{Config, MonitorSpecificWallpapers};
-use crate::monitor::MonitorProvider;
-use crate::platform::DisplayMonitor;
+use crate::config::Config;
+use crate::monitor::{MonitorProvider, monitor_targets};
 use crate::solar::{Position, PositionProvider, SolarPosition};
 use crate::theme::{
     ThemeData, ThemeError, get_theme_directory_path, load_cached_theme_data, wallpaper_image_path,
@@ -490,14 +488,8 @@ where
 
     /// The themes the schedule probe will read, resolved once per probe.
     ///
-    /// Resolving a theme canonicalizes its directory and stats the manifest, and the
-    /// search evaluates the output a few thousand times — once per 30 seconds of the
-    /// horizon. Doing that inside the probe made one schedule several thousand trips to
-    /// the filesystem for an answer that cannot change between two probe instants.
-    ///
-    /// The result may be empty: a configuration that names no wallpaper still has the
-    /// light/dark switch to schedule, and answering `None` there dropped it back to the
-    /// configured interval.
+    /// Delegates to `schedule::probe_targets`; the display list is read here because
+    /// this type owns the monitor provider and the error log that goes with it.
     fn resolve_probe_targets(&self) -> Option<Vec<Rc<ThemeData>>> {
         let monitors = match self.monitor_provider.get_monitors() {
             Ok(monitors) => monitors,
@@ -512,49 +504,7 @@ where
             }
         };
 
-        // One unreadable theme must not disable the schedule for the monitors that
-        // are fine. Collecting into `Option<Vec<_>>` did exactly that: a single
-        // deleted theme made `next_event_within` answer Nothing, so every frame
-        // switch on every other display waited for the configured interval.
-        let targets: Vec<Rc<ThemeData>> =
-            monitor_targets(self.config.monitor_specific_wallpapers(), &monitors)
-                .filter_map(|(monitor_id, theme_id)| {
-                    let (theme_dir, _) = get_theme_directory_path(self.config, theme_id);
-
-                    match load_cached_theme_data(&theme_dir) {
-                        Ok(data) => Some(data),
-                        Err(e) => {
-                            debug!(
-                                error = %e,
-                                monitor_id = monitor_id,
-                                theme_id = theme_id,
-                                "Skipping an unreadable theme in the schedule probe"
-                            );
-                            None
-                        }
-                    }
-                })
-                .collect();
-
-        Some(targets)
-    }
-
-    /// The image index every configured monitor would show at `solar_position`.
-    ///
-    /// Read-only: nothing is applied, and the selection goes through the same
-    /// [`FrameIndex`](crate::wallpaper::FrameIndex) the cycle uses. `None` means the
-    /// question cannot be answered right now (a theme directory that moved, a monitor
-    /// list that could not be read) — the caller then falls back to its plain interval
-    /// instead of guessing.
-    fn images_at(targets: &[Rc<ThemeData>], solar_position: &SolarPosition) -> Option<Vec<u8>> {
-        targets
-            .iter()
-            .map(|theme_data| {
-                theme_data
-                    .frames
-                    .find_closest_image(solar_position.altitude(), solar_position.azimuth())
-            })
-            .collect()
+        Some(crate::schedule::probe_targets(self.config, &monitors))
     }
 
     /// How long until the daemon's output would change, within `horizon`.
@@ -570,13 +520,16 @@ where
     ) -> Option<Duration> {
         let position = self.last_position.get()?;
         let current_scheme = self.current_scheme_for_schedule();
-        // Resolved before the search: the probe visits thousands of instants, and the
-        // set of themes cannot change between them.
         let targets = self.resolve_probe_targets()?;
 
-        crate::schedule::next_change(now_local, horizon, |at| {
-            self.output_at(&position, at, current_scheme, &targets)
-        })
+        crate::schedule::next_event_within(
+            now_local,
+            horizon,
+            &position,
+            current_scheme,
+            &targets,
+            &self.color_scheme_applier,
+        )
     }
 
     /// The daemon's output at `at`, as one comparable value.
@@ -584,6 +537,7 @@ where
     /// Kept separate from the search so a test can compare the schedule against a
     /// second-by-second scan of the very same function — the search must find the first
     /// change of *this* state, not of a re-implementation of it.
+    #[cfg(test)]
     fn output_at(
         &self,
         position: &Position,
@@ -591,14 +545,13 @@ where
         current_scheme: Option<ColorScheme>,
         targets: &[Rc<ThemeData>],
     ) -> Option<(Vec<u8>, Option<ColorScheme>)> {
-        let solar_position = SolarPosition::new(position, &at.assume_utc());
-        let images = Self::images_at(targets, &solar_position)?;
-        let scheme = current_scheme.map(|current_scheme| {
-            self.color_scheme_applier
-                .scheme_at(at, position, &solar_position, current_scheme)
-        });
-
-        Some((images, scheme))
+        crate::schedule::output_at(
+            position,
+            at,
+            current_scheme,
+            targets,
+            &self.color_scheme_applier,
+        )
     }
 
     /// The scheme the schedule measures changes against: the one the system shows now.
@@ -676,38 +629,6 @@ impl MonitorPassOutcome {
     }
 }
 
-/// The (monitor, theme) pairs a cycle should apply, in monitor order.
-///
-/// A HashMap has no order, so the displays are sorted by the position the system
-/// enumerated them in (the device path breaks a tie). The cycle then applies them and
-/// the lock screen picks the first successful theme from the same order on every run.
-fn monitor_targets<'a>(
-    configs: Option<&'a MonitorSpecificWallpapers>,
-    monitors: &'a HashMap<String, DisplayMonitor>,
-) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
-    let mut ordered: Vec<(&String, &DisplayMonitor)> = monitors.iter().collect();
-    ordered.sort_by(|(left_id, left), (right_id, right)| {
-        left.position_index()
-            .cmp(&right.position_index())
-            .then_with(|| left_id.cmp(right_id))
-    });
-
-    ordered.into_iter().filter_map(move |(monitor_id, _)| {
-        let Some(theme_id) = configs.and_then(|configs| configs.get(monitor_id)) else {
-            debug!(monitor_id = monitor_id, "No theme config, skipping");
-            return None;
-        };
-
-        debug!(
-            monitor_id = monitor_id,
-            theme_id = theme_id,
-            "Processing wallpaper for monitor"
-        );
-
-        Some((monitor_id.as_str(), theme_id.as_str()))
-    })
-}
-
 /// One configured monitor whose wallpaper could not be applied in this cycle.
 struct MonitorFailure {
     monitor_id: String,
@@ -751,13 +672,14 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use std::fs;
 
     use super::*;
     use crate::color_scheme::ColorScheme;
     use crate::config::{MonitorSpecificWallpapers, WallpaperMode};
     use crate::monitor::MonitorSnapshot;
+    use crate::platform::DisplayMonitor;
 
     // ── Doubles ─────────────────────────────────────────────────────────────
     //

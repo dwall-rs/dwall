@@ -6,13 +6,23 @@
 //! question "when does the answer next change?", so the loop can sleep exactly until
 //! then and keep the interval only as the period after which it recomputes anyway.
 //!
-//! The search never re-implements the decision: the caller passes the same function
-//! the cycle uses, evaluated at a future instant. A schedule that disagreed with the
-//! cycle would be worse than no schedule at all.
+//! The search evaluates the daemon's own output function, and the cycle evaluates the
+//! same one: a schedule that disagreed with the cycle would be worse than no schedule
+//! at all.
 
 use std::time::Duration;
 
 use time::OffsetDateTime;
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::color_scheme::{ColorScheme, ColorSchemeApplier, ColorSchemeProvider};
+use crate::config::Config;
+use crate::monitor::monitor_targets;
+use crate::platform::DisplayMonitor;
+use crate::solar::{Position, SolarPosition};
+use crate::theme::{ThemeData, get_theme_directory_path, load_cached_theme_data};
 
 /// How coarsely the search looks for a change before narrowing it down.
 ///
@@ -100,6 +110,102 @@ where
     }
 
     None
+}
+
+/// The themes the schedule probe will read, resolved once per probe.
+///
+/// Resolving a theme canonicalizes its directory and stats the manifest, and the
+/// search evaluates the output a few thousand times — once per 30 seconds of the
+/// horizon. Doing that inside the probe made one schedule several thousand trips to
+/// the filesystem for an answer that cannot change between two probe instants.
+///
+/// The result may be empty: a configuration that names no wallpaper still has the
+/// light/dark switch to schedule, and answering `None` there dropped it back to the
+/// configured interval.
+pub(crate) fn probe_targets(
+    config: &Config,
+    monitors: &HashMap<String, DisplayMonitor>,
+) -> Vec<Rc<ThemeData>> {
+    // One unreadable theme must not disable the schedule for the monitors that are
+    // fine: a single deleted theme making the whole probe empty would delay every frame
+    // switch on every other display until the configured interval.
+    monitor_targets(config.monitor_specific_wallpapers(), monitors)
+        .filter_map(|(monitor_id, theme_id)| {
+            let (theme_dir, _) = get_theme_directory_path(config, theme_id);
+
+            match load_cached_theme_data(&theme_dir) {
+                Ok(data) => Some(data),
+                Err(e) => {
+                    debug!(
+                        error = %e,
+                        monitor_id = monitor_id,
+                        theme_id = theme_id,
+                        "Skipping an unreadable theme in the schedule probe"
+                    );
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
+/// The image index every configured monitor would show at `solar_position`.
+///
+/// Read-only: nothing is applied, and the selection goes through the same
+/// [`FrameIndex`](crate::wallpaper::FrameIndex) the cycle uses. `None` means the
+/// question cannot be answered right now (a theme directory that moved, a monitor
+/// list that could not be read) — the caller then falls back to its plain interval
+/// instead of guessing.
+fn images_at(targets: &[Rc<ThemeData>], solar_position: &SolarPosition) -> Option<Vec<u8>> {
+    targets
+        .iter()
+        .map(|theme_data| {
+            theme_data
+                .frames
+                .find_closest_image(solar_position.altitude(), solar_position.azimuth())
+        })
+        .collect()
+}
+
+/// The daemon's output at `at`, as one comparable value.
+///
+/// Kept separate from the search so the schedule can be compared against a
+/// second-by-second scan of the very same function — the search must find the first
+/// change of *this* state, not of a re-implementation of it.
+pub(crate) fn output_at<C: ColorSchemeProvider>(
+    position: &Position,
+    at: &OffsetDateTime,
+    current_scheme: Option<ColorScheme>,
+    targets: &[Rc<ThemeData>],
+    color_scheme_applier: &ColorSchemeApplier<C>,
+) -> Option<(Vec<u8>, Option<ColorScheme>)> {
+    let solar_position = SolarPosition::new(position, &at.assume_utc());
+    let images = images_at(targets, &solar_position)?;
+
+    let scheme = current_scheme.map(|current_scheme| {
+        color_scheme_applier.scheme_at(at, position, &solar_position, current_scheme)
+    });
+
+    Some((images, scheme))
+}
+
+/// How long until the daemon's output would change, within `horizon`.
+///
+/// "Output" is both what the monitors show and the light/dark scheme, combined into
+/// one state so the loop wakes for whichever comes first. `None` when nothing changes
+/// inside the window, or when the state cannot be evaluated; the caller keeps its
+/// interval, so a missing answer only costs precision.
+pub(crate) fn next_event_within<C: ColorSchemeProvider>(
+    now_local: &OffsetDateTime,
+    horizon: Duration,
+    position: &Position,
+    current_scheme: Option<ColorScheme>,
+    targets: &[Rc<ThemeData>],
+    color_scheme_applier: &ColorSchemeApplier<C>,
+) -> Option<Duration> {
+    next_change(now_local, horizon, |at| {
+        output_at(position, at, current_scheme, targets, color_scheme_applier)
+    })
 }
 
 #[cfg(test)]
