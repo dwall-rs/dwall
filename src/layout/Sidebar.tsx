@@ -101,7 +101,7 @@ export function Sidebar() {
                 aria-current={active() ? "page" : undefined}
                 onClick={() => setView(item.view)}
                 class={clsx(
-                  "group relative flex h-10 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left text-body font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  "group relative flex h-10 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                   active()
                     ? "bg-sidebar-accent text-sidebar-foreground"
                     : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
