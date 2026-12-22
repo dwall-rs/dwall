@@ -35,8 +35,12 @@ pub enum WallpaperError {
     MonitorNotFound(String),
     #[error("Failed to wait for a WinRT operation: {0}")]
     AsyncWait(#[from] AsyncWaitError),
-    #[error("Lock screen image step failed ({step}): {message}")]
-    LockScreen { step: &'static str, message: String },
+    #[error("Lock screen image step failed ({step}): {source}")]
+    LockScreen {
+        step: &'static str,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 }
 
 /// Wraps a failed lock-screen step with the step it was.
@@ -44,10 +48,13 @@ pub enum WallpaperError {
 /// The engine reports one line for the whole target, so that line has to say which step
 /// failed — a bare WinRT error name does not tell the operator whether the image could
 /// not be opened or the policy refused to set it.
-fn lock_screen_step(step: &'static str, error: impl std::fmt::Display) -> WallpaperError {
+fn lock_screen_step(
+    step: &'static str,
+    error: impl std::error::Error + Send + Sync + 'static,
+) -> WallpaperError {
     WallpaperError::LockScreen {
         step,
-        message: error.to_string(),
+        source: Box::new(error),
     }
 }
 
@@ -185,9 +192,9 @@ impl WallpaperSetter {
 
     /// Sets lock screen wallpaper.
     ///
-    /// Every step returns its error untouched: the engine reports a failed lock-screen
-    /// set once per failing cycle, and logging here as well wrote a second record for
-    /// the same failure — up to seven for one attempt.
+    /// Every step returns its error, wrapped with the step's name: the engine reports a
+    /// failed lock-screen set once per distinct failure, so a record here as well wrote
+    /// a second one for the same failure on every failing cycle.
     fn set_lock_screen_image_internal(image_path: &Path, force: bool) -> DwallResult<()> {
         let image_path_hstring = HSTRING::from(image_path);
         let uri = Uri::CreateUri(&image_path_hstring)

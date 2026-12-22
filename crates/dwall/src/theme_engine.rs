@@ -371,7 +371,7 @@ where
             .set_monitor_wallpaper(monitor_id, &image_path)
             .map_err(|e| ThemeError::WallpaperApplyFailed {
                 path: image_path.display().to_string(),
-                cause: e.to_string(),
+                source: Box::new(e),
             })?;
 
         debug!(
@@ -428,7 +428,7 @@ where
             .set_lock_screen_image(&image_path, force)
             .map_err(|e| ThemeError::WallpaperApplyFailed {
                 path: image_path.display().to_string(),
-                cause: e.to_string(),
+                source: Box::new(e),
             })?;
 
         Ok(())
@@ -1786,6 +1786,38 @@ azimuth = 0.0
         assert!(
             signature.contains("lock screen"),
             "the lock-screen failure has to join the monitor set: {signature}"
+        );
+        assert!(
+            signature.contains(".jpg"),
+            "the report has to name the failed image: {signature}"
+        );
+
+        fixture.cleanup();
+    }
+
+    /// A failed monitor apply names the image it could not set: the backend no longer
+    /// logs, and the theme id alone does not say which frame failed.
+    #[test]
+    fn a_failed_monitor_apply_names_the_image() {
+        let fixture = Fixture::new(
+            "failed_image_path",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        )
+        .fail_for(&["MON-A"]);
+
+        let engine = fixture.engine();
+        // Every configured monitor failed, so the cycle reports the error after the
+        // failure set has been recorded.
+        let _ = engine.process_theme_cycle_at(&fixture.position, &summer_noon());
+
+        let signature = engine
+            .reported_failure_signature()
+            .expect("the failing monitor has to be reported");
+        assert!(
+            signature.contains(".jpg"),
+            "the failed image has to be named: {signature}"
         );
 
         fixture.cleanup();
