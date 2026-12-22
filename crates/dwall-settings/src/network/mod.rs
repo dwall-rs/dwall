@@ -9,3 +9,4 @@ pub(crate) mod testing;
 
 pub use client::{DownloadValidator, HttpClient};
 pub use mirror::MirrorUrlResolver;
+pub(crate) use mirror::github_release_asset_url;

@@ -3,6 +3,125 @@
 use dwall::config::Network;
 use tauri::Url;
 
+/// This repository, whose releases and raw files the app addresses.
+pub(crate) const GITHUB_OWNER: &str = "dwall-rs";
+pub(crate) const GITHUB_REPO: &str = "dwall";
+
+const GITHUB_PREFIX: &str = "https://github.com/";
+
+/// A GitHub URL this app builds or mirrors.
+///
+/// `update.rs` builds release-asset URLs while the mirror resolver parses the same
+/// shapes; keeping both behind one type is what stops construction and the "can this
+/// be mirrored?" decision from drifting apart.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum GitHubUrl {
+    Repository {
+        owner: String,
+        repo: String,
+    },
+    ReleaseAsset {
+        owner: String,
+        repo: String,
+        tag: String,
+        asset: String,
+    },
+    RawFile {
+        owner: String,
+        repo: String,
+        path: String,
+    },
+}
+
+impl GitHubUrl {
+    /// This repository's release asset, the only shape `update.rs` constructs.
+    pub(crate) fn release_asset(tag: &str, asset: &str) -> Self {
+        Self::ReleaseAsset {
+            owner: GITHUB_OWNER.to_string(),
+            repo: GITHUB_REPO.to_string(),
+            tag: tag.to_string(),
+            asset: asset.to_string(),
+        }
+    }
+
+    /// Parses the GitHub URL shapes the app addresses; anything else is `None`.
+    pub(crate) fn parse(url: &str) -> Option<Self> {
+        let mut parts = url.strip_prefix(GITHUB_PREFIX)?.split('/');
+
+        let owner = parts
+            .next()
+            .filter(|segment| !segment.is_empty())?
+            .to_string();
+        let repo = parts
+            .next()
+            .filter(|segment| !segment.is_empty())?
+            .to_string();
+
+        let Some(route) = parts.next() else {
+            return Some(Self::Repository { owner, repo });
+        };
+
+        match route {
+            "releases" => match parts.next()? {
+                "download" => {
+                    let tag = parts.next()?.to_string();
+                    let asset = parts.collect::<Vec<_>>().join("/");
+                    (!asset.is_empty()).then_some(Self::ReleaseAsset {
+                        owner,
+                        repo,
+                        tag,
+                        asset,
+                    })
+                }
+                "latest" if parts.next()? == "download" => {
+                    let asset = parts.collect::<Vec<_>>().join("/");
+                    (!asset.is_empty()).then_some(Self::ReleaseAsset {
+                        owner,
+                        repo,
+                        tag: "latest".to_string(),
+                        asset,
+                    })
+                }
+                _ => None,
+            },
+            "raw" => {
+                let path = parts.collect::<Vec<_>>().join("/");
+                (!path.is_empty()).then_some(Self::RawFile { owner, repo, path })
+            }
+            _ => None,
+        }
+    }
+
+    /// The `https://github.com` form of this URL.
+    pub(crate) fn to_github(&self) -> String {
+        match self {
+            Self::Repository { owner, repo } => format!("{GITHUB_PREFIX}{owner}/{repo}"),
+            Self::ReleaseAsset {
+                owner,
+                repo,
+                tag,
+                asset,
+            } if tag == "latest" => {
+                format!("{GITHUB_PREFIX}{owner}/{repo}/releases/latest/download/{asset}")
+            }
+            Self::ReleaseAsset {
+                owner,
+                repo,
+                tag,
+                asset,
+            } => format!("{GITHUB_PREFIX}{owner}/{repo}/releases/download/{tag}/{asset}"),
+            Self::RawFile { owner, repo, path } => {
+                format!("{GITHUB_PREFIX}{owner}/{repo}/raw/{path}")
+            }
+        }
+    }
+}
+
+/// Builds this repository's release-asset URL.
+pub(crate) fn github_release_asset_url(tag: &str, asset: &str) -> String {
+    GitHubUrl::release_asset(tag, asset).to_github()
+}
+
 /// Resolves GitHub URLs to mirror URLs based on network configuration
 pub struct MirrorUrlResolver;
 
@@ -20,20 +139,15 @@ impl MirrorUrlResolver {
                     return github_url.to_owned();
                 }
 
-                let prefix = "https://github.com/";
-                if !github_url.starts_with(prefix) {
+                let Some(GitHubUrl::ReleaseAsset {
+                    owner,
+                    repo,
+                    tag,
+                    asset,
+                }) = GitHubUrl::parse(github_url)
+                else {
                     return github_url.to_owned();
-                }
-
-                let remaining = &github_url[prefix.len()..];
-                let parts: Vec<&str> = remaining.split('/').collect();
-
-                if parts.len() < 2 {
-                    return github_url.to_owned();
-                }
-
-                let owner = parts[0];
-                let repo = parts[1];
+                };
 
                 // A template that cannot express the asset is a configured mirror that
                 // silently sends every download to the host it was meant to avoid. The
@@ -43,41 +157,11 @@ impl MirrorUrlResolver {
                     return github_url.to_owned();
                 }
 
-                if parts.len() >= 6 && parts[2] == "releases" && parts[3] == "download" {
-                    let version = parts[4];
-                    let asset = parts[5..].join("/");
-                    return apply_template(
-                        template,
-                        owner,
-                        repo,
-                        Some(version),
-                        &asset,
-                        github_url,
-                    );
-                }
-
-                if parts.len() >= 6
-                    && parts[2] == "releases"
-                    && parts[3] == "latest"
-                    && parts[4] == "download"
-                {
-                    let asset = parts[5..].join("/");
-                    // `latest` is a real segment of GitHub's download route and every
-                    // proxy that mirrors it passes the alias through, so the template can
-                    // be filled directly. Asking `api.github.com` for the tag made the
-                    // check depend on the very host a mirror is configured to avoid, and
-                    // its failure fell back to the original `github.com` URL.
-                    return apply_template(
-                        template,
-                        owner,
-                        repo,
-                        Some("latest"),
-                        &asset,
-                        github_url,
-                    );
-                }
-
-                github_url.to_owned()
+                // `latest` is a real segment of GitHub's download route and every proxy
+                // that mirrors it passes the alias through, so the template is filled
+                // directly; asking `api.github.com` for the tag made the check depend on
+                // the very host a mirror is configured to avoid.
+                apply_template(template, &owner, &repo, Some(&tag), &asset, github_url)
             }
         }
     }
@@ -85,13 +169,17 @@ impl MirrorUrlResolver {
     /// Resolve a raw GitHub file URL (e.g. a theme thumbnail) through the mirror
     /// template. Unlike [`resolve`](Self::resolve), this is synchronous and does
     /// not require a network round-trip.
+    ///
+    /// Only the shapes this app addresses are rewritten: a raw file, or a repository URL
+    /// with no path. Any other GitHub URL (a release or `/tree/` link) is returned
+    /// untouched — reducing it to the mirrored base would drop the path and produce a
+    /// URL that does not resolve.
     pub fn resolve_raw(network: Option<&Network>, github_url: &str) -> String {
         let Some(Network::GitHubMirrorTemplate(template)) = network else {
             return github_url.to_owned();
         };
 
-        let prefix = "https://github.com/";
-        if template.is_empty() || !github_url.starts_with(prefix) {
+        if template.is_empty() {
             return github_url.to_owned();
         }
 
@@ -99,22 +187,38 @@ impl MirrorUrlResolver {
             return github_url.to_owned();
         }
 
-        let mut parts = github_url[prefix.len()..].split('/');
-        let (Some(owner), Some(repo)) = (parts.next(), parts.next()) else {
+        let Some(url) = GitHubUrl::parse(github_url) else {
             return github_url.to_owned();
         };
 
-        let base_end = template
-            .find("<repo>")
-            .map_or(template.len(), |i| i + "<repo>".len());
-        let base = template[..base_end]
-            .replace("<owner>", owner)
-            .replace("<repo>", repo);
+        let (owner, repo) = match &url {
+            GitHubUrl::RawFile { owner, repo, .. } | GitHubUrl::Repository { owner, repo } => {
+                (owner.as_str(), repo.as_str())
+            }
+            GitHubUrl::ReleaseAsset { .. } => return github_url.to_owned(),
+        };
 
-        let raw_path = github_url.find("/raw/").map_or("", |i| &github_url[i..]);
+        let base = mirrored_base(template, owner, repo);
 
-        format!("{base}{raw_path}")
+        match &url {
+            GitHubUrl::RawFile { path, .. } => format!("{base}/raw/{path}"),
+            _ => base,
+        }
     }
+}
+
+/// A template cut off after `<repo>`, with the owner and repository filled in.
+///
+/// The rest of the template (a path prefix that serves the assets) stays; callers
+/// append the route below it.
+fn mirrored_base(template: &str, owner: &str, repo: &str) -> String {
+    let base_end = template
+        .find("<repo>")
+        .map_or(template.len(), |i| i + "<repo>".len());
+
+    template[..base_end]
+        .replace("<owner>", owner)
+        .replace("<repo>", repo)
 }
 
 /// Whether a template can build a release-asset URL (owner, repo and asset).
@@ -187,6 +291,66 @@ fn apply_template(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_latest_release_url_round_trips_to_the_alias_route() {
+        let latest =
+            GitHubUrl::parse("https://github.com/o/r/releases/latest/download/a.exe").unwrap();
+
+        assert_eq!(
+            latest.to_github(),
+            "https://github.com/o/r/releases/latest/download/a.exe",
+            "the alias is a route, not a tag: rendering it as releases/download/latest/... names nothing"
+        );
+    }
+
+    /// `resolve_raw` rewrites raw files and repository URLs; a release URL is left alone
+    /// rather than reduced to the mirrored base (that dropped the path, so the user was
+    /// sent to a URL that does not resolve).
+    #[test]
+    fn resolve_raw_leaves_a_release_url_alone() {
+        let network = mirror("https://ghproxy.cc/https://github.com/<owner>/<repo>");
+        let url = "https://github.com/dwall-rs/dwall/releases/download/v0.3.0/a.exe";
+
+        assert_eq!(MirrorUrlResolver::resolve_raw(network.as_ref(), url), url);
+    }
+    /// The URL shapes `update.rs` builds and this resolver parses must stay one model:
+    /// construction and the "can it be mirrored?" decision cannot drift apart.
+    #[test]
+    fn github_url_round_trips_the_shapes_the_app_builds() {
+        let asset = GitHubUrl::release_asset("v0.3.0", "Dwall_x64-setup.exe");
+        assert_eq!(
+            asset.to_github(),
+            "https://github.com/dwall-rs/dwall/releases/download/v0.3.0/Dwall_x64-setup.exe"
+        );
+        assert_eq!(GitHubUrl::parse(&asset.to_github()), Some(asset));
+
+        assert_eq!(
+            GitHubUrl::parse("https://github.com/o/r/releases/latest/download/a.exe"),
+            Some(GitHubUrl::ReleaseAsset {
+                owner: "o".into(),
+                repo: "r".into(),
+                tag: "latest".into(),
+                asset: "a.exe".into(),
+            })
+        );
+        assert_eq!(
+            GitHubUrl::parse("https://github.com/o/r/raw/refs/heads/main/x.avif"),
+            Some(GitHubUrl::RawFile {
+                owner: "o".into(),
+                repo: "r".into(),
+                path: "refs/heads/main/x.avif".into(),
+            })
+        );
+        assert_eq!(
+            GitHubUrl::parse("https://github.com/o/r"),
+            Some(GitHubUrl::Repository {
+                owner: "o".into(),
+                repo: "r".into(),
+            })
+        );
+        assert_eq!(GitHubUrl::parse("https://example.com/o/r"), None);
+        assert_eq!(GitHubUrl::parse("https://github.com/o/r/tree/main"), None);
+    }
     fn mirror(template: &str) -> Option<Network> {
         Some(Network::GitHubMirrorTemplate(template.to_string()))
     }
