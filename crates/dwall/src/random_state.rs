@@ -36,7 +36,7 @@ impl RandomSelection {
 }
 
 /// Formats a local date as the `YYYY-MM-DD` key stored in the file.
-pub fn date_key(date: &time::Date) -> String {
+pub(crate) fn date_key(date: &time::Date) -> String {
     format!(
         "{:04}-{:02}-{:02}",
         date.year(),
@@ -56,7 +56,7 @@ pub fn read() -> DwallResult<Option<RandomSelection>> {
 }
 
 /// Reads the persisted selection from `directory`, if any.
-pub fn read_from(directory: &Path) -> DwallResult<Option<RandomSelection>> {
+pub(crate) fn read_from(directory: &Path) -> DwallResult<Option<RandomSelection>> {
     let path = path_in(directory);
     if !path.is_file() {
         return Ok(None);
@@ -65,15 +65,11 @@ pub fn read_from(directory: &Path) -> DwallResult<Option<RandomSelection>> {
     Ok(Some(serde_json::from_str(&content)?))
 }
 
-/// Persists the selection.
-pub fn write(selection: &RandomSelection) -> DwallResult<()> {
-    write_to(&DWALL_CONFIG_DIR, selection)
-}
 /// Removes the persisted selection, if there is one.
 ///
 /// The daemon drops a draw whose theme cannot be applied; leaving the file behind
 /// would let the restore path pick the same theme again on the next start.
-pub fn remove_from(directory: &Path) -> DwallResult<()> {
+pub(crate) fn remove_from(directory: &Path) -> DwallResult<()> {
     match fs::remove_file(path_in(directory)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -86,7 +82,7 @@ pub fn remove_from(directory: &Path) -> DwallResult<()> {
 /// Writes through a sibling temporary file and renames it into place. A crash in
 /// the middle of `fs::write` used to leave a truncated JSON document, and the next
 /// start could only discard it and draw a different theme.
-pub fn write_to(directory: &Path, selection: &RandomSelection) -> DwallResult<()> {
+pub(crate) fn write_to(directory: &Path, selection: &RandomSelection) -> DwallResult<()> {
     let content = serde_json::to_string_pretty(selection)?;
     fs::create_dir_all(directory)?;
 

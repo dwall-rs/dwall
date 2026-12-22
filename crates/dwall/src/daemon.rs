@@ -375,9 +375,9 @@ fn is_download_artifact(name: &str) -> bool {
 }
 
 /// The candidate pool configured for random mode (`None` = every installed theme).
-fn random_pool(config: &Config) -> Option<&Vec<String>> {
+fn random_pool(config: &Config) -> Option<&[String]> {
     match config.wallpaper_mode() {
-        WallpaperMode::Random { pool } => pool.as_ref(),
+        WallpaperMode::Random { pool } => pool.as_deref(),
         WallpaperMode::Fixed { .. } => None,
     }
 }
@@ -1306,7 +1306,7 @@ mod tests {
         config.set_wallpaper_mode(WallpaperMode::Random {
             pool: Some(pool.clone()),
         });
-        assert_eq!(random_pool(&config), Some(&pool));
+        assert_eq!(random_pool(&config), Some(pool.as_slice()));
 
         config.set_wallpaper_mode(WallpaperMode::Fixed {
             monitor_specific_wallpapers: MonitorSpecificWallpapers::All("Alpha".to_string()),
