@@ -129,11 +129,12 @@ path, so it does not see a daemon started with `--config` elsewhere.
 
 ### What makes the daemon stop
 
-The daemon is built to keep running: a failed cycle, an unplugged monitor, a shell that
-does not answer, a location service that is still starting after sign-in — all of those
-are retried with an exponential backoff (5 s doubling to 300 s), because a daemon that
-disappears at logon is worse than one that keeps trying, and nothing would start it
-again.
+The daemon is built to keep running: a cycle in which every configured monitor fails, an
+unplugged monitor, a shell that does not answer, a location service that is still starting
+after sign-in — all of those are retried with an exponential backoff (5 s doubling to
+300 s), because a daemon that disappears at logon is worse than one that keeps trying, and
+nothing would start it again. A partial failure — one monitor, or the lock screen, while
+the rest applies — does not fail the cycle and keeps the normal cadence.
 
 The single exception is exit code 6. Automatic coordinates with location switched off is
 not a failure to retry but the user's own setting, and the alternative — carrying on with

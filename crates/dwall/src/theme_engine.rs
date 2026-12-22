@@ -736,13 +736,13 @@ impl FailureReporter {
             match decision {
                 FailureDecision::Report => warn!(
                     target = %failure.target,
-                    theme_id = failure.theme_id.as_deref().unwrap_or("-"),
+                    theme_id = %failure.theme_id.as_deref().unwrap_or("-"),
                     error = %failure.error,
                     "Failed to apply wallpaper"
                 ),
                 FailureDecision::Repeat => debug!(
                     target = %failure.target,
-                    theme_id = failure.theme_id.as_deref().unwrap_or("-"),
+                    theme_id = %failure.theme_id.as_deref().unwrap_or("-"),
                     error = %failure.error,
                     "Wallpaper still failing"
                 ),
@@ -1788,8 +1788,8 @@ azimuth = 0.0
             "the lock-screen failure has to join the monitor set: {signature}"
         );
         assert!(
-            signature.contains(".jpg"),
-            "the report has to name the failed image: {signature}"
+            signature.contains("Failed to apply wallpaper"),
+            "the report has to wrap the failed set with the image: {signature}"
         );
 
         fixture.cleanup();
@@ -1816,9 +1816,107 @@ azimuth = 0.0
             .reported_failure_signature()
             .expect("the failing monitor has to be reported");
         assert!(
-            signature.contains(".jpg"),
+            signature.contains("Failed to apply wallpaper"),
             "the failed image has to be named: {signature}"
         );
+
+        fixture.cleanup();
+    }
+
+    /// A battery wallpaper that fails on one monitor while the other applies is a
+    /// partial failure: it has to be reported (the backend no longer logs it) and the
+    /// cycle still succeeds, so the daemon keeps its normal cadence.
+    #[test]
+    fn a_partially_failing_battery_wallpaper_is_reported_but_does_not_fail_the_cycle() {
+        let fixture = Fixture::new(
+            "battery_partial",
+            &["MON-A", "MON-B"],
+            individual(&[("MON-A", "Big Sur"), ("MON-B", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        )
+        .fail_for(&["MON-A"]);
+
+        let image = fixture.directory.join("battery.jpg");
+        fs::write(&image, "image").unwrap();
+        let extra = format!(
+            r#""battery_wallpaper":{}"#,
+            serde_json::to_string(&image.to_string_lossy()).unwrap()
+        );
+        let config = fixture.config_with_extra(&extra);
+        let engine = ThemeEngine::new(
+            &config,
+            &fixture.directory,
+            fixture.wallpapers.clone(),
+            Rc::clone(&fixture.monitors),
+            fixture.scheme.clone(),
+            FixedPosition(fixture.position),
+            || true,
+        );
+
+        engine
+            .run_once()
+            .expect("one failing monitor must not fail the cycle");
+
+        let signature = engine
+            .reported_failure_signature()
+            .expect("the failing monitor has to be reported");
+        assert!(signature.contains("MON-A"), "{signature}");
+        assert!(
+            signature.contains("battery.jpg"),
+            "the report has to name the battery wallpaper: {signature}"
+        );
+        assert_eq!(
+            fixture.wallpapers.images_for("MON-B"),
+            vec!["battery.jpg".to_string()],
+            "the healthy monitor still received the battery wallpaper"
+        );
+
+        fixture.cleanup();
+    }
+
+    /// A battery cycle whose lock screen fails must not fail the cycle either: the
+    /// outcome rule is monitor-only, as it is on the solar path.
+    #[test]
+    fn a_failing_battery_lock_screen_does_not_fail_the_cycle() {
+        let mut fixture = Fixture::new(
+            "battery_lock_screen",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        )
+        .with_lock_screen();
+        fixture.wallpapers = RecordingWallpapers::failing_lock_screen();
+
+        let image = fixture.directory.join("battery.jpg");
+        fs::write(&image, "image").unwrap();
+        let json = format!(
+            r#"{{"themes_directory":{},"customized_themes_directory":{},"image_format":"jpeg","lock_screen_wallpaper_enabled":true,"battery_wallpaper":{}}}"#,
+            serde_json::to_string(&fixture.themes_directory.to_string_lossy()).unwrap(),
+            serde_json::to_string(&fixture.themes_directory.join("custom").to_string_lossy())
+                .unwrap(),
+            serde_json::to_string(&image.to_string_lossy()).unwrap(),
+        );
+        let mut config: Config = serde_json::from_str(&json).unwrap();
+        config.set_wallpaper_mode(fixture.config.wallpaper_mode().clone());
+
+        let engine = ThemeEngine::new(
+            &config,
+            &fixture.directory,
+            fixture.wallpapers.clone(),
+            Rc::clone(&fixture.monitors),
+            fixture.scheme.clone(),
+            FixedPosition(fixture.position),
+            || true,
+        );
+
+        engine
+            .run_once()
+            .expect("a failing battery lock screen must not fail the cycle");
+
+        let signature = engine
+            .reported_failure_signature()
+            .expect("the failing lock screen has to be reported");
+        assert!(signature.contains("lock screen"), "{signature}");
 
         fixture.cleanup();
     }
