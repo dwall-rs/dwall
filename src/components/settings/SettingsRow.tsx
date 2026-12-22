@@ -30,8 +30,8 @@ export function SettingsRow(props: Props) {
       )}
     >
       <FieldContent class="gap-1">
-        <FieldTitle class="flex items-center gap-1.5 font-semibold">
-          <span class="text-body">{props.label}</span>
+        <FieldTitle class="flex items-center gap-1.5 text-body font-semibold">
+          {props.label}
           <Check
             class={clsx(
               "size-3.5 text-success transition-all duration-300",
