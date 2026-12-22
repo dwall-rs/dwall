@@ -71,25 +71,36 @@ const CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(5);
 #[derive(Debug, Default)]
 struct ConfigFailureLog {
     last_report: Option<Instant>,
+    /// The error text that was last reported.
+    ///
+    /// The limit exists to stop one unchanged failure from flooding the log. A
+    /// *different* failure is a new event — the user fixed one line and broke another —
+    /// and has to be reported at once, or the newest ERROR in the log is one they have
+    /// already fixed and the window's "last error" shows it too.
+    last_message: Option<String>,
 }
 
 impl ConfigFailureLog {
     /// Whether a failure at `now` may be written at ERROR.
-    fn should_report(&mut self, now: Instant) -> bool {
+    fn should_report(&mut self, now: Instant, message: &str) -> bool {
+        let changed = self.last_message.as_deref() != Some(message);
         let due = self
             .last_report
             .is_none_or(|last| now.saturating_duration_since(last) >= CONFIG_FAILURE_LOG_INTERVAL);
 
-        if due {
+        if due || changed {
             self.last_report = Some(now);
+            self.last_message = Some(message.to_string());
+            return true;
         }
 
-        due
+        false
     }
 
     /// Forgets the last report, so the next failure is reported immediately.
     fn reset(&mut self) {
         self.last_report = None;
+        self.last_message = None;
     }
 }
 
@@ -441,7 +452,7 @@ impl DaemonApplication {
                     // Rate-limited so a permanently unreadable file cannot rotate the
                     // whole log budget away in a few hours. The decision is reused for
                     // the "keeping the last one" line below: they report one event.
-                    let report = config_failure_log.should_report(Instant::now());
+                    let report = config_failure_log.should_report(Instant::now(), &e.to_string());
                     if report {
                         error!(
                             error = %e,
@@ -1044,16 +1055,37 @@ mod tests {
         let mut log = ConfigFailureLog::default();
         let start = Instant::now();
 
-        assert!(log.should_report(start), "the first failure is reported");
-        assert!(!log.should_report(start + Duration::from_secs(1)));
-        assert!(!log.should_report(start + Duration::from_secs(299)));
-        assert!(log.should_report(start + Duration::from_secs(300)));
-        assert!(!log.should_report(start + Duration::from_secs(301)));
+        let message = "expected `=` at line 3";
+
+        assert!(
+            log.should_report(start, message),
+            "the first failure is reported"
+        );
+        assert!(!log.should_report(start + Duration::from_secs(1), message));
+        assert!(!log.should_report(start + Duration::from_secs(299), message));
+        assert!(log.should_report(start + Duration::from_secs(300), message));
+        assert!(!log.should_report(start + Duration::from_secs(301), message));
 
         log.reset();
         assert!(
-            log.should_report(start + Duration::from_secs(302)),
+            log.should_report(start + Duration::from_secs(302), message),
             "a successful read makes the next failure reportable again"
+        );
+    }
+
+    /// A changed failure is a new event: the user fixed one line and broke another, and
+    /// holding it back for five minutes would leave the log — and the window's last
+    /// error — naming the line they already fixed.
+    #[test]
+    fn a_changed_configuration_failure_is_reported_immediately() {
+        let mut log = ConfigFailureLog::default();
+        let start = Instant::now();
+
+        assert!(log.should_report(start, "expected `=` at line 3"));
+        assert!(!log.should_report(start + Duration::from_secs(1), "expected `=` at line 3"));
+        assert!(
+            log.should_report(start + Duration::from_secs(2), "unknown field `interval`"),
+            "a different error has to be reported without waiting out the interval"
         );
     }
 
