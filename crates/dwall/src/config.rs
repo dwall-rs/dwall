@@ -697,6 +697,23 @@ fn parse_raw_config(content: &str) -> Result<(RawConfig, Vec<String>), ConfigErr
 
     Ok((raw_config, unknown))
 }
+/// The keys a warning may name: at most 16, each shortened so one pathological key
+/// cannot fill the log line.
+fn reportable_unknown_keys(keys: &[String]) -> Vec<String> {
+    const MAX_REPORTED_UNKNOWN_KEYS: usize = 16;
+    const MAX_REPORTED_KEY_CHARS: usize = 64;
+
+    keys.iter()
+        .take(MAX_REPORTED_UNKNOWN_KEYS)
+        .map(|key| {
+            let mut short: String = key.chars().take(MAX_REPORTED_KEY_CHARS).collect();
+            if key.chars().count() > MAX_REPORTED_KEY_CHARS {
+                short.push('…');
+            }
+            short
+        })
+        .collect()
+}
 // ── Config file I/O ─────────────────────────────────────────────────────────
 
 /// Reads configuration from the filesystem.
@@ -716,15 +733,14 @@ impl ConfigReader {
         let (raw_config, unknown_keys) = parse_raw_config(&content)?;
 
         if !unknown_keys.is_empty() {
-            // Bounded: a pathological file could list thousands of paths, and this log
-            // is the daemon's normal output.
-            const MAX_REPORTED_UNKNOWN_KEYS: usize = 16;
             let count = unknown_keys.len();
-            let mut reported = unknown_keys;
-            reported.truncate(MAX_REPORTED_UNKNOWN_KEYS);
+            // Bounded: a pathological file could list thousands of keys, and this log
+            // is the daemon's normal output.
+            let reported = reportable_unknown_keys(&unknown_keys);
 
             warn!(
                 count = count,
+                omitted = count - reported.len(),
                 keys = ?reported,
                 "Configuration contains unknown keys; they are ignored"
             );
@@ -1143,6 +1159,22 @@ mod tests {
         );
     }
 
+    /// The warning line is bounded in both directions: a file with many unknown keys, or
+    /// one with an enormous key, must not fill the log.
+    #[test]
+    fn the_unknown_key_report_is_bounded_and_shortened() {
+        let many: Vec<String> = (0..20).map(|i| format!("extra{i}")).collect();
+        assert_eq!(reportable_unknown_keys(&many).len(), 16);
+
+        let long = reportable_unknown_keys(&["k".repeat(200)]);
+        assert_eq!(long.len(), 1);
+        assert_eq!(
+            long[0].chars().count(),
+            65,
+            "64 characters plus an ellipsis"
+        );
+        assert!(long[0].ends_with('…'));
+    }
     /// The deserializer aliases exist for old spellings; they are known keys, not typos.
     #[test]
     fn legacy_aliases_are_not_reported_as_unknown() {
