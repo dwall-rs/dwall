@@ -1179,13 +1179,6 @@ mod tests {
         );
     }
 
-    /// Published solar-noon values against the position this code computes.
-    ///
-    /// Times are the `solar_noon` UTC instants from `api.sunrise-sunset.org` for each
-    /// site and date (queried 2026-12-22); the culmination altitude is the solstice
-    /// triangle `90° - |latitude - declination|` with the published obliquity of 23.44°.
-    /// The old 24 h snapshot recorded 126 raw numbers with no independent source, so any
-    /// self-consistent implementation — a wrong sign included — was accepted.
     /// One site and date, with the values published for it.
     struct PublishedNoon {
         label: &'static str,
@@ -1282,6 +1275,7 @@ mod tests {
             }
         }
     }
+
     // ── Physics invariants ──────────────────────────────────────────────────
     //
     // These check the geometry against facts that hold for any correct solar
