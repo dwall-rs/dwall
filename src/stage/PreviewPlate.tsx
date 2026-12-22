@@ -133,7 +133,7 @@ export function PreviewPlate(props: Props) {
         when={displayed()}
         fallback={
           <div class="flex h-full w-full flex-col items-center justify-center gap-2 bg-card text-center">
-            <span class="font-display text-subhead font-semibold">
+            <span class="font-display text-card-title font-semibold">
               {props.themeName}
             </span>
             <span class="text-body-sm text-muted-foreground">
