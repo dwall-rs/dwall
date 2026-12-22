@@ -101,6 +101,14 @@ impl GitHubUrl {
                 repo,
                 tag,
                 asset,
+            } if tag == "latest" => {
+                format!("{GITHUB_PREFIX}{owner}/{repo}/releases/latest/download/{asset}")
+            }
+            Self::ReleaseAsset {
+                owner,
+                repo,
+                tag,
+                asset,
             } => format!("{GITHUB_PREFIX}{owner}/{repo}/releases/download/{tag}/{asset}"),
             Self::RawFile { owner, repo, path } => {
                 format!("{GITHUB_PREFIX}{owner}/{repo}/raw/{path}")
@@ -161,6 +169,11 @@ impl MirrorUrlResolver {
     /// Resolve a raw GitHub file URL (e.g. a theme thumbnail) through the mirror
     /// template. Unlike [`resolve`](Self::resolve), this is synchronous and does
     /// not require a network round-trip.
+    ///
+    /// Only the shapes this app addresses are rewritten: a raw file, or a repository URL
+    /// with no path. Any other GitHub URL (a release or `/tree/` link) is returned
+    /// untouched — reducing it to the mirrored base would drop the path and produce a
+    /// URL that does not resolve.
     pub fn resolve_raw(network: Option<&Network>, github_url: &str) -> String {
         let Some(Network::GitHubMirrorTemplate(template)) = network else {
             return github_url.to_owned();
@@ -207,6 +220,7 @@ fn mirrored_base(template: &str, owner: &str, repo: &str) -> String {
         .replace("<owner>", owner)
         .replace("<repo>", repo)
 }
+
 /// Whether a template can build a release-asset URL (owner, repo and asset).
 fn template_serves_release_assets(template: &str) -> bool {
     template_has_placeholders(template) && template.contains("<asset>")
@@ -277,6 +291,28 @@ fn apply_template(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_latest_release_url_round_trips_to_the_alias_route() {
+        let latest =
+            GitHubUrl::parse("https://github.com/o/r/releases/latest/download/a.exe").unwrap();
+
+        assert_eq!(
+            latest.to_github(),
+            "https://github.com/o/r/releases/latest/download/a.exe",
+            "the alias is a route, not a tag: rendering it as releases/download/latest/... names nothing"
+        );
+    }
+
+    /// `resolve_raw` rewrites raw files and repository URLs; a release URL is left alone
+    /// rather than reduced to the mirrored base (that dropped the path, so the user was
+    /// sent to a URL that does not resolve).
+    #[test]
+    fn resolve_raw_leaves_a_release_url_alone() {
+        let network = mirror("https://ghproxy.cc/https://github.com/<owner>/<repo>");
+        let url = "https://github.com/dwall-rs/dwall/releases/download/v0.3.0/a.exe";
+
+        assert_eq!(MirrorUrlResolver::resolve_raw(network.as_ref(), url), url);
+    }
     /// The URL shapes `update.rs` builds and this resolver parses must stay one model:
     /// construction and the "can it be mirrored?" decision cannot drift apart.
     #[test]
