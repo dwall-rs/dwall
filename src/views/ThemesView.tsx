@@ -172,7 +172,8 @@ export function ThemesView() {
             value={query()}
             onInput={(value) => setQuery(String(value))}
             placeholder={t("library.search")}
-            class="h-9 rounded-full border-border bg-card pl-8.5 text-body-sm"
+            class="h-9 rounded-full border-border bg-card pl-8.5"
+            style={{ "font-size": "var(--text-body-sm)" }}
           />
         </div>
 

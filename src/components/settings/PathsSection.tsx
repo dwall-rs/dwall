@@ -163,7 +163,8 @@ export function PathsSection() {
                   value={settingsStore.config?.network as string}
                   onChange={(v) => patch({ network: v })}
                   placeholder="https://ghproxy.example/https://github.com/<owner>/<repo>"
-                  class="font-mono text-body-sm"
+                  class="font-mono"
+                  style={{ "font-size": "var(--text-body-sm)" }}
                 />
                 <InputGroupAddon align="inline-end">
                   <InputGroupButton
@@ -195,7 +196,8 @@ export function PathsSection() {
                       value={socks().host}
                       onChange={(v) => patchSocks5({ host: v })}
                       placeholder="127.0.0.1"
-                      class="font-mono text-body-sm"
+                      class="font-mono"
+                      style={{ "font-size": "var(--text-body-sm)" }}
                     />
                   </Field>
                   <Field>
@@ -210,7 +212,8 @@ export function PathsSection() {
                           port: normalizeInteger(v, 1, 65535, 1080),
                         })
                       }
-                      class="font-mono text-body-sm"
+                      class="font-mono"
+                      style={{ "font-size": "var(--text-body-sm)" }}
                     />
                   </Field>
                 </FieldGroup>
