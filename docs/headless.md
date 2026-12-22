@@ -36,8 +36,8 @@ bun run build:daemon   # cargo build -p dwall --release --features build-script,
 
 The first run writes a default file with a comment header there, so there is always
 something to edit; every key is optional and falls back to its default.
-Top-level keys this version does not recognize are ignored and logged as a warning:
-a misspelled key keeps its default instead of making the file invalid. It covers
+Top-level keys this version does not recognize are ignored and logged as a warning on
+the console: a misspelled key keeps its default instead of making the file invalid. It covers
 wallpaper mode (`fixed` per monitor, or `random` with an optional pool drawn daily),
 the theme directories, the update interval in seconds (default 15, range 1–3600),
 image format, system light/dark switching (on by default), lock-screen wallpaper,
