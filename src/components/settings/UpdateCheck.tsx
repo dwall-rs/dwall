@@ -45,9 +45,11 @@ export function UpdateCheck() {
                   <DialogTrigger
                     variant="ghost"
                     size="xs"
-                    class="ml-auto h-auto shrink-0 px-1.5 py-0 text-label font-normal text-primary hover:bg-primary/10"
+                    class="ml-auto h-auto shrink-0 px-1.5 py-0 font-normal text-primary hover:bg-primary/10"
                   >
-                    {t("settings.about.whatsNew")}
+                    <span class="text-label">
+                      {t("settings.about.whatsNew")}
+                    </span>
                   </DialogTrigger>
                   <DialogContent class="sm:max-w-2xl!">
                     <DialogHeader class="pr-8">

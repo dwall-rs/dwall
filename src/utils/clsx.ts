@@ -1,28 +1,27 @@
 import type { JSX } from "@solidjs/web";
-import { twMerge } from "tailwind-merge";
+import { createCn } from "cn/config";
 
-/** Flattens the class forms Solid 2 accepts (strings, nested arrays, condition objects). */
-const flatten = (value: JSX.ClassValue, out: string[]): void => {
-  if (value === null || value === undefined || value === false) return;
-  if (typeof value === "string") {
-    if (value) out.push(value);
-    return;
-  }
-  if (typeof value === "number") {
-    out.push(String(value));
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const entry of value) flatten(entry, out);
-    return;
-  }
-  for (const [name, enabled] of Object.entries(value)) {
-    if (enabled) out.push(name);
-  }
-};
+/// Our type scale names (`--text-*` in `styles/index.css`) are not in Tailwind's
+/// default size scale, and `cn`'s default tables read an unknown `text-*` class as a
+/// text colour. A component that
+/// passed `text-body-sm` next to `text-muted-foreground` therefore lost the size and
+/// fell back to the inherited 16px. Registering the names as sizes makes them merge
+/// as sizes; everything else keeps `cn`'s default behaviour.
+export const TYPE_SCALE_TOKENS = [
+  "caption",
+  "label",
+  "body-sm",
+  "body",
+  "subtitle",
+  "subhead",
+  "card-title",
+  "heading",
+  "title",
+  "page-title",
+  "display",
+  "hero",
+] as const;
 
-export const clsx = (...classes: JSX.ClassValue[]): string => {
-  const out: string[] = [];
-  for (const value of classes) flatten(value, out);
-  return twMerge(out);
-};
+const merge = createCn({ extend: { theme: { text: [...TYPE_SCALE_TOKENS] } } });
+
+export const clsx = (...classes: JSX.ClassValue[]): string => merge(...classes);

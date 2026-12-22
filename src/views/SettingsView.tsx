@@ -92,7 +92,7 @@ export function SettingsView() {
       <PageHeader title={t("settings.title")} subtitle={t("settings.subtitle")}>
         <span
           class={clsx(
-            "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-caption font-medium",
+            "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-label font-medium",
             failed()
               ? "border-destructive/35 bg-destructive-dim text-destructive"
               : dirty()
@@ -138,7 +138,7 @@ export function SettingsView() {
                   aria-current={isActive() ? "true" : undefined}
                   onClick={() => jump(section.id)}
                   class={clsx(
-                    "group flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-[9px] px-2.5 text-left text-label font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                    "group flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-[9px] px-2.5 text-left text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                     isActive()
                       ? "bg-card text-foreground shadow-[inset_0_0_0_1px_var(--border)]"
                       : "text-muted-foreground hover:bg-card/60 hover:text-foreground",

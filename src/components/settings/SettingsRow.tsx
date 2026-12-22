@@ -40,8 +40,8 @@ export function SettingsRow(props: Props) {
           />
         </FieldTitle>
         <Show when={props.desc}>
-          <FieldDescription class="max-w-[62ch] text-body-sm leading-relaxed">
-            {props.desc}
+          <FieldDescription class="max-w-[62ch] leading-relaxed">
+            <span class="text-body-sm">{props.desc}</span>
           </FieldDescription>
         </Show>
       </FieldContent>
