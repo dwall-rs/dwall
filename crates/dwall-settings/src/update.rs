@@ -44,12 +44,6 @@ pub const GITCODE_TIMEZONE: &str = "Asia/Shanghai";
 pub const GITCODE_MANIFEST_BASE: &str =
     "https://gitcode.com/dwall-rs/dwall-release/releases/download";
 
-/// GitHub's release-download route of this repository, addressed by tag.
-///
-/// Built here rather than read from the manifest: the manifest does not always carry a
-/// download URL, and the tag addresses the same file on the mirror too.
-const GITHUB_RELEASES_BASE: &str = "https://github.com/dwall-rs/dwall/releases/download";
-
 /// Where the installer of an update is downloaded from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateSource {
@@ -363,7 +357,7 @@ pub fn installer_endpoint(
 
     match source {
         UpdateSource::Gitcode => format!("{GITCODE_MANIFEST_BASE}/{tag}/{asset}"),
-        UpdateSource::Github => format!("{GITHUB_RELEASES_BASE}/{tag}/{asset}"),
+        UpdateSource::Github => crate::network::github_release_asset_url(tag, asset),
     }
 }
 
