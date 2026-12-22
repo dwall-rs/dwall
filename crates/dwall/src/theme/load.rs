@@ -239,7 +239,7 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
     let solar_config_path = theme_dir.join(SOLAR_CONFIG_FILENAME);
     if !solar_config_path.exists() {
         // Debug rather than error: the engine reports this once per failure (see
-        // `ThemeEngine::report_failures`), and a broken theme is retried every
+        // `ThemeEngine`'s failure reporter), and a broken theme is retried every
         // cycle — one error line per cycle rotated the log within days.
         debug!(
             solar_config_path = %solar_config_path.display(),

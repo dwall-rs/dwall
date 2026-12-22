@@ -101,15 +101,8 @@ impl WallpaperSetter {
         ensure_com_initialized();
 
         let desktop_wallpaper: IDesktopWallpaper =
-            unsafe { CoCreateInstance(&DesktopWallpaper as *const _, None, CLSCTX_ALL) }.map_err(
-                |e| {
-                    error!(
-                        error = %e,
-                        "Failed to create desktop wallpaper COM instance"
-                    );
-                    WallpaperError::Instance(e)
-                },
-            )?;
+            unsafe { CoCreateInstance(&DesktopWallpaper as *const _, None, CLSCTX_ALL) }
+                .map_err(WallpaperError::Instance)?;
 
         Ok(Self {
             desktop_wallpaper,
@@ -124,13 +117,13 @@ impl WallpaperSetter {
         image_path: &Path,
     ) -> DwallResult<()> {
         if !image_path.exists() {
-            error!(
-                image_path = %image_path.display(),
-                "Image path does not exist. Cannot proceed with wallpaper setting."
-            );
-            return Err(
-                std::io::Error::new(std::io::ErrorKind::NotFound, "Image file not found").into(),
-            );
+            // The path is part of the error so the one report the engine writes names
+            // the file; logging here duplicated that report on every cycle.
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("Image file not found: {}", image_path.display()),
+            )
+            .into());
         }
 
         // A monitor that is not in the snapshot may have been attached after it was
@@ -142,7 +135,7 @@ impl WallpaperSetter {
         let monitors = if cached_monitors.contains_key(monitor_id) {
             &cached_monitors
         } else {
-            warn!(
+            debug!(
                 monitor_id = monitor_id,
                 "Monitor is not in the cached configuration, refreshing before applying"
             );
@@ -150,26 +143,16 @@ impl WallpaperSetter {
             &refreshed_monitors
         };
 
-        let monitor = monitors.get(monitor_id).ok_or_else(|| {
-            error!(
-                monitor_id = monitor_id,
-                "Monitor with specified ID not found"
-            );
-            WallpaperError::MonitorNotFound(monitor_id.to_string())
-        })?;
+        let monitor = monitors
+            .get(monitor_id)
+            .ok_or_else(|| WallpaperError::MonitorNotFound(monitor_id.to_string()))?;
 
         if let Err(error) = self.set_wallpaper(monitor, image_path) {
             match error {
                 WallpaperError::SetWallpaper(_) => {
                     self.retry_set_wallpaper(monitor_id, image_path)?
                 }
-                _ => {
-                    error!(
-                        error = %error,
-                        "Failed to set wallpaper for monitor"
-                    );
-                    return Err(error.into());
-                }
+                _ => return Err(error.into()),
             }
         }
 
@@ -186,17 +169,14 @@ impl WallpaperSetter {
         self.monitor_provider.refresh_monitors()
     }
 
-    /// Sets lock screen wallpaper
+    /// Sets lock screen wallpaper.
+    ///
+    /// Every step returns its error untouched: the engine reports a failed lock-screen
+    /// set once per failing cycle, and logging here as well wrote a second record for
+    /// the same failure — up to seven for one attempt.
     fn set_lock_screen_image_internal(image_path: &Path, force: bool) -> DwallResult<()> {
         let image_path_hstring = HSTRING::from(image_path);
-        let uri = Uri::CreateUri(&image_path_hstring).map_err(|e| {
-            error!(
-                path = %image_path.display(),
-                error = %e,
-                "Failed to create URI for lock screen image"
-            );
-            e
-        })?;
+        let uri = Uri::CreateUri(&image_path_hstring)?;
 
         debug!(path = ?uri.DisplayUri(), "Target lock screen image");
 
@@ -217,77 +197,31 @@ impl WallpaperSetter {
             }
         }
 
-        let file = StorageFile::GetFileFromPathAsync(&image_path_hstring).map_err(|e| {
-            error!(
-                path = %image_path.display(),
-                error = %e,
-                "Failed to get storage file for lock screen"
-            );
-            e
-        })?;
-
-        let file = async_operation::wait(&file, LOCK_SCREEN_TIMEOUT).map_err(|e| {
-            error!(
-                path = %image_path.display(),
-                error = %e,
-                "Failed to retrieve async storage file"
-            );
-            e
-        })?;
-
-        let i_storage_file: IStorageFile = file.cast().map_err(|e| {
-            error!(
-                path = %image_path.display(),
-                error = %e,
-                "Failed to cast storage file"
-            );
-            e
-        })?;
-
-        let result = LockScreen::SetImageFileAsync(&i_storage_file).map_err(|e| {
-            error!(
-                path = %image_path.display(),
-                error = %e,
-                "Failed to set lock screen image async"
-            );
-            e
-        })?;
-
-        async_operation::wait_action(&result, LOCK_SCREEN_TIMEOUT).map_err(|e| {
-            error!(
-                path = %image_path.display(),
-                error = %e,
-                "Failed to complete lock screen image setting"
-            );
-            e
-        })?;
+        let file = StorageFile::GetFileFromPathAsync(&image_path_hstring)?;
+        let file = async_operation::wait(&file, LOCK_SCREEN_TIMEOUT)?;
+        let i_storage_file: IStorageFile = file.cast()?;
+        let result = LockScreen::SetImageFileAsync(&i_storage_file)?;
+        async_operation::wait_action(&result, LOCK_SCREEN_TIMEOUT)?;
 
         info!(path = %image_path.display(), "Lock screen image updated");
         Ok(())
     }
 
     fn retry_set_wallpaper(&self, monitor_id: &str, wallpaper_path: &Path) -> DwallResult<()> {
-        warn!("Refreshing monitor information and retrying...");
+        // One refresh per failed monitor is normal after a hot-plug; the failure that
+        // survives the retry is reported once by the engine.
+        debug!(
+            monitor_id = monitor_id,
+            "Refreshing the monitor list and retrying"
+        );
         self.reload_monitor_configuration()?;
 
         let monitors = self.list_available_monitors()?;
-        let monitor = monitors.get(monitor_id).ok_or_else(|| {
-            error!(
-                monitor_id = monitor_id,
-                "Monitor with specified ID not found"
-            );
-            WallpaperError::MonitorNotFound(monitor_id.to_string())
-        })?;
+        let monitor = monitors
+            .get(monitor_id)
+            .ok_or_else(|| WallpaperError::MonitorNotFound(monitor_id.to_string()))?;
 
-        self.set_wallpaper(monitor, wallpaper_path).map_err(|e| {
-            error!(
-                error = %e,
-                monitor_id = monitor_id,
-                wallpaper_path = %wallpaper_path.display(),
-                "Failed to set wallpaper for monitor after refresh"
-            );
-            e
-        })?;
+        self.set_wallpaper(monitor, wallpaper_path)?;
 
         Ok(())
     }
@@ -308,7 +242,10 @@ impl WallpaperSetter {
                 Err(e) => {
                     // Treat "unknown" as "not the requested wallpaper" so a transient
                     // COM failure does not stop the cycle from applying it.
-                    warn!(
+                    // Normal state on some shells: apply the wallpaper and let the
+                    // comparison succeed next cycle. The engine reports anything that
+                    // actually fails to apply.
+                    debug!(
                         error = %e,
                         monitor_path = %monitor_path,
                         "Failed to read the current wallpaper; applying anyway"
@@ -372,23 +309,14 @@ impl WallpaperSetter {
                 );
                 Ok(())
             }
-            Err(e) => {
-                error!(
-                    error = %e,
-                    monitor_id = monitor.device_path(),
-                    wallpaper_path = %wallpaper_path,
-                    "Failed to set wallpaper for monitor"
-                );
-                Err(WallpaperError::SetWallpaper(e))
-            }
+            // The engine reports this once per failing set; logging it here as well
+            // wrote a record per monitor per cycle.
+            Err(e) => Err(WallpaperError::SetWallpaper(e)),
         }
     }
 
     fn get_current_lock_screen_image() -> DwallResult<Uri> {
-        let result = LockScreen::OriginalImageFile().map_err(|e| {
-            error!(error = %e, "Failed to retrieve lock screen image");
-            e
-        })?;
+        let result = LockScreen::OriginalImageFile()?;
 
         debug!(path = ?result.DisplayUri(), "Current lock screen image");
         Ok(result)

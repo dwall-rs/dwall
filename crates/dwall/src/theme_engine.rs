@@ -61,15 +61,19 @@ where
     /// clears that, and the comparison would otherwise skip it until the theme's frame
     /// changes — hours later.
     reapply_lock_screen: Cell<bool>,
-    /// The failures the last cycle reported, as one comparable signature.
+    /// Reports the solar and lock-screen failures of a cycle once per distinct set.
     ///
     /// A theme that cannot be applied fails on every cycle (a deleted frame, a
     /// manifest that no longer parses), and a partial failure does not take the
     /// daemon's backoff — `process_theme_cycle_at` only errors when every configured
     /// monitor failed. Repeating the same warning every interval rotated the log
-    /// through its whole budget, so repeats are demoted to `debug!` until the
-    /// failure changes or a cycle succeeds.
-    last_failures: RefCell<Option<String>>,
+    /// through its whole budget, so the set is reported once and repeats are demoted
+    /// to `debug!` until it changes or a cycle succeeds.
+    failures: FailureReporter,
+    /// The battery path returns before the solar cycle, so its own failures —
+    /// including a configured battery wallpaper that no longer exists — need their
+    /// own signature; otherwise the solar report would clear them every cycle.
+    battery_failures: FailureReporter,
 }
 
 impl<'a, M, W, C, P> ThemeEngine<'a, M, W, C, P>
@@ -105,7 +109,8 @@ where
             power_status,
             empty_cycle_reported: Cell::new(false),
             reapply_lock_screen: Cell::new(false),
-            last_failures: RefCell::new(None),
+            failures: FailureReporter::default(),
+            battery_failures: FailureReporter::default(),
         }
     }
 
@@ -132,17 +137,20 @@ where
     fn active_battery_wallpaper(&self) -> Option<&Path> {
         let path = self.config.battery_wallpaper()?;
         if !(self.power_status)() {
+            // The condition is gone; a failure recorded on battery must not linger.
+            self.battery_failures.clear();
             return None;
         }
 
         if !path.is_file() {
-            warn!(
-                path = %path.display(),
-                "Battery wallpaper does not exist; falling back to solar wallpapers"
-            );
+            self.battery_failures.report(&[WallpaperFailure::for_target(
+                "battery wallpaper",
+                &format_args!("{} does not exist", path.display()),
+            )]);
             return None;
         }
 
+        self.battery_failures.clear();
         Some(path)
     }
 
@@ -157,34 +165,32 @@ where
             .apply_battery_scheme(self.config, &now_local)?;
 
         let monitors = self.monitor_provider.get_monitors()?;
-        let mut failed = 0;
+        let mut failures = Vec::new();
 
         for monitor_id in monitors.keys() {
             if let Err(e) = self
                 .wallpaper_setter
                 .set_monitor_wallpaper(monitor_id, path)
             {
-                failed += 1;
-                warn!(
-                    error = %e,
-                    monitor_id = monitor_id,
-                    path = %path.display(),
-                    "Failed to apply the battery wallpaper to a monitor"
-                );
+                failures.push(WallpaperFailure::for_monitor(monitor_id, None, &e));
             }
         }
+
+        // Monitor failures only: a lock-screen failure does not mean the monitors are
+        // covered, so it must not change the cycle's outcome.
+        let failed = failures.len();
 
         if self.config.lock_screen_wallpaper_enabled()
             && let Err(e) = self
                 .wallpaper_setter
                 .set_lock_screen_image(path, self.reapply_lock_screen.replace(false))
         {
-            warn!(
-                error = %e,
-                path = %path.display(),
-                "Failed to apply the battery wallpaper to the lock screen"
-            );
+            failures.push(WallpaperFailure::for_target("lock screen", &e));
         }
+
+        // One report for the set: the battery cycle repeats every interval, so the same
+        // missing file or unwritable monitor must not warn every time.
+        self.failures.report(&failures);
 
         if failed > 0 && failed == monitors.len() {
             return Err(ThemeError::AllConfiguredMonitorsFailed { failed }.into());
@@ -271,13 +277,16 @@ where
             },
             &mut failures,
         );
-        self.report_failures(&failures);
 
         if let Some(theme_id) = lock_screen_theme.as_deref()
             && let Err(e) = self.process_lock_screen(&solar_position, theme_id)
         {
-            warn!(error = %e, theme_id = theme_id, "Failed to apply lock screen wallpaper");
+            failures.push(WallpaperFailure::for_target("lock screen", &e));
         }
+
+        // One report per cycle: the monitors and the lock screen share one signature,
+        // so a cycle that keeps failing the same way warns once and then stays quiet.
+        self.failures.report(&failures);
 
         // Runs even when no wallpaper could be applied: the light/dark switch is
         // driven by the sun and has nothing to do with a broken theme.
@@ -326,46 +335,6 @@ where
         }
 
         Ok(())
-    }
-
-    /// Reports this cycle's failures, demoting a repeat of the previous cycle's set.
-    fn report_failures(&self, failures: &[MonitorFailure]) {
-        if failures.is_empty() {
-            self.last_failures.replace(None);
-            return;
-        }
-
-        let signature = failures
-            .iter()
-            .map(|failure| {
-                format!(
-                    "{}\u{1}{}\u{1}{}",
-                    failure.monitor_id, failure.theme_id, failure.error
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\u{2}");
-        let repeated = self.last_failures.borrow().as_deref() == Some(signature.as_str());
-
-        for failure in failures {
-            if repeated {
-                debug!(
-                    error = %failure.error,
-                    monitor_id = %failure.monitor_id,
-                    theme_id = %failure.theme_id,
-                    "Wallpaper still failing for monitor"
-                );
-            } else {
-                warn!(
-                    error = %failure.error,
-                    monitor_id = %failure.monitor_id,
-                    theme_id = %failure.theme_id,
-                    "Failed to apply wallpaper for monitor"
-                );
-            }
-        }
-
-        self.last_failures.replace(Some(signature));
     }
 
     fn process_single(
@@ -629,11 +598,118 @@ impl MonitorPassOutcome {
     }
 }
 
-/// One configured monitor whose wallpaper could not be applied in this cycle.
-struct MonitorFailure {
-    monitor_id: String,
-    theme_id: String,
+/// One target whose wallpaper could not be applied in this cycle.
+struct WallpaperFailure {
+    /// A monitor's device path, or a named target such as `lock screen`.
+    target: String,
+    /// The theme the target was asked to show, when the failure belongs to a theme.
+    theme_id: Option<String>,
     error: String,
+}
+
+impl WallpaperFailure {
+    fn for_monitor(
+        monitor_id: &str,
+        theme_id: Option<&str>,
+        error: &dyn std::fmt::Display,
+    ) -> Self {
+        Self {
+            target: monitor_id.to_string(),
+            theme_id: theme_id.map(str::to_string),
+            error: error.to_string(),
+        }
+    }
+
+    fn for_target(target: &str, error: &dyn std::fmt::Display) -> Self {
+        Self {
+            target: target.to_string(),
+            theme_id: None,
+            error: error.to_string(),
+        }
+    }
+
+    /// The comparable form used to tell "the same failure again" from a new one.
+    fn signature(&self) -> String {
+        format!(
+            "{}\u{1}{}\u{1}{}",
+            self.target,
+            self.theme_id.as_deref().unwrap_or(""),
+            self.error
+        )
+    }
+}
+
+/// Reports a failure set once, demoting repeats of the same set to `debug!`.
+///
+/// The cycle repeats every few seconds, so a permanent failure (a deleted frame, a
+/// monitor the shell will not accept a wallpaper for) would otherwise write a warning
+/// per target per cycle and rotate the 5 MB log through its budget. The signature is
+/// the whole set: a different failure, or another target joining a failing one, is new
+/// and is reported at WARN again.
+#[derive(Default)]
+struct FailureReporter {
+    last_signature: RefCell<Option<String>>,
+}
+
+/// What a failure set means for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailureDecision {
+    /// Different from the set reported last time: write it at WARN.
+    Report,
+    /// The same set as last time: write it at DEBUG.
+    Repeat,
+}
+
+impl FailureReporter {
+    /// Whether this set is new, repeats the last one, or is empty (which clears).
+    fn decision(&self, failures: &[WallpaperFailure]) -> Option<FailureDecision> {
+        if failures.is_empty() {
+            self.clear();
+            return None;
+        }
+
+        let signature = failures
+            .iter()
+            .map(WallpaperFailure::signature)
+            .collect::<Vec<_>>()
+            .join("\u{2}");
+        let mut last = self.last_signature.borrow_mut();
+
+        if last.as_deref() == Some(signature.as_str()) {
+            Some(FailureDecision::Repeat)
+        } else {
+            *last = Some(signature);
+            Some(FailureDecision::Report)
+        }
+    }
+
+    /// Logs the set: WARN the first time, DEBUG while it repeats.
+    fn report(&self, failures: &[WallpaperFailure]) {
+        let Some(decision) = self.decision(failures) else {
+            return;
+        };
+
+        for failure in failures {
+            match decision {
+                FailureDecision::Report => warn!(
+                    target = %failure.target,
+                    theme_id = failure.theme_id.as_deref().unwrap_or("-"),
+                    error = %failure.error,
+                    "Failed to apply wallpaper"
+                ),
+                FailureDecision::Repeat => debug!(
+                    target = %failure.target,
+                    theme_id = failure.theme_id.as_deref().unwrap_or("-"),
+                    error = %failure.error,
+                    "Wallpaper still failing"
+                ),
+            }
+        }
+    }
+
+    fn clear(&self) {
+        *self.last_signature.borrow_mut() = None;
+    }
 }
 
 /// Applies `apply` to every target, counting successes and collecting failures.
@@ -644,7 +720,7 @@ struct MonitorFailure {
 fn apply_monitor_targets<'a, I, F>(
     targets: I,
     mut apply: F,
-    failures: &mut Vec<MonitorFailure>,
+    failures: &mut Vec<WallpaperFailure>,
 ) -> MonitorPassOutcome
 where
     I: IntoIterator<Item = (&'a str, &'a str)>,
@@ -656,11 +732,11 @@ where
         match apply(monitor_id, theme_id) {
             Ok(()) => outcome.applied += 1,
             Err(e) => {
-                failures.push(MonitorFailure {
-                    monitor_id: monitor_id.to_string(),
-                    theme_id: theme_id.to_string(),
-                    error: e.to_string(),
-                });
+                failures.push(WallpaperFailure::for_monitor(
+                    monitor_id,
+                    Some(theme_id),
+                    &e,
+                ));
                 outcome.failed += 1;
             }
         }
@@ -2080,5 +2156,80 @@ azimuth = 0.0
         );
 
         fixture.cleanup();
+    }
+
+    // ── FailureReporter ─────────────────────────────────────────────────────
+
+    fn target_failure(target: &str, error: &str) -> WallpaperFailure {
+        WallpaperFailure::for_target(target, &error)
+    }
+
+    /// A clean cycle has to make the same failure reportable again, otherwise a theme
+    /// that broke, was repaired and broke the same way would stay silent after the
+    /// first warning.
+    #[test]
+    fn an_empty_failure_set_clears_the_signature() {
+        let reporter = FailureReporter::default();
+        let failure = || target_failure("lock screen", "access denied");
+
+        assert_eq!(
+            reporter.decision(&[failure()]),
+            Some(FailureDecision::Report)
+        );
+        assert_eq!(reporter.decision(&[]), None);
+        assert_eq!(
+            reporter.decision(&[failure()]),
+            Some(FailureDecision::Report),
+            "after a clean cycle the same failure is news again"
+        );
+    }
+
+    /// The same set is reported once and then demoted; a changed set — a different
+    /// error, or another target joining — is reported at WARN again.
+    #[test]
+    fn a_repeated_failure_set_is_demoted_and_a_changed_one_is_not() {
+        let reporter = FailureReporter::default();
+        let one = || [target_failure("MON-A", "missing frame")];
+        let too = || {
+            [
+                target_failure("MON-A", "missing frame"),
+                target_failure("lock screen", "access denied"),
+            ]
+        };
+
+        assert_eq!(reporter.decision(&one()), Some(FailureDecision::Report));
+        assert_eq!(reporter.decision(&one()), Some(FailureDecision::Repeat));
+        assert_eq!(
+            reporter.decision(&too()),
+            Some(FailureDecision::Report),
+            "a target joining the failing set makes it a new set"
+        );
+        assert_eq!(reporter.decision(&too()), Some(FailureDecision::Repeat));
+        assert_eq!(
+            reporter.decision(&one()),
+            Some(FailureDecision::Report),
+            "a target leaving the failing set also makes it a new set"
+        );
+    }
+
+    /// Two targets failing in the same cycle are one set with one signature, not two
+    /// independent reports that could drift apart.
+    #[test]
+    fn the_signature_covers_every_target_in_the_set() {
+        let reporter = FailureReporter::default();
+        let mut swapped = [
+            target_failure("MON-A", "missing frame"),
+            target_failure("MON-B", "missing frame"),
+        ];
+
+        assert_eq!(reporter.decision(&swapped), Some(FailureDecision::Report));
+        assert_eq!(reporter.decision(&swapped), Some(FailureDecision::Repeat));
+
+        swapped.swap(0, 1);
+        assert_eq!(
+            reporter.decision(&swapped),
+            Some(FailureDecision::Report),
+            "the set is compared in order, so a reordered set is reported again"
+        );
     }
 }
