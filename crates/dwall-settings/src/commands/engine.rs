@@ -89,7 +89,7 @@ fn clear_theme_config_at(path: &Path) -> DwallSettingsResult<()> {
 
     clear_theme_mode(&mut config);
     ConfigWriter.write_to_path(path, &config)?;
-    info!("Cleared the configured theme before stopping the engine");
+    info!("Cleared the configured theme; the window will not restart the engine");
     Ok(())
 }
 
@@ -125,7 +125,20 @@ fn stop_then_clear(
     clear: impl FnOnce() -> DwallSettingsResult<()>,
 ) -> DwallSettingsResult<bool> {
     let terminated = stop()?;
-    clear()?;
+
+    if let Err(e) = clear() {
+        // The engine is gone, but the mapping that would start it again is still
+        // configured. The window reports only the error and shows the engine as
+        // stopped on its next poll, so the log is where the two halves are put back
+        // together for whoever has to explain it.
+        error!(
+            error = %e,
+            terminated = terminated,
+            "The daemon is stopped but the configured theme could not be cleared"
+        );
+        return Err(e);
+    }
+
     Ok(terminated)
 }
 
@@ -164,44 +177,74 @@ mod tests {
         assert!(!crate::daemon::should_run(&config));
     }
 
-    /// The theme mapping is the user's only copy of that choice, and stopping the
-    /// daemon can fail. Clearing it first lost the mapping when the stop failed.
-    #[test]
-    fn a_failed_stop_keeps_the_theme_selection() {
-        let cleared = std::cell::Cell::new(false);
+    /// The call order, not just the outcome, is what this ordering exists for.
+    fn recording_calls(
+        stop_result: DwallSettingsResult<bool>,
+        clear_result: DwallSettingsResult<()>,
+    ) -> (
+        std::cell::RefCell<Vec<&'static str>>,
+        DwallSettingsResult<bool>,
+    ) {
+        let calls = std::cell::RefCell::new(Vec::new());
 
         let result = stop_then_clear(
             || {
-                Err(crate::error::DwallSettingsError::Other(
-                    "access denied".to_string(),
-                ))
+                calls.borrow_mut().push("stop");
+                stop_result
             },
             || {
-                cleared.set(true);
-                Ok(())
+                calls.borrow_mut().push("clear");
+                clear_result
             },
         );
 
+        (calls, result)
+    }
+
+    /// The theme mapping is the user's only copy of that choice, and stopping the
+    /// daemon can fail. Clearing first lost the mapping when the stop failed.
+    #[test]
+    fn a_failed_stop_keeps_the_theme_selection() {
+        let (calls, result) = recording_calls(
+            Err(crate::error::DwallSettingsError::Other(
+                "access denied".to_string(),
+            )),
+            Ok(()),
+        );
+
         assert!(result.is_err(), "the stop failure has to be reported");
-        assert!(
-            !cleared.get(),
-            "a failed stop must not clear the configured theme"
+        assert_eq!(
+            *calls.borrow(),
+            vec!["stop"],
+            "a failed stop must not run the clear"
         );
     }
 
     #[test]
     fn a_successful_stop_then_clears_the_theme_selection() {
-        let cleared = std::cell::Cell::new(false);
-
-        let result = stop_then_clear(
-            || Ok(true),
-            || {
-                cleared.set(true);
-                Ok(())
-            },
-        );
+        let (calls, result) = recording_calls(Ok(true), Ok(()));
 
         assert!(result.unwrap());
-        assert!(cleared.get(), "a completed stop has to clear the selection");
+        assert_eq!(
+            *calls.borrow(),
+            vec!["stop", "clear"],
+            "the clear has to follow the stop"
+        );
+    }
+
+    /// A failed clear happens after a successful stop: the daemon is gone but the
+    /// mapping that would start it again is still configured, so the failure is
+    /// reported rather than swallowed.
+    #[test]
+    fn a_failed_clear_after_a_stop_is_reported() {
+        let (calls, result) = recording_calls(
+            Ok(true),
+            Err(crate::error::DwallSettingsError::Other(
+                "read-only file".to_string(),
+            )),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(*calls.borrow(), vec!["stop", "clear"]);
     }
 }
