@@ -276,7 +276,7 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 | #955 `fix/pause-read-clock` | 已合并（`c1d4665`） | pause 改为"读完文件后取时钟"，替代 #951 的分钟余量方案 |
 | #956 `docs/isolated-review-rule` | 已合并（`feb9494`） | AGENTS.md：隔离审查、已有审查评论必须分析 |
 | #957 `docs/fix-review-gate-wording` | 已合并（`196c831`） | 修正"工具会校验被审 head"的错误说法 |
-| #953 `fix/review-frontend` | 开放（首轮审查后补了 4 个提交） | H2、H3、M9、M10、L15–L17、L19、L20、死代码 |
+| #953 `fix/review-frontend` | 已合并（`be93570`） | H2、H3、M9、M10、L15–L17、L19、L20、死代码 |
 | #954 `docs/review-2026-12` | 本 PR | 本文档 |
 
 - **已在 main 上核对**：电池色板先比对并记录 pause、调度探测逐项过滤、空帧集拒绝、失败日志去重、
@@ -286,10 +286,29 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
   写成已修复，也不把它们从下轮清单里去掉。
 - pause 时钟回拨的最终实现来自 #955，不在最初拆出的三个分支里；上一版"三个分支"的表述已作废。#955 把 pause 的判定改为"读完文件后取墙上时钟"，剩余量超过 `PAUSE_SECONDS` 就按时钟回拨清除（`color_scheme.rs` 的 `pause_in_force`）。
 
-**未修复（需要单独决定或需要硬件环境）**：L2 显示器接口索引（需多接口显示器验证）、L11 asset scope 只增不减、
-L9 单实例 `ERROR_ACCESS_DENIED` 被当成"未运行"、L13 解压期间取消、L14 固定模式丢弃随机池（产品语义）、
-L24 字号阶梯、RawConfig 未知键策略、DST 日午夜等待、
-第 5 节的模块拆分与公开面收窄、24 h 快照的 oracle、`Cargo.toml` 的 `authors` 告警。
+### 2026-12-22 更新：首轮未修复项已全部处置
+
+首轮留下的未修复项与后续发现的目录移动问题，现在都已合入 main；下表按实际合并记录：
+
+| 项 | PR | 处置 |
+| --- | --- | --- |
+| L18 `authors` 告警 | #968 `12afee0` | 四个 crate 继承 `workspace.package.authors` |
+| L9 单实例 `ERROR_ACCESS_DENIED` | #969 `18069d2` | `mutex_state()` 分类：访问被拒视为运行中，未知错误 `warn!` 后按运行中处理；分类函数有单测 |
+| DST 日午夜等待 | #970 `c28a8ff` | 按本地日期等待（`wait_for_date_or_config_change`），注入时钟与单测；新增 `DateChanged` 唤醒原因 |
+| L2 显示器接口索引 | #972 `6d4b19b` | `SetupDiGetDeviceInterfaceDetailW` 同时返回接口路径与所属设备信息，不再用接口枚举索引去查设备 |
+| L11 asset scope 只增不减 | #973 `f0e668a` | 跟踪已放行/已禁止根；移走的旧根 `forbid_directory` 立即失效；移回用过的根或新旧根嵌套时重启重建 scope |
+| L13 解压期间取消 | #975 `b7143b1` | 解压按条目与每 64 KiB 块检查取消标志，删除半成品并返回 `Cancelled`；中间 zip 与 staging 清理有测试 |
+| L14 固定模式丢弃随机池 | #976 `f513ddf` | 最近一次非空池记入 WebView 存储，固定模式下恢复；`random` + `pool: null` 仍表示全部主题并清除记忆 |
+| L24 字号阶梯 | #977 `64a2b39` | 八档 type scale（10/11/12/13/15/17/22/34），最小 10px；规则写入 `AGENTS.md` |
+| RawConfig 未知键策略 | #978 `5a6e810` | 顶层未知键记 `warn!`（有界、只记键名）并按默认值继续加载，不拒绝；`--check-config` 用独立 stderr logger，不碰守护进程日志 |
+| 目录移动总是失败（用户报告） | #974 `43ab423` | 空目标目录可以移入，非空目标明确报错且保留源，同路径为 no-op；失败写入 `error!` |
+
+另：§7 第 14 条（`random_state` 临时文件断言）与第 15 条里的测试卫生项（`theme.rs`/`config.rs` 的无用等待与错误测试名）已在 main 上复核为已修复。
+
+**未修复（2026-12-22 复核后）**：
+
+- 第 5 节的模块拆分与公开面收窄（`theme.rs`/`theme_engine.rs`/`config.rs`/`commands/system.rs` 拆分、`theme.rs` 公开面与 `random_state::write`、`Option<&Vec<String>>`、死错误变体，以及 update/mirror 的 URL 路由合并）。
+- 24 h 快照的 oracle（§7 第 15 条）：`solar.rs` 的 `insta` 快照没有独立数值来源，任何实现都能被 `accept`。
 
 ## 11. 复核过、确认无问题的部分（便于下轮不重复）
 
@@ -298,3 +317,4 @@ L24 字号阶梯、RawConfig 未知键策略、DST 日午夜等待、
 `update::select_release` 的通道规则；`async_operation` 无无限等待；`lazy.rs` 不 panic；单实例互斥的作用域；
 `debug!` 参数在 `max-level-info` 下不求值；前端 `config-write-queue` 与焦点管理；i18n 六语言键集一致。
 
+**2026-12-22 复核补充**：asset scope 的 forbid 语义、重启重建与 canonical/verbatim 路径比较（L11）；解压取消的清理路径与前端 `isCancellation` 兼容性（L13）；随机池在固定模式与窗口重开后的保留语义（L14）；八档字号在 124×72 缩略图、日照路径图与页面标题上的适配（L24）；未知键警告的日志边界（有界、只记键名）与 `--check-config` 不触碰守护进程日志（RawConfig）；空/非空目标目录的移动语义（#974）；接口路径到设备信息的解析（L2）；DST 日期滚动（#970）；单实例 mutex 的 access-denied 分类（L9）。
