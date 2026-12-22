@@ -15,7 +15,7 @@
 1. **daemon 与设置端对共享状态的语义不一致。** 同一份 config.toml、同一个"停止引擎"动作、同一个 pool 语义，在两个二进制里以不同严格度和不同顺序解释，产生真实的数据丢失与功能失效路径（S-1、S-2，以及第 3 节里配置/路径校验不对称的几项）。
 2. **"只报一次"的日志策略只落在了一个出口。** 锁屏、重试、电池、注册表、显示器枚举等路径仍每周期多条 warn/error，会把 5 MB × 6 份的日志预算冲掉——这恰是日志预算要保护的排障证据（S-3、S-6，以及 3.2/3.3/3.4 节里几处每周期重复的失败日志）。
 3. **每周期重复工作仍在。** 同一主题目录一个周期解析 3 次、同一份注册表值读 2–3 次；是 CPU/IO 问题，且与 AGENTS.md「避免 per-cycle heap clones」直接相关（见 3.3、3.4 节与 8.4 节）。
-4. **边界输入没有上限。** 主题文件大小与帧数完全不受限，是把 daemon 私有内存从 2 MB 推到几十/几百 MB 的唯一现实路径；下载路径另有"取消后残留无法回收"和"无标记删除"两个缺口（S-5、S-11、S-12）。
+4. **边界输入没有上限。** 主题文件大小与帧数完全不受限，是把 daemon 私有内存从 2 MB 推到几十/几百 MB 的现实路径；下载路径另有"future 被丢弃后残留无法回收"和"无标记删除"两个缺口（S-5、S-11、S-12）。
 5. **前端有两处"Rust 唯一真相源"破口**（更新下载源规则被复刻且复刻错、Rust 常量在 TS 里散落硬编码），以及一处测试保真度缺陷：store 测试跑在 Solid 服务端构建上，界面响应性回归无法被发现（S-8、S-9）。
 
 **没有 blocking 级问题**（默认配置下必然发生的崩溃、安全绕过或数据丢失）。最接近的是 S-2（停止引擎失败时丢主题映射）与 S-11（无标记删除），二者需附加失败或异常命名条件，故定严重而非阻断。
@@ -37,7 +37,7 @@
 | S-9 | 测试保真度 | vitest.config.ts:9 | store 测试实际跑在 Solid 服务端构建上，写 store 不触发响应式更新 |
 | S-10 | 维护性 | src/lib/positioner/ | 1574 行 @neut/ui 内部实现副本，零引用零测试 |
 | S-11 | 数据丢失 | theme/downloader.rs:127 | 下载前无标记删除 <id>.staging / <id>.old，与清理路径规则自相矛盾 |
-| S-12 | 资源泄漏 | theme/downloader.rs:66 | 取消后遗留无标记 staging（最大 2 GiB）永不回收，且与下次下载共用固定路径 |
+| S-12 | 资源泄漏 | theme/downloader.rs:66 | 下载 future 被丢弃（关窗/取消 invoke）后遗留无标记 staging（最大 2 GiB）永不回收，且与下次下载共用固定路径 |
 
 ---
 
@@ -208,7 +208,7 @@
 - **影响**：validate_theme_id 允许主题 id 以 .staging/.old 结尾（这两个后缀只用于长度余量），daemon 也按目录名应用主题。若主题根下存在名为 Demo.staging / Demo.old 的已安装或手工放置主题，用户点下载 Demo 时会在**下载成功之前**永久删掉它（下载随后 404 也无法恢复）。触发条件窄（当前静态 catalog 的 id 不带这些后缀），但这是模块自己声明为"合法"的命名空间，且同一文件里 cleanup_partials_older_than 还会按后缀删除用户放在主题目录里的 .zip（7 天后消失）。
 - **建议**：下载路径复用 is_collectable_artifact 的判定；但只加标记判断还不够——ScratchGuard 在检查之前就已 armed（downloader.rs:122-128），对既有未标记目录提前返回错误时 Drop 仍会删掉它，因此 guard 必须只对本次下载自己创建的目录生效。等价且更简单的做法是把 staging/backup 改成不可能与主题 id 冲突的形式（如 <id>.dwall-staging-<nonce>）。补"已安装主题名为 X.staging 时下载 X 不得删除它"的测试。
 
-### S-12 取消下载后遗留无标记 staging 且永不回收，并与下次下载共用固定路径
+### S-12 下载 future 被丢弃后遗留无标记 staging 且永不回收，并与下次下载共用固定路径
 
 - **位置**：crates/dwall-settings/src/theme/downloader.rs:43-80（ScratchGuard::drop 同步 remove_dir_all）、:161-167（stage_archive 是 spawn_blocking，不可取消）；crates/dwall-settings/src/archive.rs:49-56、:127（解压开始即 create_dir_all(target_dir)）
 - **现象**：future 被 drop（取消 invoke / 关窗）时，guard 在 runtime 线程上同步删 staging，但 spawn_blocking 的解压任务仍在运行，它开头就会把目录重建出来继续写 → 留下一个**没有 .dwall-staging 标记**的 <id>.staging。而 is_collectable_artifact 对目录要求标记，cleanup 永远不会回收它（最大 2 GiB）；更糟的是它与下一次下载同一主题共用固定路径，旧任务可能继续往新任务的 staging 里写。
@@ -254,7 +254,7 @@
 | theme_engine.rs:138-144 | 电池壁纸文件缺失：电池下周期上限 60 s → 最多约 1440 条 warn/天 | 状态变化时只报一次 |
 | theme/validate.rs:136-181 + theme_engine.rs:469-477 | 主题校验只查文件存在，不查非零字节/可解码；daemon 连 is_file 都不查 | 至少加零字节检查，文档写明"只校验存在性" |
 | theme/load.rs:23-34 | 主题 id 直接 join：绝对路径会替换根、.. 可穿越；daemon 侧无 validate_theme_ids | 拒绝含 .. / 根路径的 id，或文档写明"daemon 信任配置" |
-| theme/mod.rs:37-38; platform/windows/wallpaper.rs:29-37 | 死错误变体：ThemeManifestMissing、GetWallpaper、AsyncWait 的 #[from] 从未构造；ImageSolarConfigurationMismatch 被塞 found: 0 且实际不可达 | 删除死变体，mismatch 改成带 missing/expected 的错误 |
+| theme/mod.rs:37-38; platform/windows/wallpaper.rs:29-37 | 死错误变体：ThemeManifestMissing、GetWallpaper、AsyncWait 的 #[from] 从未构造；ImageSolarConfigurationMismatch 在 validate.rs:118（缺图）仍会被构造，但 theme_engine.rs:458 的分支不可达且被塞 found: 0 | 删除死变体，mismatch 改成带 missing/expected 的错误 |
 
 ### 3.4 配色 / 注册表 / 自启动
 
@@ -628,7 +628,7 @@ docs/technical-comparison.md:75-89 的口径是：私有工作集约 2 MB（Task
 
 - 内存采样原始数据未落盘（脚本输出见正文表格即可复现）。
 - 本次审查在 %TEMP% 下创建了三个临时目录（dwall_review_mem、dwall_review_mem2、dwall_review_cli），不影响仓库；仓库工作树保持干净（git status 无改动），唯一新增文件是本报告。
-- 上一轮的收尾台账 code-review-2026-12-17.md（2026-12-22 仍在更新，记录 #974–#993 的逐项处置）随本轮报告合并而移除：本轮报告已重新核实其结论，逐 PR 记录保留在 git 历史中。
+- 上一轮的收尾台账 code-review-2026-12-17.md（2026-12-22 仍在更新，逐项处置表覆盖 #951–#988，最后一次更新由 #989 完成）随本轮报告合并而移除：本轮报告已重新核实其结论，逐 PR 记录保留在 git 历史中。
 - 副作用：两次启动临时 daemon 并强制结束（已确认无残留进程）；release daemon 打开日志时会轮转，因此用户 %LOCALAPPDATA%/com.thep0y.dwall/log/dwall.log 的既有内容被移入 backup/（未删除）。未运行任何会更改桌面/主题的操作。
 
 ### 11.4 结论一句话
