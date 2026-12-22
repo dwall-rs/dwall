@@ -549,7 +549,22 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         // A manual change is checked before the battery override: "dark on battery" is
         // this applier's own policy, not a licence to overrule the user. The existing
         // pause path records the one-hour truce here too.
-        let current_color_scheme = self.color_scheme_provider.get_current_scheme()?;
+        //
+        // A scheme that cannot be read is not a reason to fail the cycle: the wallpapers
+        // have already been applied, and the caller turns a cycle error into its
+        // backoff — and, in random mode, into abandoning a theme that is working. The
+        // battery path has always made this decision; the AC path used to propagate the
+        // read error instead.
+        let current_color_scheme = match self.color_scheme_provider.get_current_scheme() {
+            Ok(scheme) => scheme,
+            Err(e) => {
+                warn!(
+                    error = %e,
+                    "Could not read the colour scheme; leaving it alone for this cycle"
+                );
+                return Ok(());
+            }
+        };
         if self.someone_else_changed(current_color_scheme, now_seconds) {
             return Ok(());
         }
@@ -1948,6 +1963,25 @@ mod pause_tests {
         applier
             .apply_battery_scheme(&config(), &night())
             .expect("a scheme read failure must not fail the cycle");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The solar path used to turn the same failure into a whole-cycle error, which
+    /// pushed the wallpapers into the failure backoff and, in random mode, dropped a
+    /// theme that had applied successfully. Wallpapers do not depend on reading the
+    /// scheme.
+    #[test]
+    fn an_unreadable_scheme_does_not_fail_the_solar_cycle() {
+        let dir = scratch("solar_unreadable");
+        let applier = ColorSchemeApplier::new(UnreadableScheme, &dir);
+        let now = night();
+        let position = position();
+        let solar_position = SolarPosition::new(&position, &now.assume_utc());
+
+        applier
+            .update_color_scheme_with_power(&config(), &now, &position, &solar_position, false)
+            .expect("a scheme read failure must not fail the wallpaper cycle");
 
         let _ = fs::remove_dir_all(&dir);
     }
