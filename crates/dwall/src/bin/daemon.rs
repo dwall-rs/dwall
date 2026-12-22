@@ -299,6 +299,13 @@ fn init_logger() -> dwall::DwallResult<()> {
 fn check_config(path: Option<PathBuf>) -> ExitCode {
     let path = path.unwrap_or_else(config_path);
 
+    // The reader warns about keys it does not know; without a logger that warning is
+    // dropped, and `--check-config` is exactly where a hand-edited file is diagnosed.
+    // Best effort: a logger installed earlier in the process (the tests call this
+    // function repeatedly) already gives the warning a destination, and a logging
+    // failure must not turn a valid configuration into an invalid one.
+    let _ = init_logger();
+
     match ConfigReader::read_from_path(&path) {
         Ok(config) => {
             let stdout = std::io::stdout();
