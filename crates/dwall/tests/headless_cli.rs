@@ -246,10 +246,16 @@ fn check_config_on_a_missing_file_reports_defaults_and_exits_zero() {
 fn check_config_warns_about_an_unknown_key_and_still_exits_zero() {
     let dir = scratch_dir("unknown_key");
     let config_path = dir.join("config.toml");
+    // No `interval` key: the summary has to show the 15s default to prove the typo did
+    // not fail the file and did not take effect either.
     fs::write(
         &config_path,
-        // Before the first table header: the warning covers top-level keys.
-        format!("intervall = 1\n{}", inert_config(&dir)),
+        format!(
+            "intervall = 1\nthemes_directory = \"{themes}\"\n\
+             customized_themes_directory = \"{customized}\"\n",
+            themes = toml_path(&dir.join("themes")),
+            customized = toml_path(&dir.join("customize")),
+        ),
     )
     .expect("failed to write the scratch config");
 
@@ -267,12 +273,12 @@ fn check_config_warns_about_an_unknown_key_and_still_exits_zero() {
         "an unknown key must not fail the configuration:\n{stdout}"
     );
     assert!(
-        stdout.contains("interval: 30s"),
+        stdout.contains("interval: 15s"),
         "the typo must keep the default interval:\n{stdout}"
     );
 
-    // Debug builds log to stderr; the warning, not the daemon's start, is what a
-    // hand-edited file needs to see.
+    // The command logs to the console in every build (it must not touch the daemon's
+    // log file); the warning, not the daemon's start, is what a hand-edited file needs.
     let stderr = text(&output.stderr);
     assert!(
         stderr.contains("unknown keys"),

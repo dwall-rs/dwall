@@ -697,6 +697,7 @@ fn parse_raw_config(content: &str) -> Result<(RawConfig, Vec<String>), ConfigErr
 
     Ok((raw_config, unknown))
 }
+
 /// The keys a warning may name: at most 16, each shortened so one pathological key
 /// cannot fill the log line.
 fn reportable_unknown_keys(keys: &[String]) -> Vec<String> {
@@ -714,6 +715,7 @@ fn reportable_unknown_keys(keys: &[String]) -> Vec<String> {
         })
         .collect()
 }
+
 // ── Config file I/O ─────────────────────────────────────────────────────────
 
 /// Reads configuration from the filesystem.
