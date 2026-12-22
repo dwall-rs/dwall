@@ -131,9 +131,9 @@ bun run build   # release: vite build + daemon release + tauri bundle
   `createStore`, `<Show>`, `<For>`) — no virtual DOM, no hooks.
 - **Tailwind v4** for styling; keep class names with the component.
 - **One type scale.** The steps live as `--text-*` tokens in `src/styles/index.css`
-  (caption 10, label 11, body-sm 12, body 13, subhead 15, card-title 16, heading 17,
+  (caption 10, label 11, body-sm 12, body 13, subtitle 14, subhead 15, card-title 16, heading 17,
   title 22, page-title 30, display 34, hero 38 px). Use `text-caption`, `text-label`,
-  `text-body-sm`, `text-body`, `text-subhead`, `text-card-title`, `text-heading`,
+  `text-body-sm`, `text-body`, `text-subtitle`, `text-subhead`, `text-card-title`, `text-heading`,
   `text-title`, `text-page-title`, `text-display` or `text-hero`; never add an arbitrary
   `text-[Npx]`. Nothing renders below 10 px: the window runs at 125%/150% Windows
   scaling, where smaller text is unreadable.

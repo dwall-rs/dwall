@@ -232,7 +232,7 @@ export function DisplaysView() {
                       }
                     />
                     <div class="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/75 to-transparent px-3 pb-2 pt-8">
-                      <div class="font-display text-subhead font-semibold text-white">
+                      <div class="font-display text-subtitle font-semibold text-white">
                         {monitor.name}
                       </div>
                     </div>
