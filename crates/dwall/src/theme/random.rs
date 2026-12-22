@@ -63,9 +63,9 @@ fn get_random_seed() -> u64 {
 /// Ensures no theme repeats until all themes have been used; state is kept in
 /// memory only.
 pub(crate) struct DailyRandomThemeSelector {
-    pub(crate) last_applied_date: Option<Date>,
+    last_applied_date: Option<Date>,
     pub(crate) shuffle_order: Vec<String>,
-    pub(crate) current_index: usize,
+    current_index: usize,
 }
 
 impl DailyRandomThemeSelector {

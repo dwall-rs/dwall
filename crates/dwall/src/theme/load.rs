@@ -155,12 +155,12 @@ impl SolarAngleCache {
         self.order.push_back(key);
     }
 
-    pub(crate) fn remove(&mut self, key: &Path) {
+    fn remove(&mut self, key: &Path) {
         self.entries.remove(key);
         self.order.retain(|tracked| tracked != key);
     }
 
-    pub(crate) fn touch(&mut self, key: &Path) {
+    fn touch(&mut self, key: &Path) {
         if let Some(position) = self.order.iter().position(|k| k == key)
             && let Some(k) = self.order.remove(position)
         {

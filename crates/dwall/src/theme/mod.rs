@@ -2,7 +2,7 @@
 //!
 //! The work is split by capability: `load` reads and caches a theme's frames,
 //! `validate` checks a theme directory, and `random` owns the daily draw. The
-//! error type stays here because every one of them returns it.
+//! error type stays here because the load and validate paths return it.
 
 mod load;
 mod random;
