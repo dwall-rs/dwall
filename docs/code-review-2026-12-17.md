@@ -277,18 +277,17 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 | #956 `docs/isolated-review-rule` | 已合并（`feb9494`） | AGENTS.md：隔离审查、已有审查评论必须分析 |
 | #957 `docs/fix-review-gate-wording` | 已合并（`196c831`） | 修正"工具会校验被审 head"的错误说法 |
 | #953 `fix/review-frontend` | 已合并（`be93570`） | H2、H3、M9、M10、L15–L17、L19、L20、死代码 |
-| #954 `docs/review-2026-12` | 本 PR | 本文档 |
+| #954 `docs/review-2026-12` | 已合并（`0708cb2`） | 本文档首版 |
 
 - **已在 main 上核对**：电池色板先比对并记录 pause、调度探测逐项过滤、空帧集拒绝、失败日志去重、
   启动轮转降级、缺失 apps 值按 dark、空镜像模板、更新器超时、主题校验移出 async worker、
   下载残留按标记回收、URL 脱敏、配置内 theme id 校验。
-- **前端项（H2、H3、M9、M10、L15–L17、L19、L20、死代码）在 #953 合并前不计为已修复**；本文档不把它们
-  写成已修复，也不把它们从下轮清单里去掉。
+- 前端项（H2、H3、M9、M10、L15–L17、L19、L20、死代码）随 #953 合并计为已修复。
 - pause 时钟回拨的最终实现来自 #955，不在最初拆出的三个分支里；上一版"三个分支"的表述已作废。#955 把 pause 的判定改为"读完文件后取墙上时钟"，剩余量超过 `PAUSE_SECONDS` 就按时钟回拨清除（`color_scheme.rs` 的 `pause_in_force`）。
 
 ### 2026-12-22 更新：首轮未修复项已全部处置
 
-首轮留下的未修复项与后续发现的目录移动问题，现在都已合入 main；下表按实际合并记录：
+首轮未修复项中，除第 5 节与 24 h oracle 外均已处置；后续发现的目录移动问题也已修复。下表按实际合并记录：
 
 | 项 | PR | 处置 |
 | --- | --- | --- |
@@ -303,12 +302,13 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 | RawConfig 未知键策略 | #978 `5a6e810` | 顶层未知键记 `warn!`（有界、只记键名）并按默认值继续加载，不拒绝；`--check-config` 用独立 stderr logger，不碰守护进程日志 |
 | 目录移动总是失败（用户报告） | #974 `43ab423` | 空目标目录可以移入，非空目标明确报错且保留源，同路径为 no-op；失败写入 `error!` |
 
-另：§7 第 14 条（`random_state` 临时文件断言）与第 15 条里的测试卫生项（`theme.rs`/`config.rs` 的无用等待与错误测试名）已在 main 上复核为已修复。
+另：§7 第 14 条（`random_state` 临时文件断言）与第 15 条里 `theme.rs` 的无用等待已在 main 上复核为已修复；第 15 条的 `config.rs` 测试名与注释仍待修（见下）。
 
 **未修复（2026-12-22 复核后）**：
 
 - 第 5 节的模块拆分与公开面收窄（`theme.rs`/`theme_engine.rs`/`config.rs`/`commands/system.rs` 拆分、`theme.rs` 公开面与 `random_state::write`、`Option<&Vec<String>>`、死错误变体，以及 update/mirror 的 URL 路由合并）。
 - 24 h 快照的 oracle（§7 第 15 条）：`solar.rs` 的 `insta` 快照没有独立数值来源，任何实现都能被 `accept`。
+- §7 第 15 条的 `config.rs` 部分：`the_default_interval_keeps_the_frame_within_a_tenth_of_its_neighbour` 的名字与 `/6.0` 断言不符，两处注释仍引用已不存在的 `wallpaper::solar_distance`。
 
 ## 11. 复核过、确认无问题的部分（便于下轮不重复）
 
