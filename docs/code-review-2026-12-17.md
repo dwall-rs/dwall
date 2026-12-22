@@ -303,8 +303,10 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 | L24 字号阶梯 | #977 `64a2b39` | 八档 type scale（10/11/12/13/15/17/22/34），最小 10px；规则写入 `AGENTS.md` |
 | RawConfig 未知键策略 | #978 `5a6e810` | 顶层未知键记 `warn!`（有界、只记键名）并按默认值继续加载，不拒绝；`--check-config` 用独立 stderr logger，不碰守护进程日志 |
 | 目录移动总是失败（用户报告） | #974 `43ab423` | 空目标目录可以移入，非空目标明确报错且保留源，同路径为 no-op；失败写入 `error!` |
+| §7 第 15 条：24 h 快照 oracle | #987 `8b842c0` | 删除裸 `insta` 快照，改用公开 solar-noon 值（`api.sunrise-sunset.org`）的 4 组断言：子午时刻 ±120 s、至日三角形高度 ±0.25°、子午方位角 ±0.25° |
+| §7 第 15 条：`config.rs` 测试名/注释 | #988 `2b351d8` | 测试名与实测上限一致（1/8°）；注释改为实际度量与实测速率；顺带按进程隔离 daemon wait 测试的临时目录 |
 
-另：§7 第 14 条（`random_state` 临时文件断言）与第 15 条里 `theme.rs` 的无用等待已在 main 上复核为已修复；第 15 条的 `config.rs` 测试名与注释仍待修（见下）。
+另：§7 第 14 条（`random_state` 临时文件断言）与第 15 条（`theme.rs` 的无用等待、`config.rs` 的测试名与注释、24 h 快照 oracle）均已复核为已修复；后两项见上文状态表的最后两行。
 
 ### 第 5 节（结构）后续：已完成
 
@@ -317,11 +319,7 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 | 5.5 `theme.rs` 公开面收窄 | #980 `d4299fd` | 仅守护进程使用的项改 `pub(crate)`；删除无调用者的 `random_state::write` 与死变体；`Option<&[String]>` |
 | 5.6 URL 路由合并 | #982 `ba282e8` | `GitHubUrl` 统一构造与解析；`latest` 别名渲染修复 |
 
-**未修复（2026-12-22 复核后）**：
-
-- 24 h 快照的 oracle（§7 第 15 条）：`solar.rs` 的 `insta` 快照没有独立数值来源，任何实现都能被 `accept`。
-- §7 第 15 条的 `config.rs` 部分：`the_default_interval_keeps_the_frame_within_a_tenth_of_its_neighbour` 的名字与 `/6.0` 断言不符，两处注释仍引用已不存在的 `wallpaper::solar_distance`。
-
+**未修复（2026-12-22 复核后）**：无。首轮与后续发现的问题均已处置：第 5 节见上表，§7 第 15 条由 #987、#988 处置。
 ## 11. 复核过、确认无问题的部分（便于下轮不重复）
 
 太阳位置与时间数学（J2000、时角、大气折射连续性、极昼/极夜/白夜、proptest 往返）；帧匹配度量与真角扫描一致；
@@ -329,4 +327,4 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 `update::select_release` 的通道规则；`async_operation` 无无限等待；`lazy.rs` 不 panic；单实例互斥的作用域；
 `debug!` 参数在 `max-level-info` 下不求值；前端 `config-write-queue` 与焦点管理；i18n 六语言键集一致。
 
-**2026-12-22 复核补充**：asset scope 的 forbid 语义、重启重建与 canonical/verbatim 路径比较（L11）；解压取消的清理路径与前端 `isCancellation` 兼容性（L13）；随机池在固定模式与窗口重开后的保留语义（L14）；八档字号在 124×72 缩略图、日照路径图与页面标题上的适配（L24）；未知键警告的日志边界（有界、只记键名）与 `--check-config` 不触碰守护进程日志（RawConfig）；空/非空目标目录的移动语义（#974）；接口路径到设备信息的解析（L2）；DST 日期滚动（#970）；单实例 mutex 的 access-denied 分类（L9）。
+**2026-12-22 复核补充**：asset scope 的 forbid 语义、重启重建与 canonical/verbatim 路径比较（L11）；解压取消的清理路径与前端 `isCancellation` 兼容性（L13）；随机池在固定模式与窗口重开后的保留语义（L14）；八档字号在 124×72 缩略图、日照路径图与页面标题上的适配（L24）；未知键警告的日志边界（有界、只记键名）与 `--check-config` 不触碰守护进程日志（RawConfig）；空/非空目标目录的移动语义（#974）；接口路径到设备信息的解析（L2）；DST 日期滚动（#970）；单实例 mutex 的 access-denied 分类（L9）；太阳位置对公开 solar-noon 值的四组断言（§7 第 15 条，#987）；间隔测试的实测速率与措辞一致（#988）。
