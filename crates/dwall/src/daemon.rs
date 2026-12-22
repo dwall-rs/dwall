@@ -1546,7 +1546,10 @@ mod tests {
 
     /// A watcher over a scratch config file, with its file stamp recorded.
     fn watcher_for(name: &str) -> (ConfigWatcher, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("dwall_daemon_wait_{name}"));
+        // The process id keeps two checkouts running their suites at the same time
+        // from sharing this directory: one removes it while the other is waiting on it.
+        let dir =
+            std::env::temp_dir().join(format!("dwall_daemon_wait_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

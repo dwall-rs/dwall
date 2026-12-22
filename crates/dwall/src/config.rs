@@ -20,12 +20,13 @@ use crate::{
 /// Derived, not guessed: over a year at latitudes 0–65° the sun's altitude moves at
 /// most 0.0233°/s (at the equator in March, where it also crosses the zenith), so 15
 /// seconds lets the applied frame lag the sun by at most 0.35° of altitude. Expressed
-/// in the selector's own metric (`wallpaper::solar_distance`, altitude weighted twice
-/// the azimuth) that is 0.0053, which is 10% of the closest frame pair measured in
+/// in the selector's own metric (`FrameIndex::find_closest_entry`: the angle between
+/// two sun directions, where the azimuth counts for `cos(altitude)` of an altitude
+/// degree) that is 0.0053, which is 10% of the closest frame pair measured in
 /// real themes (0.0529, a 24-frame theme) — the switch happens before the sun has
 /// moved a sixth of the way from one frame to its neighbour. 30 seconds would reach
 /// 20%, which is why doubling this value is not free.
-/// `the_default_interval_keeps_the_frame_within_a_tenth_of_its_neighbour` pins it.
+/// `the_default_interval_keeps_the_frame_within_a_sixth_of_its_neighbour` pins it.
 const DEFAULT_INTERVAL_SECONDS: u16 = 15;
 const MIN_INTERVAL_SECONDS: u16 = 1;
 const MAX_INTERVAL_SECONDS: u16 = 3600;
@@ -1623,7 +1624,8 @@ auto_detect_color_mode = true\ngithub_mirror_template = \"https://example.com\"\
     }
 
     /// The tightest frame spacing to design against, in the selector's metric
-    /// (`wallpaper::solar_distance`): the closest pair measured in real themes was
+    /// (`FrameIndex::find_closest_entry`, the angle between two sun directions): the
+    /// closest pair measured in real themes was
     /// 0.0529 (a 24-frame theme), so frames can be no closer than this.
     const TIGHTEST_FRAME_SPACING: f64 = 0.05;
 
@@ -1691,7 +1693,7 @@ auto_detect_color_mode = true\ngithub_mirror_template = \"https://example.com\"\
     /// a fifth of the tightest frame spacing, and the frame shown near every switch
     /// would visibly belong to the previous one.
     #[test]
-    fn the_default_interval_keeps_the_frame_within_a_tenth_of_its_neighbour() {
+    fn the_default_interval_keeps_the_frame_within_a_sixth_of_its_neighbour() {
         let (altitude_rate, azimuth_rate) = worst_case_solar_rates();
         let seconds = f64::from(DEFAULT_INTERVAL_SECONDS);
 
