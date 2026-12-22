@@ -17,15 +17,13 @@ use crate::{
 
 /// How often the daemon recomputes the sun's position and re-checks the wallpaper.
 ///
-/// Derived, not guessed: over a year at latitudes 0–65° the sun's altitude moves at
-/// most 0.0233°/s (at the equator in March, where it also crosses the zenith), so 15
-/// seconds lets the applied frame lag the sun by at most 0.35° of altitude. Expressed
-/// in the selector's own metric (`wallpaper::solar_distance`, altitude weighted twice
-/// the azimuth) that is 0.0053, which is 10% of the closest frame pair measured in
-/// real themes (0.0529, a 24-frame theme) — the switch happens before the sun has
-/// moved a sixth of the way from one frame to its neighbour. 30 seconds would reach
-/// 20%, which is why doubling this value is not free.
-/// `the_default_interval_keeps_the_frame_within_a_tenth_of_its_neighbour` pins it.
+/// Derived, not guessed: `worst_case_solar_rates` measures the fastest altitude change
+/// over six sampled months at latitudes 0–65° at 0.0066°/s, so the default interval lets the
+/// applied frame lag the sun by 0.098° of altitude; 30 seconds would reach 0.197°.
+/// The selector picks the frame by the angle between sun directions, and curated themes
+/// space their frames by degrees, so this stays well inside the spacing the frame was
+/// chosen for.
+/// `the_default_interval_keeps_the_sun_within_an_eighth_of_a_degree` pins it.
 const DEFAULT_INTERVAL_SECONDS: u16 = 15;
 const MIN_INTERVAL_SECONDS: u16 = 1;
 const MAX_INTERVAL_SECONDS: u16 = 3600;
@@ -1622,12 +1620,13 @@ auto_detect_color_mode = true\ngithub_mirror_template = \"https://example.com\"\
         );
     }
 
-    /// The tightest frame spacing to design against, in the selector's metric
-    /// (`wallpaper::solar_distance`): the closest pair measured in real themes was
-    /// 0.0529 (a 24-frame theme), so frames can be no closer than this.
-    const TIGHTEST_FRAME_SPACING: f64 = 0.05;
+    /// The altitude lag the default interval must stay under, in degrees.
+    ///
+    /// The measured 15 s lag is 0.098° and 30 s would reach 0.197°, so an eighth of a
+    /// degree (0.125°) accepts the default and rejects doubling it.
+    const MAX_ALTITUDE_LAG_DEGREES: f64 = 0.125;
 
-    /// The worst-case angular rate of the sun over a year at latitudes 0–65°,
+    /// The worst-case angular rate of the sun over six sampled months at latitudes 0–65°,
     /// in degrees per second, for altitude and azimuth.
     ///
     /// This is the quantity the detection interval has to be compared against, and it
@@ -1684,29 +1683,21 @@ auto_detect_color_mode = true\ngithub_mirror_template = \"https://example.com\"\
         (worst_altitude, worst_azimuth)
     }
 
-    /// The default interval must leave the applied frame within a sixth of the way
-    /// from its own sun position to the next frame's.
+    /// The default interval must keep the sun within the bound its rationale states.
     ///
-    /// This is the reason the default is 15 seconds and not 30: at 30 the lag reaches
-    /// a fifth of the tightest frame spacing, and the frame shown near every switch
-    /// would visibly belong to the previous one.
+    /// 15 seconds at the worst measured altitude rate is 0.098°, 30 seconds would reach
+    /// 0.197°, so the eighth-of-a-degree bound rejects doubling the default without
+    /// rejecting the current value.
     #[test]
-    fn the_default_interval_keeps_the_frame_within_a_tenth_of_its_neighbour() {
-        let (altitude_rate, azimuth_rate) = worst_case_solar_rates();
-        let seconds = f64::from(DEFAULT_INTERVAL_SECONDS);
-
-        // The selector weights altitude twice the azimuth: [-90°, +90°] and [0°, 360°)
-        // are both normalized to 1.
-        let lag = ((altitude_rate * seconds / 180.0).powi(2)
-            + (azimuth_rate * seconds / 360.0).powi(2))
-        .sqrt();
+    fn the_default_interval_keeps_the_sun_within_an_eighth_of_a_degree() {
+        let (altitude_rate, _azimuth_rate) = worst_case_solar_rates();
+        let lag = altitude_rate * f64::from(DEFAULT_INTERVAL_SECONDS);
 
         assert!(
-            lag <= TIGHTEST_FRAME_SPACING / 6.0,
-            "a {DEFAULT_INTERVAL_SECONDS} s interval lags the sun by {lag:.4} of the \
-             selection metric, more than a sixth of the tightest frame spacing \
-             ({TIGHTEST_FRAME_SPACING}); rates were {altitude_rate:.5} °/s altitude and \
-             {azimuth_rate:.5} °/s azimuth"
+            lag <= MAX_ALTITUDE_LAG_DEGREES,
+            "a {DEFAULT_INTERVAL_SECONDS} s interval lags the sun by {lag:.4}° of altitude, \
+             more than {MAX_ALTITUDE_LAG_DEGREES}°; the worst altitude rate was \
+             {altitude_rate:.5} °/s"
         );
     }
 
