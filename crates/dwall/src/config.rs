@@ -17,14 +17,13 @@ use crate::{
 
 /// How often the daemon recomputes the sun's position and re-checks the wallpaper.
 ///
-/// Derived, not guessed: over a year at latitudes 0–65° the sun's altitude moves at
-/// most 0.0233°/s (at the equator in March, where it also crosses the zenith), so 15
-/// seconds lets the applied frame lag the sun by at most 0.35° of altitude; 30 seconds
-/// would double that, which is why raising this value is not free. The selector picks
-/// the frame by the angle between sun directions, and curated themes space their frames
-/// by degrees, so a third of a degree stays well inside the spacing the frame was
+/// Derived, not guessed: `worst_case_solar_rates` measures the fastest altitude change
+/// over a year at latitudes 0–65° at 0.0066°/s, so the default interval lets the
+/// applied frame lag the sun by 0.098° of altitude; 30 seconds would reach 0.197°.
+/// The selector picks the frame by the angle between sun directions, and curated themes
+/// space their frames by degrees, so this stays well inside the spacing the frame was
 /// chosen for.
-/// `the_default_interval_keeps_the_sun_within_a_third_of_a_degree` pins it.
+/// `the_default_interval_keeps_the_sun_within_a_twelfth_of_a_degree` pins it.
 const DEFAULT_INTERVAL_SECONDS: u16 = 15;
 const MIN_INTERVAL_SECONDS: u16 = 1;
 const MAX_INTERVAL_SECONDS: u16 = 3600;
@@ -1622,7 +1621,9 @@ auto_detect_color_mode = true\ngithub_mirror_template = \"https://example.com\"\
     }
 
     /// The altitude lag the default interval must stay under, in degrees.
-    const MAX_ALTITUDE_LAG_DEGREES: f64 = 0.35;
+    ///
+    /// Just above the measured 0.098° and below the 0.197° that 30 seconds would reach.
+    const MAX_ALTITUDE_LAG_DEGREES: f64 = 0.12;
 
     /// The worst-case angular rate of the sun over a year at latitudes 0–65°,
     /// in degrees per second, for altitude and azimuth.
@@ -1683,11 +1684,11 @@ auto_detect_color_mode = true\ngithub_mirror_template = \"https://example.com\"\
 
     /// The default interval must keep the sun within the bound its rationale states.
     ///
-    /// 15 seconds at the worst measured altitude rate is at most a third of a degree;
-    /// 30 seconds would double it, so this is what stops the default from being raised
-    /// without the rationale being revisited.
+    /// 15 seconds at the worst measured altitude rate is 0.098°, 30 seconds would reach
+    /// 0.197°, so the 0.12° bound rejects doubling the default without rejecting the
+    /// current value.
     #[test]
-    fn the_default_interval_keeps_the_sun_within_a_third_of_a_degree() {
+    fn the_default_interval_keeps_the_sun_within_a_twelfth_of_a_degree() {
         let (altitude_rate, _azimuth_rate) = worst_case_solar_rates();
         let lag = altitude_rate * f64::from(DEFAULT_INTERVAL_SECONDS);
 
