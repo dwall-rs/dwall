@@ -35,6 +35,20 @@ pub enum WallpaperError {
     MonitorNotFound(String),
     #[error("Failed to wait for a WinRT operation: {0}")]
     AsyncWait(#[from] AsyncWaitError),
+    #[error("Lock screen image step failed ({step}): {message}")]
+    LockScreen { step: &'static str, message: String },
+}
+
+/// Wraps a failed lock-screen step with the step it was.
+///
+/// The engine reports one line for the whole target, so that line has to say which step
+/// failed — a bare WinRT error name does not tell the operator whether the image could
+/// not be opened or the policy refused to set it.
+fn lock_screen_step(step: &'static str, error: impl std::fmt::Display) -> WallpaperError {
+    WallpaperError::LockScreen {
+        step,
+        message: error.to_string(),
+    }
 }
 
 type WallpaperResult<T> = Result<T, WallpaperError>;
@@ -176,7 +190,8 @@ impl WallpaperSetter {
     /// the same failure — up to seven for one attempt.
     fn set_lock_screen_image_internal(image_path: &Path, force: bool) -> DwallResult<()> {
         let image_path_hstring = HSTRING::from(image_path);
-        let uri = Uri::CreateUri(&image_path_hstring)?;
+        let uri = Uri::CreateUri(&image_path_hstring)
+            .map_err(|e| lock_screen_step("creating the image URI", e))?;
 
         debug!(path = ?uri.DisplayUri(), "Target lock screen image");
 
@@ -187,7 +202,10 @@ impl WallpaperSetter {
         if !force {
             let current_lock_screen_image_uri = Self::get_current_lock_screen_image()?;
 
-            if uri.Equals(&current_lock_screen_image_uri)? {
+            if uri
+                .Equals(&current_lock_screen_image_uri)
+                .map_err(|e| lock_screen_step("comparing the current image", e))?
+            {
                 // Runs once per cycle, and it is the normal state: the theme's frame
                 // changes a few times a day while the cycle runs every 15 seconds by
                 // default. At info level this single line rotated the 5 MB log every few
@@ -197,11 +215,17 @@ impl WallpaperSetter {
             }
         }
 
-        let file = StorageFile::GetFileFromPathAsync(&image_path_hstring)?;
-        let file = async_operation::wait(&file, LOCK_SCREEN_TIMEOUT)?;
-        let i_storage_file: IStorageFile = file.cast()?;
-        let result = LockScreen::SetImageFileAsync(&i_storage_file)?;
-        async_operation::wait_action(&result, LOCK_SCREEN_TIMEOUT)?;
+        let file = StorageFile::GetFileFromPathAsync(&image_path_hstring)
+            .map_err(|e| lock_screen_step("opening the image file", e))?;
+        let file = async_operation::wait(&file, LOCK_SCREEN_TIMEOUT)
+            .map_err(|e| lock_screen_step("waiting for the image file", e))?;
+        let i_storage_file: IStorageFile = file
+            .cast()
+            .map_err(|e| lock_screen_step("casting the image file", e))?;
+        let result = LockScreen::SetImageFileAsync(&i_storage_file)
+            .map_err(|e| lock_screen_step("requesting the lock screen image", e))?;
+        async_operation::wait_action(&result, LOCK_SCREEN_TIMEOUT)
+            .map_err(|e| lock_screen_step("waiting for the lock screen image to be set", e))?;
 
         info!(path = %image_path.display(), "Lock screen image updated");
         Ok(())
@@ -316,7 +340,8 @@ impl WallpaperSetter {
     }
 
     fn get_current_lock_screen_image() -> DwallResult<Uri> {
-        let result = LockScreen::OriginalImageFile()?;
+        let result = LockScreen::OriginalImageFile()
+            .map_err(|e| lock_screen_step("reading the current lock screen image", e))?;
 
         debug!(path = ?result.DisplayUri(), "Current lock screen image");
         Ok(result)

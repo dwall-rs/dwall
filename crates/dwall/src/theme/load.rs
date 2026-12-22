@@ -271,7 +271,9 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
     // accepted an empty array, so a theme whose `solar.json` was `[]` passed
     // validation and then failed every cycle with "expected 0, found 0".
     if solar_angles.is_empty() {
-        error!(
+        // The error is returned and the engine reports it with the other failures, so a
+        // second ERROR here repeated it every cycle.
+        debug!(
             solar_config_path = %solar_config_path.display(),
             "Solar configuration declares no frames"
         );

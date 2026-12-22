@@ -70,9 +70,10 @@ where
     /// through its whole budget, so the set is reported once and repeats are demoted
     /// to `debug!` until it changes or a cycle succeeds.
     failures: FailureReporter,
-    /// The battery path returns before the solar cycle, so its own failures —
-    /// including a configured battery wallpaper that no longer exists — need their
-    /// own signature; otherwise the solar report would clear them every cycle.
+    /// Reports the failure that has no cycle of its own: a configured
+    /// `battery_wallpaper` that no longer exists. It is resolved before either cycle
+    /// runs, so sharing the reporter above would let the solar cycle that follows
+    /// clear its signature every interval.
     battery_failures: FailureReporter,
 }
 
@@ -167,12 +168,23 @@ where
         let monitors = self.monitor_provider.get_monitors()?;
         let mut failures = Vec::new();
 
-        for monitor_id in monitors.keys() {
+        // The snapshot is a HashMap and is rebuilt when its cache expires; enumerating
+        // it directly would make the failure set order-dependent, so the same failing
+        // monitors could be re-reported whenever the order changed. Sorting matches the
+        // order the solar path gets from `monitor_targets`.
+        let mut monitor_ids: Vec<&String> = monitors.keys().collect();
+        monitor_ids.sort();
+
+        for monitor_id in monitor_ids {
             if let Err(e) = self
                 .wallpaper_setter
                 .set_monitor_wallpaper(monitor_id, path)
             {
-                failures.push(WallpaperFailure::for_monitor(monitor_id, None, &e));
+                failures.push(WallpaperFailure::for_monitor(
+                    monitor_id,
+                    None,
+                    &format_args!("{e} (battery wallpaper {})", path.display()),
+                ));
             }
         }
 
@@ -185,7 +197,10 @@ where
                 .wallpaper_setter
                 .set_lock_screen_image(path, self.reapply_lock_screen.replace(false))
         {
-            failures.push(WallpaperFailure::for_target("lock screen", &e));
+            failures.push(WallpaperFailure::for_target(
+                "lock screen",
+                &format_args!("{e} (battery wallpaper {})", path.display()),
+            ));
         }
 
         // One report for the set: the battery cycle repeats every interval, so the same
@@ -281,7 +296,11 @@ where
         if let Some(theme_id) = lock_screen_theme.as_deref()
             && let Err(e) = self.process_lock_screen(&solar_position, theme_id)
         {
-            failures.push(WallpaperFailure::for_target("lock screen", &e));
+            failures.push(WallpaperFailure::for_target_theme(
+                "lock screen",
+                theme_id,
+                &e,
+            ));
         }
 
         // One report per cycle: the monitors and the lock screen share one signature,
@@ -624,6 +643,15 @@ impl WallpaperFailure {
         Self {
             target: target.to_string(),
             theme_id: None,
+            error: error.to_string(),
+        }
+    }
+
+    /// A named target that was showing a theme, such as the lock screen.
+    fn for_target_theme(target: &str, theme_id: &str, error: &dyn std::fmt::Display) -> Self {
+        Self {
+            target: target.to_string(),
+            theme_id: Some(theme_id.to_string()),
             error: error.to_string(),
         }
     }
@@ -1672,6 +1700,56 @@ azimuth = 0.0
             fixture.wallpapers.images_for("MON-A"),
             vec!["battery.jpg".to_string()]
         );
+        fixture.cleanup();
+    }
+
+    /// A configured battery wallpaper that has been deleted is a condition to report,
+    /// not a reason to stop: the solar wallpapers come back, and the missing file goes
+    /// through the same failure reporter (WARN once, then DEBUG).
+    #[test]
+    fn a_missing_battery_wallpaper_falls_back_to_the_solar_wallpapers() {
+        let fixture = Fixture::new(
+            "battery_missing",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        );
+
+        // What the ordinary solar cycle applies, as the reference point.
+        fixture.engine().run_once().unwrap();
+        let expected = fixture.wallpapers.images_for("MON-A");
+        assert_eq!(expected.len(), 1, "the solar cycle applied one wallpaper");
+
+        let missing = fixture.directory.join("gone.jpg");
+        let extra = format!(
+            r#""battery_wallpaper":{}"#,
+            serde_json::to_string(&missing.to_string_lossy()).unwrap()
+        );
+        let config = fixture.config_with_extra(&extra);
+        let engine = ThemeEngine::new(
+            &config,
+            &fixture.directory,
+            fixture.wallpapers.clone(),
+            Rc::clone(&fixture.monitors),
+            fixture.scheme.clone(),
+            FixedPosition(fixture.position),
+            || true,
+        );
+
+        engine.run_once().unwrap();
+
+        let applied = fixture.wallpapers.images_for("MON-A");
+        assert_eq!(
+            applied.len(),
+            2,
+            "the missing battery wallpaper must fall back to the solar cycle"
+        );
+        assert_eq!(
+            applied.last(),
+            expected.last(),
+            "the fallback applies the same frame the solar cycle selects"
+        );
+
         fixture.cleanup();
     }
 
