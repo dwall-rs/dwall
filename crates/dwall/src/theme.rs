@@ -27,8 +27,6 @@ pub enum ThemeError {
     ImageSolarConfigurationMismatch { expected: usize, found: usize },
     #[error("Wallpaper image file '{path}' does not exist")]
     WallpaperImageMissing { path: String },
-    #[error("No monitor-specific wallpaper configurations found")]
-    MonitorWallpaperConfigurationMissing,
     #[error("Every configured monitor failed to receive a wallpaper ({failed} attempted)")]
     AllConfiguredMonitorsFailed { failed: usize },
     #[error("Theme manifest 'theme.toml' is missing in theme directory")]
@@ -64,7 +62,7 @@ pub fn get_theme_directory_path(configuration: &Config, theme_identifier: &str) 
 }
 
 /// Whether a directory looks like a valid theme (has `solar.json` or `theme.toml`).
-pub fn is_theme_directory(theme_dir: &Path) -> bool {
+pub(crate) fn is_theme_directory(theme_dir: &Path) -> bool {
     theme_dir.join(SOLAR_CONFIG_FILENAME).is_file() || ThemeManifest::exists(theme_dir)
 }
 
@@ -553,7 +551,7 @@ fn validate_theme_image_files(
 ///
 /// `None` returns all available themes; `Some(p)` returns only themes present
 /// in both the pool and the available set. Invalid pool entries are ignored.
-pub fn filter_themes_by_pool(available: &[String], pool: Option<&Vec<String>>) -> Vec<String> {
+pub(crate) fn filter_themes_by_pool(available: &[String], pool: Option<&[String]>) -> Vec<String> {
     match pool {
         Some(p) => available
             .iter()
@@ -607,14 +605,14 @@ fn get_random_seed() -> u64 {
 ///
 /// Ensures no theme repeats until all themes have been used; state is kept in
 /// memory only.
-pub struct DailyRandomThemeSelector {
+pub(crate) struct DailyRandomThemeSelector {
     last_applied_date: Option<Date>,
     shuffle_order: Vec<String>,
     current_index: usize,
 }
 
 impl DailyRandomThemeSelector {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             last_applied_date: None,
             shuffle_order: Vec::new(),
@@ -623,7 +621,7 @@ impl DailyRandomThemeSelector {
     }
 
     /// Check if theme needs to be switched (new day or first run)
-    pub fn needs_switch(&self, today: &Date) -> bool {
+    pub(crate) fn needs_switch(&self, today: &Date) -> bool {
         match self.last_applied_date {
             None => true,
             Some(ref date) => date != today,
@@ -634,7 +632,7 @@ impl DailyRandomThemeSelector {
     ///
     /// Returns `None` if no themes are available. When all themes have been
     /// used, reshuffles and starts a new round.
-    pub fn select_next<T: AsRef<str>>(&mut self, available_themes: &[T]) -> Option<String> {
+    pub(crate) fn select_next<T: AsRef<str>>(&mut self, available_themes: &[T]) -> Option<String> {
         if available_themes.is_empty() {
             return None;
         }
@@ -677,7 +675,7 @@ impl DailyRandomThemeSelector {
     }
 
     /// Mark that a theme was applied for the given date
-    pub fn mark_applied(&mut self, today: &Date) {
+    pub(crate) fn mark_applied(&mut self, today: &Date) {
         self.last_applied_date = Some(*today);
     }
 
@@ -687,7 +685,7 @@ impl DailyRandomThemeSelector {
     /// rolled again, and it is placed first in a fresh shuffle so it does not
     /// repeat tomorrow while other candidates remain. Returns `false` (leaving
     /// the selector untouched) when the theme is no longer available.
-    pub fn restore<T: AsRef<str>>(
+    pub(crate) fn restore<T: AsRef<str>>(
         &mut self,
         theme_id: &str,
         available: &[T],
@@ -1369,7 +1367,7 @@ mode = "native"
         ];
         let pool: Option<Vec<String>> = Some(vec![]);
 
-        let themes_to_select = filter_themes_by_pool(&available, pool.as_ref());
+        let themes_to_select = filter_themes_by_pool(&available, pool.as_deref());
 
         assert!(themes_to_select.is_empty());
     }
@@ -1383,7 +1381,7 @@ mode = "native"
         ];
         let pool = Some(vec!["theme1".to_string(), "theme3".to_string()]);
 
-        let themes_to_select = filter_themes_by_pool(&available, pool.as_ref());
+        let themes_to_select = filter_themes_by_pool(&available, pool.as_deref());
 
         assert_eq!(themes_to_select.len(), 2);
         assert!(themes_to_select.contains(&"theme1".to_string()));
@@ -1395,7 +1393,7 @@ mode = "native"
         let available = vec!["theme1".to_string(), "theme2".to_string()];
         let pool = Some(vec!["theme1".to_string(), "nonexistent".to_string()]);
 
-        let themes_to_select = filter_themes_by_pool(&available, pool.as_ref());
+        let themes_to_select = filter_themes_by_pool(&available, pool.as_deref());
 
         assert_eq!(themes_to_select.len(), 1);
         assert_eq!(themes_to_select[0], "theme1");
@@ -1410,7 +1408,7 @@ mode = "native"
         ];
         let pool: Option<Vec<String>> = None;
 
-        let themes_to_select = filter_themes_by_pool(&available, pool.as_ref());
+        let themes_to_select = filter_themes_by_pool(&available, pool.as_deref());
 
         assert_eq!(themes_to_select.len(), 3);
         assert_eq!(themes_to_select.len(), available.len());
@@ -1424,7 +1422,7 @@ mode = "native"
         let available: Vec<String> = vec![];
         let pool = Some(vec!["theme1".to_string()]);
 
-        let themes_to_select = filter_themes_by_pool(&available, pool.as_ref());
+        let themes_to_select = filter_themes_by_pool(&available, pool.as_deref());
 
         assert!(themes_to_select.is_empty());
     }
@@ -1434,7 +1432,7 @@ mode = "native"
         let available = vec!["Theme1".to_string(), "theme1".to_string()];
         let pool = Some(vec!["theme1".to_string()]);
 
-        let themes_to_select = filter_themes_by_pool(&available, pool.as_ref());
+        let themes_to_select = filter_themes_by_pool(&available, pool.as_deref());
 
         assert_eq!(themes_to_select.len(), 1);
         assert_eq!(themes_to_select[0], "theme1");
