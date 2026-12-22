@@ -33,7 +33,7 @@ function NoThemeCard() {
   return (
     <div class="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-[18px] border border-dashed border-border-2 bg-card/50 text-center">
       <CalendarDays class="size-8 text-muted-foreground/50" />
-      <div class="font-display text-subhead font-semibold">
+      <div class="font-display text-card-title font-semibold">
         {t("workspace.noThemeYet")}
       </div>
       <p class="max-w-[42ch] px-4 text-body-sm leading-relaxed text-muted-foreground">
@@ -289,7 +289,7 @@ export function RandomStage() {
           </div>
 
           <div class="mt-2 flex items-baseline gap-2">
-            <span class="font-display text-display font-semibold leading-none tracking-[-0.03em] text-warning">
+            <span class="font-display text-hero font-semibold leading-none tracking-[-0.03em] text-warning">
               {randomStore.selected.length}
             </span>
             <span class="font-mono text-label text-muted-foreground">

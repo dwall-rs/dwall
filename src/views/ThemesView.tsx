@@ -240,7 +240,7 @@ export function ThemesView() {
       <Show when={catalogStore.status === "ready" && all().length === 0}>
         <div class="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-center">
           <Images class="size-9 text-muted-foreground/40" />
-          <p class="font-display text-subhead font-semibold">
+          <p class="font-display text-card-title font-semibold">
             {t("themes.emptyTitle")}
           </p>
           <p class="max-w-[38ch] text-body-sm leading-relaxed text-muted-foreground">
