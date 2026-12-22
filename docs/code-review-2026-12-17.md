@@ -306,7 +306,7 @@ CI 同时跑 fmt、debug/release clippy（含发布特性）、`--all-features`�
 | §7 第 15 条：24 h 快照 oracle | #987 `8b842c0` | 删除裸 `insta` 快照，改用公开 solar-noon 值（`api.sunrise-sunset.org`）的 4 组断言：子午时刻 ±120 s、至日三角形高度 ±0.25°、子午方位角 ±0.25° |
 | §7 第 15 条：`config.rs` 测试名/注释 | #988 `2b351d8` | 测试名与实测上限一致（1/8°）；注释改为实际度量与实测速率；顺带按进程隔离 daemon wait 测试的临时目录 |
 
-另：§7 第 14 条（`random_state` 临时文件断言）与第 15 条（`theme.rs` 的无用等待、`config.rs` 的测试名与注释、24 h 快照 oracle）均已复核为已修复；后两项见下表最后两行。
+另：§7 第 14 条（`random_state` 临时文件断言）与第 15 条（`theme.rs` 的无用等待、`config.rs` 的测试名与注释、24 h 快照 oracle）均已复核为已修复；后两项见上文状态表的最后两行。
 
 ### 第 5 节（结构）后续：已完成
 
