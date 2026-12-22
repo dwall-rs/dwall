@@ -1,6 +1,7 @@
 pub mod color_scheme;
 pub mod color_scheme_pause;
 pub mod config;
+mod config_watcher;
 pub mod daemon;
 pub mod error;
 pub mod lazy;

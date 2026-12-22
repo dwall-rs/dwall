@@ -11,9 +11,9 @@ use time::{Date, Month, OffsetDateTime};
 
 use crate::DwallResult;
 use crate::config::{
-    Config, ConfigReader, ConfigWatcher, ConfigWriter, MonitorSpecificWallpapers, WallpaperMode,
-    config_path,
+    Config, ConfigReader, ConfigWriter, MonitorSpecificWallpapers, WallpaperMode, config_path,
 };
+use crate::config_watcher::ConfigWatcher;
 use crate::error::DwallError;
 use crate::lazy::DWALL_CONFIG_DIR;
 use crate::platform::{ColorSchemeScheduler, DisplayMonitorProvider, Positioner, WallpaperSetter};
