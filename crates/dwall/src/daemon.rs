@@ -354,11 +354,14 @@ struct RandomModeState {
     abandoned: Vec<String>,
     /// The day the abandoned set belongs to; a new day clears it.
     abandoned_on: Option<Date>,
-    /// The pool this draw was made from, as it was configured.
+    /// The configured pool as of the latest `handle_random_mode` call.
     ///
     /// The engine loop runs with `wallpaper_mode` rewritten to `Fixed`, so a redraw
     /// cannot read the pool back off the configuration: it would see "every theme"
-    /// and could drop a theme that was the pool's only candidate.
+    /// and could drop a theme that was the pool's only candidate. It is refreshed on
+    /// every `handle_random_mode` call, including a same-day reload: a draw-time
+    /// snapshot would keep a theme the user has just removed from the pool as a
+    /// remaining candidate and abandon the one still selected.
     pool: Option<Vec<String>>,
 }
 
@@ -745,9 +748,9 @@ impl DaemonApplication {
     /// another candidate is left: a one-theme pool keeps the failing theme and its
     /// backoff instead of being left with no candidate at all.
     ///
-    /// The candidates are filtered by the pool snapshot taken when the draw was made.
-    /// `config` here has already been rewritten to `Fixed` so the engine loop can run,
-    /// and reading the pool off it would silently mean "every installed theme".
+    /// The candidates are filtered by the latest pool snapshot. `config` here has
+    /// already been rewritten to `Fixed` so the engine loop can run, and reading the
+    /// pool off it would silently mean "every installed theme".
     fn abandon_current_random_theme(&mut self, config: &Config) -> DwallResult<bool> {
         let Some(theme_id) = self
             .random_state
