@@ -2,15 +2,15 @@
 
 > 审查对象：E:/Develpment/dwall/dwall，分支 main，HEAD 9d91cb2，版本 0.3.0-beta.9。
 > 方式：完全重新审查，**没有把仓库里既有的 docs/code-review-*.md 作为输入**（检索文档内存口径时用 grep 扫过 docs/，返回值夹带既有报告片段，但未据此形成任何结论）。结论来自本次对源码的通读、对 release 二进制的实测，以及 8 个并行独立子审查的交叉验证。
-> 范围：4 个 Rust crate（约 35k 行）、src/ 前端（15.9k 行）、脚本/CI/文档与配置。首次同时做了工具链全量验证、CLI 出口实测、daemon 内存实测、PE 结构与导入表解析。
+> 范围：4 个 Rust crate（34,070 行，其中生产代码 17,823 行）、src/ 前端（16,202 行，其中 .ts/.tsx 15,413 行）、脚本/CI/文档与配置。首次同时做了工具链全量验证、CLI 出口实测、daemon 内存实测、PE 结构与导入表解析。
 
 ---
 
 ## 0. 结论摘要
 
-**总评：工程质量高，架构与内存纪律真实落实，不是文档口号。** 近 35k 行 Rust 生产代码里，daemon 的生产路径没有可达的 unwrap/expect 出口（仅有的两处 invariant 形式——utils.rs:98 的 unreachable! 与 settings filesystem.rs:233 的 unwrap——都有构造性保证，见 §9.1）；错误类型集中；注释普遍解释"为什么"；测试密度高（全仓约 750 个 #[test]，其中 crates/dwall 378 个）；全量 fmt/clippy（含发布特性组合）/test 与前端 check/test/build 全部通过。
+**总评：工程质量高，架构与内存纪律真实落实，不是文档口号。** 约 1.78 万行 Rust 生产代码里，daemon 的生产路径没有可达的 unwrap/expect 出口（仅有的两处 invariant 形式——utils.rs:98 的 unreachable! 与 settings filesystem.rs:233 的 unwrap——都有构造性保证，见 §9.1）；错误类型集中；注释普遍解释"为什么"；测试密度高（全仓约 750 个 #[test]，其中 crates/dwall 378 个）；全量 fmt/clippy（含发布特性组合）/test 与前端 check/test/build 全部通过。
 
-本次独立审查发现 **11 项严重、约 75 项一般、约 25 项细节** 问题。它们几乎都不是"编译/测试能抓到"的类型，可归为五条主线：
+本次独立审查发现 **10 项严重、约 76 项一般、约 25 项细节** 问题。它们几乎都不是"编译/测试能抓到"的类型，可归为五条主线：
 
 1. **daemon 与设置端对共享状态的语义不一致。** 同一份 config.toml、同一个"停止引擎"动作、同一个 pool 语义，在两个二进制里以不同严格度和不同顺序解释，产生真实的数据丢失与功能失效路径（S-1、S-2，以及第 3 节里配置/路径校验不对称的几项）。
 2. **"只报一次"的日志策略只落在了一个出口。** 锁屏、重试、电池、注册表、显示器枚举等路径仍每周期多条 warn/error，会把 5 MB × 6 份的日志预算冲掉——这恰是日志预算要保护的排障证据（S-3、S-6，以及 3.2/3.3/3.4 节里几处每周期重复的失败日志）。
@@ -20,7 +20,7 @@
 
 **没有 blocking 级问题**（默认配置下必然发生的崩溃、安全绕过或数据丢失）。最接近的是 S-2（停止引擎失败时丢主题映射）与 S-11（无标记删除），二者需附加失败或异常命名条件，故定严重而非阻断。
 
-**daemon 内存结论（先给答案）**：在当前 **1.95 MB 私有字节**的静息基线下，**Rust 自有常驻堆只有约 2–4 KB（<0.5%）**，其余是 OS/DLL/COM/WinRT 已提交页。内存优化在代码层面已近地板：缓存容量、双份表示、Config 副本全是纸面收益（KB 级甚至字节级）。真正值得做的只有三件：**① 给主题文件加大小/帧数上限（最现实的一条能推到百 MB 的路径；配置文件也会被整体读入，但它是重载替换、不累积，见 8.6）；② 周期内只解析一次主题（性能而非内存）；③ 默认日志级别与 max-level-info 解耦（防止某个构建配置让每周期分配翻倍）**。详见第 8 节。
+**daemon 内存结论（先给答案）**：在当前 **1.95 MB 私有字节**的静息基线下，**Rust 自有常驻堆只有约 2–4 KB（<0.5%）**，其余是 OS/DLL/COM/WinRT 已提交页。内存优化在代码层面已近地板：缓存容量、双份表示、Config 副本全是纸面收益（KB 级甚至字节级）。真正值得做的只有三件：**① 给主题文件加大小/帧数上限（最现实的一条能推到百 MB 的路径；配置文件也会被整体读入，但它是重载替换、不累积，见 8.6）；② 周期内只解析一次主题（性能而非内存）；③ 把经纬度那条 debug! 降到 trace!（nightly 的默认 verbose 是有意设计，不要改默认级别，见 3.5/8.4）**。详见第 8 节。
 
 ### 严重问题速览
 
@@ -35,7 +35,6 @@
 | S-7 | 功能正确性 | platform/windows/wallpaper.rs:352 | 壁纸幂等判断只比路径，主题原地更新后"应用成功但壁纸不变"（medium） |
 | S-8 | 真相源破口 | lib/timezone.ts:27 | 前端复刻"更新从哪个源下载"且复刻错（空镜像模板被当成已配置 GitHub 路线） |
 | S-9 | 测试保真度 | vitest.config.ts:9 | store 测试实际跑在 Solid 服务端构建上，写 store 不触发响应式更新 |
-| S-10 | 维护性 | src/lib/positioner/ | 1574 行 @neut/ui 内部实现副本，零引用零测试 |
 | S-11 | 数据丢失 | theme/downloader.rs:127 | 下载前无标记删除 <id>.staging / <id>.old，与清理路径规则自相矛盾 |
 
 ---
@@ -83,7 +82,7 @@
 - 未做多日 soak，无增长结论基于 100 周期；未运行 nightly/安装包构建链。
 
 ---
-## 2. 严重问题（11 项）
+## 2. 严重问题（10 项）
 
 ### S-1 随机模式"放弃当日主题"时忽略用户配置的 pool（功能失效，条件窄）
 
@@ -184,15 +183,8 @@
 ### S-9 store 测试跑在 Solid 的服务端构建上：界面响应性回归无法被发现
 
 - **位置**：vitest.config.ts:9-24（只设顶层 resolve.conditions，而 Vitest 5 / Vite 8 在 node 环境下用 ssr.resolve.conditions，不读顶层）；实证：bun run test 的 stderr 出现 [SERVER_WRITE] 警告，而该文案只存在于 solid-js/dist/server.dev.js。
-- **影响**：createStore/createSignal 在服务端构建里是"普通对象 + 直接赋值"，createEffect 是 serverEffect。于是 9 个 store 测试断言的是"写进去能读出来"，不是"写入会通知 UI"；"store 更新但界面不刷新"这类回归在当前测试集下不可能被发现，而测试注释明确声称不是这样。这不是生产代码的反模式（生产 webview 走 browser 条件），但是**真实的测试保真度缺陷**。
+- **影响**：createStore/createSignal 在服务端构建里是"普通对象 + 直接赋值"，createEffect 是 serverEffect。于是 src/store 下 10 个 *.store.test.ts（共 14 个测试文件）断言的是"写进去能读出来"，不是"写入会通知 UI"；"store 更新但界面不刷新"这类回归在当前测试集下不可能被发现，而测试注释明确声称不是这样。这不是生产代码的反模式（生产 webview 走 browser 条件），但是**真实的测试保真度缺陷**。
 - **建议**：给测试环境补 ssr.resolve.conditions（或 alias solid-js 到客户端开发构建），确认 SERVER_WRITE 消失；补一个 createRoot + signal + effect 的响应式冒烟测试，防止配置再次静默退化。
-
-### S-10 前端 1574 行 @neut/ui 内部实现副本，零引用零测试
-
-- **位置**：src/lib/positioner/（17 文件 1297 行，文件名与 node_modules/@neut/ui/dist/packages/positioner/src/ 逐一对应）、src/hooks/useScrollLock.ts（145）、src/hooks/useScrollEdges.ts（67）、src/types/、src/lib/index.ts
-- **证据**：全仓 grep：createPositioner 只在 positioner 目录内部出现；useScrollLock/useScrollEdges 只有定义处；'@/lib'、'@/types' 桶导入 0 处。AGENTS.md 明确要求 UI primitives 来自 @neut/ui、不要重新引入副本，且「Abstractions are earned」。
-- **影响**：10% 的前端代码不被接线、不被测试、随 @neut/ui 升级而腐烂；bun run check 仍要检查它们，审查者也会误以为项目自带 floating 定位引擎。这些文件还混入中文注释，与仓库其余全英文注释不一致。
-- **建议**：整目录删除；将来需要定位能力从 @neut/ui 的对外入口引用。
 
 ### S-11 下载前无标记删除 <id>.staging / <id>.old（潜在数据丢失，触发条件窄）
 
@@ -278,7 +270,7 @@
 | 位置 | 问题 | 建议 |
 |---|---|---|
 | setup.rs:449-465 | 守护进程路径由 argv[0] 推导且不规范化：相对 argv[0] 会把相对路径写进 Run 键，登录时静默失效 | current_exe() + canonicalize |
-| main.rs:50-61 | 单实例回调的 3 条日志在 logger 初始化前必然丢弃；只 set_focus，不恢复最小化窗口 | eprintln 或初始化前的最小 sink；补 show/unminimize |
+| main.rs:50-61 | 单实例回调只 set_focus，不恢复最小化窗口（tao 的 SetForegroundWindow 在最小化时提前返回）；回调运行在已完成 setup、logger 已初始化的首个实例里（tauri-plugin-single-instance 处理 WM_COPYDATA），日志并不会丢 | 补 show/unminimize；无需额外的 sink |
 | daemon.rs:110-131 | "互斥量握手"只证明进程已启动，不证明启动成功（daemon 先占互斥量后读配置）→ 可能"假成功"，窗口先显示运行中再翻回 | 观察互斥量后再做短驻留确认，或改注释 |
 | window.rs:58-72,112-127 | Win10 上先强制深色标题栏再切"跟随系统"时不撤销 immersive dark mode | 跟随分支按当前系统主题重写属性 |
 | commands/config.rs:11-61; commands/color_scheme.rs; commands/random.rs | 若干 async 命令在 tokio worker 上做阻塞 IO（读/写配置、canonicalize、暂停文件），与同 crate 其它命令的 spawn_blocking 约定不一致 | 收进 spawn_blocking |
@@ -317,6 +309,7 @@
 | store/fixed.store.ts:160 | resolveMonitorThemes 失败只 log.error（release 无 devtools），调用方都是 void → 点击无任何反馈，与同 store 其它失败路径行为不一致 | toast 提示 |
 | views/ThemesView.tsx:271; stage/RandomStage.tsx:286 | 文案语义漂移：清空筛选的按钮写"Done"；"24h"（太阳路径周期）被当每日池徽标 | 新增专用 i18n 键（6 locale） |
 | ipc/theme.ts:33,49,71,74; ipc/system.ts:7 | 5 个 IPC 包装零引用（validateTheme/getAppliedThemeID/clearThumbnailCache/getCustomizedThemes/requestLocationPermission），对应 Rust 命令却已注册 | 接线或连同命令删除；CI 加死导出检查 |
+| src/lib/positioner/、src/hooks/useScrollLock.ts、useScrollEdges.ts、src/types/、src/lib/index.ts | 1574 行 @neut/ui 内部实现副本（positioner 17 文件 1297 行 + useScrollLock 145 + useScrollEdges 67 + types 64 + index 1），零引用零测试，文件名与 node_modules/@neut/ui/dist/packages/positioner/src/ 逐一对应；违反 AGENTS「不要重新引入副本」 | 整目录删除；需要定位能力时从 @neut/ui 的对外入口引用（维护性问题，无运行时风险） |
 | stage/FixedStage.tsx:40-141 vs stage/RandomStage.tsx:53-187 | 两个 stage 各自实现一份同构的取帧/去重/太阳匹配管道，且已出现分歧（一个有 error 回调、一个没有） | 抽 useThemeFrames / useSunMatch |
 | layout/AppShell.tsx:36; FixedStage.tsx:124; RandomStage.tsx:184 | 用 createEffect 把派生值镜像进另一个 signal/store（React 式 derived state），两个真相源且落后一帧 | createMemo + resourceValue |
 | components/settings/EngineSection.tsx:168,125,118 + settings.store.ts:163,200 | Rust 常量在前端散落复制：interval 1..3600/默认 15、AUTOMATIC_CACHE_MINUTES=120、海拔默认 875 各写两处 | 集中导出（最好 ts-rs 生成） |
@@ -412,7 +405,7 @@
 
 ### 7.2 问题
 
-除 S-8/S-9/S-10 三项严重问题外，UI 设计层面的问题集中在"设计与实现不一致"和"失败反馈不一致"：
+除 S-8/S-9 两项严重问题与 positioner 死代码外，UI 设计层面的问题集中在"设计与实现不一致"和"失败反馈不一致"：
 
 1. **行高体系名存实亡**：i18n.css 的 CJK 1.8 行高补偿覆盖 Tailwind 默认 token，而应用用自定义 token 且没有配套 line-height → 10–13px 的 CJK 文本沿用字体默认行高，密集排版与设计意图不符（构建产物已验证）。
 2. **字体两套**：index.css 的 Windows 原生栈与 i18n.css 的 Inter/Noto 冲突，后者还是 @neut/ui 已经提供过的方案；注释与实现不符。
@@ -576,15 +569,15 @@ docs/technical-comparison.md:75-89 的口径是：私有工作集约 2 MB（Task
 
 ### P2（随手清理 / 文档 / 死代码）
 
-- 删除 S-10 的 positioner 副本与 3.8 节的死 IPC 包装；crates/time 裁剪未用公共面与 unchecked 系列；删死错误变体；crates/dwall 加 publish = false。
-- 日志：target 未匹配回落全局级别；prune_backups 遇错继续；删除 dwall/build.rs 里的死注入。
+- 删除 3.8 节列出的 positioner 副本与死 IPC 包装；crates/time 裁剪未用公共面与 unchecked 系列；删死错误变体；crates/dwall 加 publish = false。
+- 日志：target 未匹配回落全局级别；prune_backups 遇错继续；删除 dwall/build.rs 里的死注入；把经纬度那条 debug! 降到 trace!（nightly 的 verbose 保持原样）。
 - 文档：headless.md 的主题失败描述、nightly 默认 verbose、update.rs 模块头、--once 写入面、run 循环的 Starting daemon 文案（3.1/3.5/3.7 节）。
 - 前端：行高与字体、假成功与静默失败、文案语义、stage 管道与 derived state、常量与类型来源、biome a11y 规则、load 竞态（3.8 节）。
 - 测试债：download_and_extract 的 4 个集成测试、commands/update.rs 零测试、window.rs 两个安全守卫零测试、report_failures/锁屏恢复失败路径、显示器顺序契约。
 
 ### 一条"体系性"建议
 
-上述 11 项严重问题里，7 项（S-1/S-3/S-5/S-6/S-11 与第 3 节多数一般项）都来自**同一类结构性缺口**：重要不变量（pool 语义、路径校验、失败日志策略、artifact 生命周期、输入上界）没有单一实现点，于是同一规则在 2–4 个调用点各写一遍，其中一两处写错。比逐条修更省事的是：把"daemon 侧配置校验"下沉到 dwall::config::validate、把"失败报告"抽成 FailureReporter、把"artifact 生命周期"收敛到 downloader 的一个子模块。这三处收敛之后，同类缺陷会成批消失。
+上述 10 项严重问题里，5 项（S-1/S-3/S-5/S-6/S-11）与第 3 节多数一般项都来自**同一类结构性缺口**：重要不变量（pool 语义、路径校验、失败日志策略、artifact 生命周期、输入上界）没有单一实现点，于是同一规则在 2–4 个调用点各写一遍，其中一两处写错。比逐条修更省事的是：把"daemon 侧配置校验"下沉到 dwall::config::validate、把"失败报告"抽成 FailureReporter、把"artifact 生命周期"收敛到 downloader 的一个子模块。这三处收敛之后，同类缺陷会成批消失。
 
 ---
 
