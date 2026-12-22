@@ -8,7 +8,7 @@
 
 ## 0. 结论摘要
 
-**总评：工程质量高，架构与内存纪律真实落实，不是文档口号。** 近 35k 行 Rust 生产代码里没有一个生产路径的 unwrap/expect/panic 出口；错误类型集中；注释普遍解释"为什么"；测试密度高（仅 crates/dwall 约 750 个 #[test]）；全量 fmt/clippy（含发布特性组合）/test 与前端 check/test/build 全部通过。
+**总评：工程质量高，架构与内存纪律真实落实，不是文档口号。** 近 35k 行 Rust 生产代码里没有一个生产路径的 unwrap/expect/panic 出口；错误类型集中；注释普遍解释"为什么"；测试密度高（全仓约 750 个 #[test]，其中 crates/dwall 378 个）；全量 fmt/clippy（含发布特性组合）/test 与前端 check/test/build 全部通过。
 
 本次独立审查发现 **12 项严重、约 50 项一般、约 25 项细节** 问题。它们几乎都不是"编译/测试能抓到"的类型，可归为五条主线：
 
@@ -20,7 +20,7 @@
 
 **没有 blocking 级问题**（默认配置下必然发生的崩溃、安全绕过或数据丢失）。最接近的是 S-2（停止引擎失败时丢主题映射）与 S-11（无标记删除），二者需附加失败或异常命名条件，故定严重而非阻断。
 
-**daemon 内存结论（先给答案）**：在当前 **1.95 MB 私有字节**的静息基线下，**Rust 自有常驻堆只有约 2–4 KB（<0.5%）**，其余是 OS/DLL/COM/WinRT 已提交页。内存优化在代码层面已近地板：缓存容量、双份表示、Config 副本全是纸面收益（KB 级甚至字节级）。真正值得做的只有三件：**① 给主题文件加大小/帧数上限（唯一能推到百 MB 的路径）；② 周期内只解析一次主题（性能而非内存）；③ 默认日志级别与 max-level-info 解耦（防止某个构建配置让每周期分配翻倍）**。详见第 8 节。
+**daemon 内存结论（先给答案）**：在当前 **1.95 MB 私有字节**的静息基线下，**Rust 自有常驻堆只有约 2–4 KB（<0.5%）**，其余是 OS/DLL/COM/WinRT 已提交页。内存优化在代码层面已近地板：缓存容量、双份表示、Config 副本全是纸面收益（KB 级甚至字节级）。真正值得做的只有三件：**① 给主题文件加大小/帧数上限（最现实的一条能推到百 MB 的路径；配置文件也会被整体读入，但它是重载替换、不累积，见 8.6）；② 周期内只解析一次主题（性能而非内存）；③ 默认日志级别与 max-level-info 解耦（防止某个构建配置让每周期分配翻倍）**。详见第 8 节。
 
 ### 严重问题速览
 
@@ -102,7 +102,7 @@
       WallpaperMode::Random { pool } => pool.as_deref(),
       WallpaperMode::Fixed { .. } => None,
 
-- **影响**：设 pool=["A"]、磁盘上另有未入 pool 的 B/C。A 连续 3 个周期失败 → remaining 变成 [B,C]（本应为空）→ 放弃 A、删除 random_selection.json、重置 selector；外循环用真实 pool 重抽 → 候选为空 → current_theme=None → **到次日之前不再套用任何壁纸**，每 60 秒一条 candidate pool is empty 警告。这正是 daemon.rs:728-732 注释与测试 a_lone_random_theme_is_kept_when_it_cannot_be_applied（daemon.rs:1519）想避免的"随机模式死到午夜"；现有测试传入的是改写前的 config，所以测不出（测试自己还在 :1504 手动把 mode 改回 Random，说明作者知道会被改写）。
+- **影响**：设 pool=["A"]、磁盘上另有未入 pool 的 B/C。A 连续 3 个周期失败 → remaining 变成 [B,C]（本应为空）→ 放弃 A、删除 random_selection.json、重置 selector；外循环用真实 pool 重抽 → 候选为空 → current_theme=None → **到次日之前不再套用任何壁纸**，每 60 秒一条 candidate pool is empty 警告。这正是 daemon.rs:728-732 注释与测试 a_lone_random_theme_is_kept_when_it_cannot_be_applied（daemon.rs:1519）想避免的"随机模式死到午夜"；现有测试的 pool 是 None——random_pool 对 Fixed 与 Random 都返回 None，改写前后没有区别——所以测不出；新回归测试改用非空 pool 才暴露它。
 - **建议**：把 pool 快照进 RandomModeState（或让 abandon_current_random_theme 接收改写前的 Option<Vec<String>>）；补"pool 只有 1 个成员且磁盘上还有 pool 外主题"的失败用例。
 
 ### S-2 "停止引擎"先清主题映射、后停进程：停止失败会丢用户配置（数据丢失，条件窄）
@@ -115,8 +115,8 @@
           Ok(stop_daemon()?.is_some())        // 再停进程；失败时已无法回滚
       })
 
-- **影响**：stop_daemon 的失败路径真实存在（终止后互斥量仍被持有、OpenProcess/TerminateProcess 权限失败，process.rs:181-201/236-240）。用户点一次"停止引擎"失败 → 弹错误 toast，但 config.toml 里的每显示器主题映射已被覆盖为空；这是这些选择的唯一持久位置。主题应用路径（theme/applier.rs）刻意反过来做（先停进程再写配置），说明这是一处顺序不一致而非有意设计。
-- **建议**：改为先 stop_daemon，成功（含 Ok(None)）后再 clear_theme_config；或在失败分支用读到的原内容回写。补"停止失败时配置不变"的测试（现有测试只覆盖清空本身）。
+- **影响**：stop_daemon 的失败路径真实存在（终止后互斥量仍被持有、OpenProcess/TerminateProcess 权限失败，process.rs:181-201/236-240）。用户点一次"停止引擎"失败 → 弹错误 toast，但 config.toml 里的每显示器主题映射已被覆盖为空；这是这些选择的唯一持久位置。主题应用路径（theme/applier.rs:23-40）同样先写配置再停进程，并在注释里说明了原因（避免"停止成功但写入失败"）；区别在失败语义：那条路径把停止失败当作非致命（daemon 会重读配置），而 stop_engine 把清空映射放在停止之前且没有回写，停止一旦失败就不可回滚。
+- **建议**：改为先 stop_daemon，成功（含 Ok(None)）后再 clear_theme_config；若 clear 失败，返回错误并记录"引擎已停止、映射仍在"（否则下次开窗会依据残留映射自动重启）。两条失败路径语义不同，都要各自钉住：停止失败必须保住映射，清理失败必须保住"已停止"这个事实且被报告。
 
 ### S-3 配置解析失败绕过日志限流：坏配置在启动时每 5 秒刷一条多行 ERROR
 
@@ -139,7 +139,7 @@
 - **影响**：Personalize 注册表读失败（非 DWORD 值、ACL 拒绝、策略镜像——见 3.4 节第一条）时，daemon 每周期"壁纸成功但 cycle 失败"→ 进入 5s→300s 指数退避（daemon.rs:929-951）：壁纸换帧最多晚 5 分钟；随机模式连续 3 次失败会丢弃当天**已成功应用**的主题；日志每退避一次一条 error。
 - **建议**：AC 路径与电池路径一致：读失败只 warn 并 return Ok(())；色板不是壁纸周期的必要条件。
 
-### S-5 主题文件大小与帧数无上限：唯一能把常驻内存推到几十/几百 MB 的路径
+### S-5 主题文件大小与帧数无上限：最现实的一条能把常驻内存推到几十/几百 MB 的路径
 
 - **位置**：crates/dwall/src/theme/load.rs:45（只有条目数上限 32）、:251-268（fs::read_to_string + serde 无上限）、crates/dwall/src/theme_manifest.rs:120-171（同样无上限）
 - **现象**：SOLAR_CACHE_CAPACITY 只限**条目数**；每条的字节数由主题文件里的帧数决定，帧数只受文件大小限制（u8 只约束 image index，不约束条目数）。daemon 不跑 ThemeValidator，直接 load_cached_theme_data 就反序列化：
@@ -190,7 +190,7 @@
 
 ### S-10 前端 1574 行 @neut/ui 内部实现副本，零引用零测试
 
-- **位置**：src/lib/positioner/（17 文件 1297 行，文件名与 node_modules/@neut/ui/dist/packages/positioner/src/ 逐一对应）、src/hooks/useScrollLock.ts（129）、src/hooks/useScrollEdges.ts（56）、src/types/、src/lib/index.ts
+- **位置**：src/lib/positioner/（17 文件 1297 行，文件名与 node_modules/@neut/ui/dist/packages/positioner/src/ 逐一对应）、src/hooks/useScrollLock.ts（145）、src/hooks/useScrollEdges.ts（67）、src/types/、src/lib/index.ts
 - **证据**：全仓 grep：createPositioner 只在 positioner 目录内部出现；useScrollLock/useScrollEdges 只有定义处；'@/lib'、'@/types' 桶导入 0 处。AGENTS.md 明确要求 UI primitives 来自 @neut/ui、不要重新引入副本，且「Abstractions are earned」。
 - **影响**：10% 的前端代码不被接线、不被测试、随 @neut/ui 升级而腐烂；bun run check 仍要检查它们，审查者也会误以为项目自带 floating 定位引擎。这些文件还混入中文注释，与仓库其余全英文注释不一致。
 - **建议**：整目录删除；将来需要定位能力从 @neut/ui 的对外入口引用。
@@ -206,7 +206,7 @@
       if !path.join(marker).is_file() { return false; }                      // 要求标记
 
 - **影响**：validate_theme_id 允许主题 id 以 .staging/.old 结尾（这两个后缀只用于长度余量），daemon 也按目录名应用主题。若主题根下存在名为 Demo.staging / Demo.old 的已安装或手工放置主题，用户点下载 Demo 时会在**下载成功之前**永久删掉它（下载随后 404 也无法恢复）。触发条件窄（当前静态 catalog 的 id 不带这些后缀），但这是模块自己声明为"合法"的命名空间，且同一文件里 cleanup_partials_older_than 还会按后缀删除用户放在主题目录里的 .zip（7 天后消失）。
-- **建议**：下载路径复用 is_collectable_artifact 的判定；或把 staging/backup 改成不可能与主题 id 冲突的形式（如 <id>.dwall-staging-<nonce>）；补"已安装主题名为 X.staging 时下载 X 不得删除它"的测试。
+- **建议**：下载路径复用 is_collectable_artifact 的判定；但只加标记判断还不够——ScratchGuard 在检查之前就已 armed（downloader.rs:122-128），对既有未标记目录提前返回错误时 Drop 仍会删掉它，因此 guard 必须只对本次下载自己创建的目录生效。等价且更简单的做法是把 staging/backup 改成不可能与主题 id 冲突的形式（如 <id>.dwall-staging-<nonce>）。补"已安装主题名为 X.staging 时下载 X 不得删除它"的测试。
 
 ### S-12 取消下载后遗留无标记 staging 且永不回收，并与下次下载共用固定路径
 
@@ -478,7 +478,7 @@
 
 ### 8.4 唯一值得做的三件事（按 收益/复杂度 排序）
 
-1. **给主题文件加大小/帧数上限（S-5）**。这是全部审查里唯一能把常驻内存从 2 MB 推到几十/几百 MB 的路径，也是唯一真正的"内存优化"项。约 10 行 + 2 个测试，风险仅是拒绝超大但合法的主题（建议 256 帧，与 u8 索引域一致）。
+1. **给主题文件加大小/帧数上限（S-5）**。这是审查里最现实的一条能把常驻内存从 2 MB 推到几十/几百 MB 的路径，也是唯一值得做的"内存优化"项（配置文件同样被整体读入、字符串常驻，但它是重载替换而不是累积，见 8.6）。约 10 行 + 2 个测试，风险仅是拒绝超大但合法的主题（建议 256 帧，与 u8 索引域一致）。
 2. **周期内只解析一次主题（3.3 节）**。同一主题目录一个周期被解析 3 次（显示器循环、锁屏、schedule probe），每次 canonicalize + metadata + 2 个 PathBuf。改成引擎代内解析一次 Rc<ThemeData> 复用：每周期少 8–12 次分配、5–8 次文件元数据调用、1 次 canonicalize；常驻只多几百字节。**收益是 CPU/IO，不是内存**，但它正是 AGENTS.md「避免 per-cycle heap clones」要消除的类型。
 3. **把默认日志级别与 max-level-info 解耦（3.5 节）**。没开 max-level-info 的 release 构建默认就是 debug 级：debug! 全在，且**默认执行**——每周期约 8–12 条记录 × 每条 2 次分配 + 1 次无缓冲写，15 s 周期约 5 万行/天，5 MB 日志约 16 小时轮转一次。同时这决定 nightly 是否把经纬度写进日志。
 
@@ -490,7 +490,7 @@ docs/technical-comparison.md:75-89 的口径是：私有工作集约 2 MB（Task
 
 ### 8.6 无界增长风险
 
-全仓库唯一可能的无界增长是 **S-5（主题文件）**：它是输入驱动的、一次性的、可达百 MB 量级的常驻分配。其余缓存都有明确上界（LRU 32、友好名按在连显示器 prune、abandoned 每天清、last_failures 只留一个 Option<String>、日志无内存缓冲、日志磁盘 6 文件）。实测 100 个周期零增长，与上述静态结论一致。
+输入尺寸型的常驻来源有两个：**主题文件（S-5）**与**配置文件**（config.rs:731 用 fs::read_to_string 整体读入；Config 与 last_good_config 双份保留，镜像模板与随机 pool 字符串没有长度上限）。区别在累积性：主题数据按目录缓存、随 LRU 淘汰，属于无界增长；配置每次成功重载会替换上一份，不随周期累积，正常只有几 KB，属于"异常输入可放大一次性常驻"。其余缓存都有明确上界（LRU 32、友好名按在连显示器 prune、abandoned 每天清、last_failures 只留一个 Option<String>、日志无内存缓冲、日志磁盘 6 文件）。实测 100 个周期零增长，与上述静态结论一致。
 
 ## 9. 已核实正确的部分（防止"只挑刺"的另一面）
 
@@ -561,7 +561,7 @@ docs/technical-comparison.md:75-89 的口径是：私有工作集约 2 MB（Task
 
 | 项 | 改动点 | 测试 |
 |---|---|---|
-| S-2 | commands/engine.rs: 调换 clear 与 stop 的顺序；失败时回写原配置 | 停止失败时 config.toml 不变（用 mock 的 stop 失败） |
+| S-2 | commands/engine.rs: 先 stop 再 clear；clear 失败时返回错误并记录"引擎已停止、映射仍在" | 停止失败时 config.toml 不变；成功时 clear 在 stop 之后；clear 失败被报告（三条都要记录调用顺序） |
 | S-1 | 把 pool 快照进 RandomModeState，abandon 用快照过滤 | pool=["A"]、磁盘有 B/C、A 失败 3 次：不应放弃也未入池主题 |
 | S-3 | config.rs 只返回错误；daemon 的限流器负责整条链路；warn 状态变化才打 | 启动即坏配置 100 次：日志条数有上界 |
 | S-4 | color_scheme.rs AC 分支改 warn + return Ok(())，与电池路径对齐 | 注册表读失败时 cycle 仍成功、壁纸不进入退避 |
@@ -627,18 +627,10 @@ docs/technical-comparison.md:75-89 的口径是：私有工作集约 2 MB（Task
 ### 11.3 数据与副作用
 
 - 内存采样原始数据未落盘（脚本输出见正文表格即可复现）。
-- 本次审查在 %TEMP% 下创建了两个临时配置目录（dwall_review_mem、dwall_review_mem2、dwall_review_cli），不影响仓库；仓库工作树保持干净（git status 无改动），唯一新增文件是本报告。
+- 本次审查在 %TEMP% 下创建了三个临时目录（dwall_review_mem、dwall_review_mem2、dwall_review_cli），不影响仓库；仓库工作树保持干净（git status 无改动），唯一新增文件是本报告。
+- 上一轮的收尾台账 code-review-2026-12-17.md（2026-12-22 仍在更新，记录 #974–#993 的逐项处置）随本轮报告合并而移除：本轮报告已重新核实其结论，逐 PR 记录保留在 git 历史中。
 - 副作用：两次启动临时 daemon 并强制结束（已确认无残留进程）；release daemon 打开日志时会轮转，因此用户 %LOCALAPPDATA%/com.thep0y.dwall/log/dwall.log 的既有内容被移入 backup/（未删除）。未运行任何会更改桌面/主题的操作。
 
 ### 11.4 结论一句话
 
 **这是一个结构清晰、注释与测试都远超平均水准的仓库；它的风险不在"写错代码"，而在"同一条规则写了三四遍，其中一两遍写漏了"——先把 S-1/S-2/S-3/S-4/S-6 这五处收敛掉，收益远大于任何一次内存优化。内存方面，daemon 已经接近地板，唯一真正需要处理的是给主题输入加上界。**
-
-
-
-
-
-
-
-
-
