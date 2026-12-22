@@ -684,11 +684,14 @@ impl From<RawConfig> for Config {
 /// place built to fix such a file, would refuse to open for the same reason. The
 /// returned paths are logged by the caller; they are key names only, because a value
 /// can carry a token.
+///
+/// A parse failure is not logged here either: the callers disagree about the cadence.
+/// The daemon retries the file every five seconds and has to rate-limit what it writes
+/// (an unreadable configuration used to flood the log and rotate the history that
+/// explains the failure), while `--check-config` prints the error and the settings
+/// window logs it once per attempt. A log line here bypassed every one of those.
 fn parse_raw_config(content: &str) -> Result<(RawConfig, Vec<String>), ConfigError> {
-    let raw_config: RawConfig = toml::from_str(content).map_err(|e| {
-        error!(error = %e, "Failed to parse configuration");
-        ConfigError::from(e)
-    })?;
+    let raw_config: RawConfig = toml::from_str(content).map_err(ConfigError::from)?;
 
     let unknown = raw_config.unknown.keys().cloned().collect();
 

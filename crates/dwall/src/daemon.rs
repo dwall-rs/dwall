@@ -36,11 +36,12 @@ const CONFIG_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 /// How often the same configuration read failure may be reported at ERROR.
 ///
-/// The retry runs every CONFIG_RETRY_DELAY and an unreadable file writes two error
-/// records each time; at 5 s that is 720 records an hour, which rotates the 5 MB live
-/// log (and its five backups) through in hours and destroys the history that would
-/// explain the failure. The first failure is always reported; repeats are debug!
-/// until this interval has passed.
+/// The retry runs every CONFIG_RETRY_DELAY, so an unreadable file at the retry cadence
+/// is 720 records an hour — enough to rotate the 5 MB live log (and its five backups)
+/// through in hours and destroy the history that would explain the failure. Both lines
+/// a failure writes (the error and "keeping the last readable configuration") go
+/// through this decision: the first failure is reported, repeats are debug! until the
+/// interval has passed.
 const CONFIG_FAILURE_LOG_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// How long random mode waits before trying again when no theme could be selected.
@@ -438,8 +439,10 @@ impl DaemonApplication {
                 }
                 Err(e) => {
                     // Rate-limited so a permanently unreadable file cannot rotate the
-                    // whole log budget away in a few hours.
-                    if config_failure_log.should_report(Instant::now()) {
+                    // whole log budget away in a few hours. The decision is reused for
+                    // the "keeping the last one" line below: they report one event.
+                    let report = config_failure_log.should_report(Instant::now());
+                    if report {
                         error!(
                             error = %e,
                             path = %self.config_watcher.config_path().display(),
@@ -456,10 +459,17 @@ impl DaemonApplication {
 
                     match last_good_config.clone() {
                         Some(config) => {
-                            warn!(
-                                path = %self.config_watcher.config_path().display(),
-                                "Keeping the last readable configuration"
-                            );
+                            if report {
+                                warn!(
+                                    path = %self.config_watcher.config_path().display(),
+                                    "Keeping the last readable configuration"
+                                );
+                            } else {
+                                debug!(
+                                    path = %self.config_watcher.config_path().display(),
+                                    "Keeping the last readable configuration, still retrying"
+                                );
+                            }
                             config
                         }
                         None => {

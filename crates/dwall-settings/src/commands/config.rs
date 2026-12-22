@@ -11,7 +11,12 @@ use crate::thumbnail::ThumbnailCache;
 #[tauri::command]
 pub async fn read_config_file() -> DwallSettingsResult<dwall::Config> {
     let config_path = dwall::DWALL_CONFIG_DIR.join("config.toml");
-    ConfigReader::read_from_path(&config_path).map_err(Into::into)
+    // The reader does not log its own parse failures (the daemon would flood its log
+    // with them); a command is one user action, so this is where the line belongs.
+    ConfigReader::read_from_path(&config_path).map_err(|e| {
+        error!(error = %e, path = %config_path.display(), "Failed to read the configuration");
+        e.into()
+    })
 }
 
 #[tauri::command]
