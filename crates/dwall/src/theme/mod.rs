@@ -59,8 +59,16 @@ pub(crate) fn read_theme_source(path: &std::path::Path) -> crate::DwallResult<St
         .into());
     }
 
-    String::from_utf8(bytes)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e).into())
+    // The error deliberately drops the byte vector: `FromUtf8Error` keeps it, and both
+    // loaders log the error with `Debug`, so keeping it would print up to four mebibytes
+    // of a malformed theme on every failed load once debug logging is on.
+    String::from_utf8(bytes).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "theme source is not valid UTF-8",
+        )
+        .into()
+    })
 }
 
 // ── Errors ──────────────────────────────────────────────────────────────────
@@ -509,6 +517,31 @@ mode = "native"
             matches!(
                 error,
                 crate::error::DwallError::ThemeProcessing(ThemeError::ThemeFileTooLarge { .. })
+            ),
+            "{error}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A source that is not UTF-8 is refused without carrying its bytes: both loaders
+    /// log the error with Debug, so keeping the vector would print the whole file.
+    #[test]
+    fn an_invalid_utf8_theme_source_is_refused() {
+        let dir = scratch("invalid_utf8");
+        let theme_dir = dir.join("Broken");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(theme_dir.join(SOLAR_CONFIG_FILENAME), [0xFFu8, 0xFE, 0xFD]).unwrap();
+
+        let error = super::load::read_theme_data(&theme_dir)
+            .err()
+            .expect("an invalid UTF-8 source must be refused");
+
+        assert!(
+            matches!(
+                error,
+                crate::error::DwallError::Io(ref source)
+                    if source.kind() == std::io::ErrorKind::InvalidData
             ),
             "{error}"
         );
