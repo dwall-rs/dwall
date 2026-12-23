@@ -1,20 +1,17 @@
 //! Theme file system path resolution.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use dwall::DWALL_CACHE_DIR;
 
-/// Directory under a themes root that holds this app's download scratch files.
+/// Directory holding this app's download scratch files.
 ///
-/// The intermediate archive and its partial transfer live here rather than next to the
-/// installed themes: the stale-download cleanup deletes the contents of this directory
-/// wholesale, so a file a user put in the themes root can never be mistaken for ours.
-/// A theme id is a directory name, so a theme may legitimately be called `Summer.zip`.
-pub const DOWNLOAD_SCRATCH_DIRECTORY: &str = ".dwall-downloads";
-
-/// The download scratch directory for a themes root.
-pub fn download_scratch_dir(themes_directory: &Path) -> PathBuf {
-    themes_directory.join(DOWNLOAD_SCRATCH_DIRECTORY)
+/// It lives under the cache directory, not under a themes root: a theme id is a
+/// directory name, so every name inside a themes root is a legal theme, and the
+/// stale-download cleanup must be able to treat this whole directory as its own. The
+/// archive is only read after the transfer completed, so it needs no particular volume.
+pub fn download_scratch_dir() -> PathBuf {
+    DWALL_CACHE_DIR.join("downloads")
 }
 
 /// Resolves file system paths for theme storage
@@ -37,13 +34,13 @@ impl ThemePathResolver {
     }
 
     /// The archive an extracted theme was downloaded as, inside the scratch directory.
-    pub fn zip_path(config: &dwall::Config, theme_id: &str) -> PathBuf {
-        download_scratch_dir(config.themes_directory()).join(format!("{theme_id}.zip"))
+    pub fn zip_path(theme_id: &str) -> PathBuf {
+        download_scratch_dir().join(format!("{theme_id}.zip"))
     }
 
     /// The partial transfer the next attempt resumes, inside the scratch directory.
-    pub fn temp_zip_path(config: &dwall::Config, theme_id: &str) -> PathBuf {
-        download_scratch_dir(config.themes_directory()).join(format!("{theme_id}.zip.tmp"))
+    pub fn temp_zip_path(theme_id: &str) -> PathBuf {
+        download_scratch_dir().join(format!("{theme_id}.zip.tmp"))
     }
 
     /// Get the thumbnails directory for a theme

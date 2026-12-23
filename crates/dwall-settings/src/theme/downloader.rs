@@ -135,8 +135,8 @@ impl ThemeDownloader {
 
         let theme_dir = ThemePathResolver::theme_dir(config, theme_id);
         let staging_dir = ThemePathResolver::staging_dir(config, theme_id);
-        let zip_path = ThemePathResolver::zip_path(config, theme_id);
-        let temp_path = ThemePathResolver::temp_zip_path(config, theme_id);
+        let zip_path = ThemePathResolver::zip_path(theme_id);
+        let temp_path = ThemePathResolver::temp_zip_path(theme_id);
 
         let themes_directory = config.themes_directory();
 
@@ -150,11 +150,17 @@ impl ThemeDownloader {
         // is left untouched until the swap below.
         clear_previous_staging(themes_directory, &staging_dir).await?;
         create_dir_if_missing(&staging_dir).await?;
-        mark_artifact(&staging_dir, STAGING_MARKER).await;
+        if !mark_artifact(&staging_dir, STAGING_MARKER).await {
+            cleanup_dir(&staging_dir).await;
+            return Err(DwallSettingsError::Other(format!(
+                "could not mark the staging directory {}; the download was stopped so it cannot be confused with an installed theme",
+                staging_dir.display()
+            )));
+        }
 
-        // The archive and its partial transfer live in this app's own directory, never
-        // next to the installed themes.
-        create_dir_if_missing(&download_scratch_dir(themes_directory)).await?;
+        // The archive and its partial transfer live in this app's own cache directory,
+        // never inside a themes root: every name there is a legal theme id.
+        create_dir_if_missing(&download_scratch_dir()).await?;
 
         // From here the directory is this download's: a dropped future may clean it.
         scratch.arm();
@@ -397,27 +403,32 @@ const STAGING_MARKER: &str = ".dwall-staging";
 /// Marker written into the previous installation while a swap replaces it.
 const BACKUP_MARKER: &str = ".dwall-backup";
 
-/// Writes an artifact marker, best-effort.
+/// Writes an artifact marker, reporting whether it landed.
 ///
-/// A missing marker only means a crash-leftover is not collected later; it is never a
-/// reason to fail the download.
-async fn mark_artifact(directory: &Path, marker: &str) {
-    if let Err(e) = fs::write(directory.join(marker), b"").await {
-        debug!(
-            directory = %directory.display(),
-            error = %e,
-            "Failed to mark a download artifact"
-        );
+/// The marker is what makes a directory removable by this module, so a download that
+/// cannot write it has to stop: leaving an unmarked staging or backup directory behind
+/// would make the next attempt refuse the path, or worse, hand the user's directory to
+/// the cleanup.
+async fn mark_artifact(directory: &Path, marker: &str) -> bool {
+    match fs::write(directory.join(marker), b"").await {
+        Ok(()) => true,
+        Err(e) => {
+            debug!(
+                directory = %directory.display(),
+                error = %e,
+                "Failed to mark a download artifact"
+            );
+            false
+        }
     }
 }
 
-/// Whether `path` is a leftover this module created, and safe to delete.
+/// Whether `path` is a directory this module created, and safe to delete.
 ///
-/// The transfer and the archive are files, so an installed theme — always a directory —
-/// can never be mistaken for one. The two directories are identified by the markers
-/// above. A backup is only redundant once its replacement exists: if the swap was
-/// interrupted before the rename, that directory is the only copy of the previous
-/// installation.
+/// Only the two marked directory kinds are considered here; archives are handled by the
+/// scratch-directory scan. A backup is only redundant once its replacement exists: if
+/// the swap was interrupted before the rename, that directory is the only copy of the
+/// previous installation.
 fn is_collectable_artifact(themes_directory: &Path, path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
@@ -449,12 +460,51 @@ fn is_collectable_artifact(themes_directory: &Path, path: &Path) -> bool {
 /// Synchronous on purpose: it walks one directory and is called from a blocking task,
 /// not from the async runtime.
 pub fn cleanup_stale_partials(themes_directory: &Path) -> usize {
-    cleanup_partials_older_than(themes_directory, STALE_PARTIAL_MAX_AGE)
+    cleanup_partials_older_than(
+        themes_directory,
+        &download_scratch_dir(),
+        STALE_PARTIAL_MAX_AGE,
+    )
 }
 
-fn cleanup_partials_older_than(themes_directory: &Path, max_age: Duration) -> usize {
+fn cleanup_partials_older_than(
+    themes_directory: &Path,
+    scratch_directory: &Path,
+    max_age: Duration,
+) -> usize {
     let mut removed = 0;
 
+    // Archives from the layout used before the scratch directory (they lived in the
+    // themes root). A partial transfer (`.zip.tmp`) is always ours; an archive is ours
+    // only when the marked staging directory of the same theme sits next to it, so a
+    // user's own archive in the themes root is not touched.
+    if let Ok(entries) = std::fs::read_dir(themes_directory) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                continue;
+            }
+
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let ours = if let Some(stem) = name.strip_suffix(".zip.tmp") {
+                !stem.is_empty()
+            } else if let Some(stem) = name.strip_suffix(".zip") {
+                themes_directory
+                    .join(format!("{stem}.staging"))
+                    .join(STAGING_MARKER)
+                    .is_file()
+            } else {
+                false
+            };
+            if !ours {
+                continue;
+            }
+
+            removed += remove_if_older(&entry, &path, max_age);
+        }
+    }
     // Directories in the themes root are ours only when they carry a marker: the ids in
     // the configuration are directory names, so `Summer.staging` can be installed.
     if let Ok(entries) = std::fs::read_dir(themes_directory) {
@@ -468,10 +518,10 @@ fn cleanup_partials_older_than(themes_directory: &Path, max_age: Duration) -> us
         }
     }
 
-    // Everything inside the scratch directory is this app's: archives, partial
-    // transfers, nothing else. A file a user put in the themes root is never touched.
-    let scratch_directory = download_scratch_dir(themes_directory);
-    if let Ok(entries) = std::fs::read_dir(&scratch_directory) {
+    // The scratch directory lives outside every themes root and holds nothing but this
+    // app's files (archives, partial transfers). It is left in place: removing it could
+    // race a download started at the same moment into a missing parent directory.
+    if let Ok(entries) = std::fs::read_dir(scratch_directory) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
@@ -480,10 +530,6 @@ fn cleanup_partials_older_than(themes_directory: &Path, max_age: Duration) -> us
 
             removed += remove_if_older(&entry, &path, max_age);
         }
-
-        // Succeeds only when the cleanup left it empty; a directory that still holds
-        // something is left for the next run.
-        let _ = std::fs::remove_dir(&scratch_directory);
     }
 
     removed
@@ -632,8 +678,20 @@ async fn swap_staged_theme(staging_dir: &Path, theme_dir: &Path) -> std::io::Res
     }
 
     if had_previous {
-        fs::rename(theme_dir, &backup_dir).await?;
-        mark_artifact(&backup_dir, BACKUP_MARKER).await;
+        // The marker has to be written before the rename: a drop between the rename and
+        // the mark would leave an unmarked backup, which the next swap refuses to touch
+        // and the cleanup will not collect.
+        if !mark_artifact(theme_dir, BACKUP_MARKER).await {
+            return Err(std::io::Error::other(format!(
+                "could not mark {} as the backup of this swap",
+                theme_dir.display()
+            )));
+        }
+
+        if let Err(error) = fs::rename(theme_dir, &backup_dir).await {
+            let _ = fs::remove_file(theme_dir.join(BACKUP_MARKER)).await;
+            return Err(error);
+        }
     }
 
     if let Err(error) = fs::rename(staging_dir, theme_dir).await {
@@ -862,6 +920,24 @@ azimuth = 20.0
         fs::write(staging.join("jpg").join("1.jpg"), b"image").unwrap();
 
         assert!(verify_staged_theme(&staging, &config_for(&root)).is_err());
+    }
+
+    // ── scratch location ────────────────────────────────────────────────────
+
+    /// The archive paths resolve into the app's cache, not into a themes root: every
+    /// name inside a themes root is a legal theme id.
+    #[test]
+    fn download_archives_live_outside_every_themes_root() {
+        let scratch = download_scratch_dir();
+        let zip = ThemePathResolver::zip_path("Demo");
+        let temp = ThemePathResolver::temp_zip_path("Demo");
+
+        assert!(
+            scratch.starts_with(&*dwall::DWALL_CACHE_DIR),
+            "the scratch directory belongs to the cache: {scratch:?}"
+        );
+        assert!(zip.starts_with(&scratch), "{zip:?}");
+        assert!(temp.starts_with(&scratch), "{temp:?}");
     }
 
     // ── swap ────────────────────────────────────────────────────────────────
@@ -1216,13 +1292,18 @@ azimuth = 20.0
     fn stale_download_artifacts_are_removed_and_installed_themes_are_kept() {
         let root = scratch_themes_directory("partials");
         let dir = &*root;
-        let scratch = download_scratch_dir(dir);
+        let scratch = dir.join("scratch");
         std::fs::create_dir_all(&scratch).unwrap();
         std::fs::write(scratch.join("Old.zip.tmp"), b"partial").unwrap();
         std::fs::write(scratch.join("New.zip.tmp"), b"partial").unwrap();
         std::fs::write(scratch.join("Theme.zip"), b"archive").unwrap();
         // A user's own archive in the themes root is not this app's to remove.
         std::fs::write(dir.join("Backup.zip"), b"mine").unwrap();
+        // Archives from the layout used before the scratch directory: a partial transfer
+        // is ours, an archive is ours only next to the marked staging directory of the
+        // same theme (`Demo.zip` here).
+        std::fs::write(dir.join("Legacy.zip.tmp"), b"partial").unwrap();
+        std::fs::write(dir.join("Demo.zip"), b"archive").unwrap();
         std::fs::create_dir(dir.join("Demo.staging")).unwrap();
         std::fs::write(dir.join("Demo.staging").join("solar.json"), "[]").unwrap();
         std::fs::write(dir.join("Demo.staging").join(STAGING_MARKER), b"").unwrap();
@@ -1238,22 +1319,28 @@ azimuth = 20.0
         // Fresh files: nothing is old enough to be abandoned, and a download may
         // still be running.
         assert_eq!(
-            cleanup_partials_older_than(dir, Duration::from_secs(3_600)),
+            cleanup_partials_older_than(dir, &scratch, Duration::from_secs(3_600)),
             0
         );
         assert!(scratch.join("Old.zip.tmp").exists());
 
-        assert_eq!(cleanup_partials_older_than(dir, Duration::ZERO), 5);
+        assert_eq!(
+            cleanup_partials_older_than(dir, &scratch, Duration::ZERO),
+            7
+        );
         for artifact in ["Old.zip.tmp", "New.zip.tmp", "Theme.zip"] {
             assert!(
                 !scratch.join(artifact).exists(),
                 "{artifact} must be collected"
             );
         }
-        for artifact in ["Demo.staging", "Demo.old"] {
+        for artifact in ["Demo.staging", "Demo.old", "Legacy.zip.tmp", "Demo.zip"] {
             assert!(!dir.join(artifact).exists(), "{artifact} must be collected");
         }
-        assert!(!scratch.exists(), "an emptied scratch directory is removed");
+        assert!(
+            scratch.is_dir(),
+            "the scratch directory is left in place for a download starting at the same time"
+        );
         assert!(
             dir.join("Backup.zip").is_file(),
             "a user archive in the themes root is not ours to remove"
@@ -1274,7 +1361,10 @@ azimuth = 20.0
         std::fs::write(dir.join("Demo.old").join("solar.json"), "[]").unwrap();
         std::fs::write(dir.join("Demo.old").join(BACKUP_MARKER), b"").unwrap();
 
-        assert_eq!(cleanup_partials_older_than(dir, Duration::ZERO), 0);
+        assert_eq!(
+            cleanup_partials_older_than(dir, &dir.join("scratch"), Duration::ZERO),
+            0
+        );
         assert!(
             dir.join("Demo.old").join("solar.json").is_file(),
             "the only recoverable copy must not be deleted"
@@ -1296,7 +1386,10 @@ azimuth = 20.0
             std::fs::write(theme.join("solar.json"), "[]").unwrap();
         }
 
-        assert_eq!(cleanup_partials_older_than(dir, Duration::ZERO), 0);
+        assert_eq!(
+            cleanup_partials_older_than(dir, &dir.join("scratch"), Duration::ZERO),
+            0
+        );
         for name in ["Summer.old", "Summer.staging", "Summer.zip"] {
             assert!(
                 dir.join(name).join("solar.json").is_file(),
@@ -1310,7 +1403,11 @@ azimuth = 20.0
     #[test]
     fn a_missing_themes_directory_has_nothing_to_clean() {
         assert_eq!(
-            cleanup_partials_older_than(Path::new("no/such/themes"), Duration::ZERO),
+            cleanup_partials_older_than(
+                Path::new("no/such/themes"),
+                Path::new("no/such/scratch"),
+                Duration::ZERO
+            ),
             0
         );
     }
