@@ -354,6 +354,15 @@ struct RandomModeState {
     abandoned: Vec<String>,
     /// The day the abandoned set belongs to; a new day clears it.
     abandoned_on: Option<Date>,
+    /// The configured pool as of the latest `handle_random_mode` call.
+    ///
+    /// The engine loop runs with `wallpaper_mode` rewritten to `Fixed`, so a redraw
+    /// cannot read the pool back off the configuration: it would see "every theme"
+    /// and could drop a theme that was the pool's only candidate. It is refreshed on
+    /// every `handle_random_mode` call, including a same-day reload: a draw-time
+    /// snapshot would keep a theme the user has just removed from the pool as a
+    /// remaining candidate and abandon the one still selected.
+    pool: Option<Vec<String>>,
 }
 
 /// Consecutive failed cycles after which today's random theme is presumed unusable.
@@ -583,6 +592,14 @@ impl DaemonApplication {
             self.random_state = Some(RandomModeState::default());
         }
 
+        // Snapshot the pool while the configuration still carries it: the engine loop
+        // rewrites the mode to `Fixed`, and the redraw after a failed theme needs the
+        // user's pool rather than "every installed theme".
+        let pool = random_pool(config).map(<[String]>::to_vec);
+        if let Some(state) = self.random_state.as_mut() {
+            state.pool = pool;
+        }
+
         // A new day resets the themes abandoned yesterday: they may have been repaired
         // since, and nothing has tried them today.
         if let Some(state) = self.random_state.as_mut()
@@ -730,6 +747,10 @@ impl DaemonApplication {
     /// Returns true when the outer loop should draw again. That is only possible when
     /// another candidate is left: a one-theme pool keeps the failing theme and its
     /// backoff instead of being left with no candidate at all.
+    ///
+    /// The candidates are filtered by the latest pool snapshot. `config` here has
+    /// already been rewritten to `Fixed` so the engine loop can run, and reading the
+    /// pool off it would silently mean "every installed theme".
     fn abandon_current_random_theme(&mut self, config: &Config) -> DwallResult<bool> {
         let Some(theme_id) = self
             .random_state
@@ -741,7 +762,11 @@ impl DaemonApplication {
 
         let today = OffsetDateTime::now_local()?.date();
         let available = self.list_available_themes(config)?;
-        let mut remaining = filter_themes_by_pool(&available, random_pool(config));
+        let pool = self
+            .random_state
+            .as_ref()
+            .and_then(|state| state.pool.as_deref());
+        let mut remaining = filter_themes_by_pool(&available, pool);
 
         if let Some(state) = self.random_state.as_ref() {
             remaining.retain(|theme| !state.abandoned.contains(theme));
@@ -875,8 +900,10 @@ impl DaemonApplication {
 
     /// Runs the engine loop until the configuration changes.
     ///
-    /// The configuration is passed as well: the loop needs it to look at the theme
-    /// pool when a random draw has to be replaced.
+    /// The configuration is passed as well: the loop needs it for the theme directories
+    /// when a random draw has to be replaced. It does not read the pool off it — this
+    /// configuration's mode has already been rewritten to `Fixed` — the pool comes from
+    /// [`RandomModeState::pool`].
     fn run_engine_loop(
         &mut self,
         theme_engine: &PlatformEngine<'_>,
@@ -1510,6 +1537,59 @@ mod tests {
             .expect("another theme was drawn");
 
         assert_ne!(redrawn, drawn);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The pool has to survive the rewrite to `Fixed`: the redraw after a failed theme
+    /// runs against that rewritten configuration, and reading the pool off it saw every
+    /// installed theme — so a pool of one was abandoned even though it was the only
+    /// candidate the user allowed.
+    #[test]
+    fn a_pool_of_one_is_kept_when_the_drawn_theme_cannot_be_applied() {
+        let (mut config, config_path, dir) = random_config(
+            "abandon_pool_of_one",
+            WallpaperMode::Random {
+                pool: Some(vec!["Alpha".to_string()]),
+            },
+        );
+
+        // A theme outside the pool, so "all installed themes" is a different set.
+        let beta = dir.join("themes").join("Beta");
+        std::fs::create_dir_all(&beta).unwrap();
+        std::fs::write(beta.join("solar.json"), "[]").unwrap();
+
+        let mut daemon = DaemonApplication::with_config_path(config_path);
+        daemon.handle_random_mode(&mut config).unwrap();
+
+        assert_eq!(
+            daemon
+                .random_state
+                .as_ref()
+                .unwrap()
+                .current_theme
+                .as_deref(),
+            Some("Alpha")
+        );
+        assert!(matches!(
+            config.wallpaper_mode(),
+            WallpaperMode::Fixed { .. }
+        ));
+
+        assert!(
+            !daemon.abandon_current_random_theme(&config).unwrap(),
+            "the pool has no other candidate, so the failing theme must stay selected"
+        );
+        assert_eq!(
+            daemon
+                .random_state
+                .as_ref()
+                .unwrap()
+                .current_theme
+                .as_deref(),
+            Some("Alpha"),
+            "the only pooled theme must not be abandoned"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
