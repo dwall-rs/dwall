@@ -89,7 +89,7 @@ fn clear_theme_config_at(path: &Path) -> DwallSettingsResult<()> {
 
     clear_theme_mode(&mut config);
     ConfigWriter.write_to_path(path, &config)?;
-    info!("Cleared the configured theme before stopping the engine");
+    info!("Cleared the configured theme; the window will not restart the engine");
     Ok(())
 }
 
@@ -98,16 +98,48 @@ fn clear_theme_config_at(path: &Path) -> DwallSettingsResult<()> {
 /// The daemon is located by executable name and session, so this also stops a
 /// portable or headless copy that was started outside this settings app — and it
 /// waits for the process to really exit, because its mutex is what the next start
-/// has to claim. The theme selection is cleared first, so reopening the settings
-/// window does not start the daemon again.
+/// has to claim.
+///
+/// The theme selection is cleared once the process is gone, so reopening the
+/// settings window does not start the daemon again. Clearing it first was the wrong
+/// order: a stop that fails left the user's only copy of that choice overwritten,
+/// and the window cannot restore it.
 #[tauri::command]
 pub async fn stop_engine() -> DwallSettingsResult<bool> {
     tauri::async_runtime::spawn_blocking(|| -> DwallSettingsResult<bool> {
-        clear_theme_config()?;
-        Ok(stop_daemon()?.is_some())
+        stop_then_clear(|| Ok(stop_daemon()?.is_some()), clear_theme_config)
     })
     .await
     .map_err(|e| crate::error::DwallSettingsError::Other(e.to_string()))?
+}
+
+/// Stops the daemon, then clears the theme selection.
+///
+/// The clear has to happen for "stop" to mean "no wallpaper": the selection is what
+/// makes the window start the daemon, so leaving it behind would start it again the
+/// next time the window opens. The order matters the other way too — the selection is
+/// the user's only copy of that choice, so it is cleared only after the stop
+/// succeeded.
+fn stop_then_clear(
+    stop: impl FnOnce() -> DwallSettingsResult<bool>,
+    clear: impl FnOnce() -> DwallSettingsResult<()>,
+) -> DwallSettingsResult<bool> {
+    let terminated = stop()?;
+
+    if let Err(e) = clear() {
+        // The engine is gone, but the mapping that would start it again is still
+        // configured. The window reports only the error and shows the engine as
+        // stopped on its next poll, so the log is where the two halves are put back
+        // together for whoever has to explain it.
+        error!(
+            error = %e,
+            terminated = terminated,
+            "The daemon is stopped but the configured theme could not be cleared"
+        );
+        return Err(e);
+    }
+
+    Ok(terminated)
 }
 
 #[cfg(test)]
@@ -143,5 +175,76 @@ mod tests {
         clear_theme_mode(&mut config);
 
         assert!(!crate::daemon::should_run(&config));
+    }
+
+    /// The call order, not just the outcome, is what this ordering exists for.
+    fn recording_calls(
+        stop_result: DwallSettingsResult<bool>,
+        clear_result: DwallSettingsResult<()>,
+    ) -> (
+        std::cell::RefCell<Vec<&'static str>>,
+        DwallSettingsResult<bool>,
+    ) {
+        let calls = std::cell::RefCell::new(Vec::new());
+
+        let result = stop_then_clear(
+            || {
+                calls.borrow_mut().push("stop");
+                stop_result
+            },
+            || {
+                calls.borrow_mut().push("clear");
+                clear_result
+            },
+        );
+
+        (calls, result)
+    }
+
+    /// The theme mapping is the user's only copy of that choice, and stopping the
+    /// daemon can fail. Clearing first lost the mapping when the stop failed.
+    #[test]
+    fn a_failed_stop_keeps_the_theme_selection() {
+        let (calls, result) = recording_calls(
+            Err(crate::error::DwallSettingsError::Other(
+                "access denied".to_string(),
+            )),
+            Ok(()),
+        );
+
+        assert!(result.is_err(), "the stop failure has to be reported");
+        assert_eq!(
+            *calls.borrow(),
+            vec!["stop"],
+            "a failed stop must not run the clear"
+        );
+    }
+
+    #[test]
+    fn a_successful_stop_then_clears_the_theme_selection() {
+        let (calls, result) = recording_calls(Ok(true), Ok(()));
+
+        assert!(result.unwrap());
+        assert_eq!(
+            *calls.borrow(),
+            vec!["stop", "clear"],
+            "the clear has to follow the stop"
+        );
+    }
+
+    /// A failed clear happens after a successful stop: the daemon is gone but the
+    /// mapping that would start it again is still configured, so the failure is
+    /// reported rather than swallowed.
+    #[test]
+    fn a_failed_clear_after_a_stop_is_reported() {
+        let (calls, result) = recording_calls(
+            Ok(true),
+            Err(crate::error::DwallSettingsError::Other(
+                "read-only file".to_string(),
+            )),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(*calls.borrow(), vec!["stop", "clear"]);
     }
 }

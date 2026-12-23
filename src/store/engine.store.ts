@@ -117,8 +117,9 @@ const refresh = async () => {
 const stopNow = async () => {
   // No running check here: this task runs only after the writes queued before it, and
   // by then the daemon may have exited on its own or been restarted by an apply. The
-  // Rust command clears wallpaper_mode before stopping and is idempotent when no
-  // process is left, so the stop has to go through even with a stale running flag;
+  // Rust command stops the daemon and only then clears wallpaper_mode, and it is
+  // idempotent when no process is left, so the stop has to go through even with a
+  // stale running flag;
   // returning early would leave the persisted mode and the next window open would
   // start the daemon again.
   try {
