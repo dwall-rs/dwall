@@ -409,9 +409,8 @@ const BACKUP_MARKER: &str = ".dwall-backup";
 
 /// Marker written into a directory parked in the cache.
 ///
-/// Parking resets the directory's own timestamp only if something inside it changes, and a
-/// rename preserves it; the marker makes sure an old user directory does not inherit the
-/// source's age and become collectable on the next start.
+/// The cleanup ages a parked copy from this marker: the copy belongs to the app the moment
+/// it is parked, and the directory's own timestamps say nothing about when that happened.
 const PARKED_MARKER: &str = ".dwall-parked";
 
 /// Whether `directory` carries `marker` for exactly `theme_id`.
@@ -501,36 +500,12 @@ fn cleanup_partials_older_than(
 ) -> usize {
     let mut removed = 0;
 
-    // Partial transfers from the layout used before the scratch directory (they lived
-    // in the themes root). The suffix is the only proof a file can carry — it can outlive
-    // its staging directory — and a user archive would not be named that way. A completed
-    // archive is never collected: nothing in the old layout marked it, so it cannot be
-    // told apart from a user's own file.
-    if let Ok(entries) = std::fs::read_dir(themes_directory) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                continue;
-            }
-
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            // Only the partial-transfer suffix is safe to claim: an old-layout archive
-            // carries no marker, so a root `.zip` cannot be proven to be ours and is left
-            // alone even when a crash leftover sits next to it.
-            if !name
-                .strip_suffix(".zip.tmp")
-                .is_some_and(|stem| !stem.is_empty())
-            {
-                continue;
-            }
-
-            removed += remove_if_older(&entry, &path, max_age);
-        }
-    }
-    // Directories in the themes root are ours only when they carry a marker: the ids in
-    // the configuration are directory names, so `Summer.staging` can be installed.
+    // Directories in the themes root are ours only when they carry a marker for their
+    // own id: everything else there is a theme, because a theme id is a directory name.
+    // Files in a themes root are never collected: the layouts that wrote download files
+    // there left no marker on them, so they cannot be told apart from a user's files.
+    // A directory named `Summer.staging` here can be an installed theme, so the marker has
+    // to name that very id for the directory to count as ours.
     if let Ok(entries) = std::fs::read_dir(themes_directory) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -562,8 +537,8 @@ fn cleanup_partials_older_than(
     if let Ok(entries) = std::fs::read_dir(&orphaned_directory) {
         for entry in entries.flatten() {
             let path = entry.path();
-            // A rename preserves the source's timestamp, and a parked copy may be years
-            // old; the marker written at parking time is what the age is measured from.
+            // A parked copy may be years old at the moment it is parked; the marker written
+            // when the copy was made is what the age is measured from.
             let modified = std::fs::metadata(path.join(PARKED_MARKER))
                 .and_then(|metadata| metadata.modified())
                 .or_else(|_| entry.metadata().and_then(|metadata| metadata.modified()))
@@ -1567,8 +1542,8 @@ azimuth = 20.0
         std::fs::write(scratch.join("Theme.zip"), b"archive").unwrap();
         // A user's own archive in the themes root is not this app's to remove.
         std::fs::write(dir.join("Backup.zip"), b"mine").unwrap();
-        // A partial transfer from the layout used before the scratch directory is ours by
-        // its suffix; a completed archive carries no proof and is left alone.
+        // Files in the themes root are never ours: no layout that wrote one marked it, so
+        // neither old partials nor archives can be told apart from a user's file.
         std::fs::write(dir.join("Legacy.zip.tmp"), b"partial").unwrap();
         std::fs::write(dir.join("Demo.zip"), b"archive").unwrap();
         std::fs::create_dir(dir.join("Demo.staging")).unwrap();
@@ -1593,7 +1568,7 @@ azimuth = 20.0
 
         assert_eq!(
             cleanup_partials_older_than(dir, &scratch, Duration::ZERO),
-            6
+            5
         );
         for artifact in ["Old.zip.tmp", "New.zip.tmp", "Theme.zip"] {
             assert!(
@@ -1601,13 +1576,15 @@ azimuth = 20.0
                 "{artifact} must be collected"
             );
         }
-        for artifact in ["Demo.staging", "Demo.old", "Legacy.zip.tmp"] {
+        for artifact in ["Demo.staging", "Demo.old"] {
             assert!(!dir.join(artifact).exists(), "{artifact} must be collected");
         }
-        assert!(
-            dir.join("Demo.zip").is_file(),
-            "a completed archive cannot be proven ours and is left alone"
-        );
+        for user_file in ["Demo.zip", "Legacy.zip.tmp"] {
+            assert!(
+                dir.join(user_file).is_file(),
+                "{user_file} is a file in the themes root and is left alone"
+            );
+        }
         assert!(
             scratch.is_dir(),
             "the scratch directory is left in place for a download starting at the same time"
