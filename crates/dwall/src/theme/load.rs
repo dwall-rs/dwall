@@ -239,7 +239,7 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
     let solar_config_path = theme_dir.join(SOLAR_CONFIG_FILENAME);
     if !solar_config_path.exists() {
         // Debug rather than error: the engine reports this once per failure (see
-        // `ThemeEngine::report_failures`), and a broken theme is retried every
+        // `ThemeEngine`'s failure reporter), and a broken theme is retried every
         // cycle — one error line per cycle rotated the log within days.
         debug!(
             solar_config_path = %solar_config_path.display(),
@@ -287,7 +287,9 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
     // accepted an empty array, so a theme whose `solar.json` was `[]` passed
     // validation and then failed every cycle with "expected 0, found 0".
     if solar_angles.is_empty() {
-        error!(
+        // The error is returned and the engine reports it with the other failures, so a
+        // second ERROR here repeated it every cycle.
+        debug!(
             solar_config_path = %solar_config_path.display(),
             "Solar configuration declares no frames"
         );

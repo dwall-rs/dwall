@@ -80,6 +80,12 @@ pub enum ThemeError {
     ImageSolarConfigurationMismatch { expected: usize, found: usize },
     #[error("Wallpaper image file '{path}' does not exist")]
     WallpaperImageMissing { path: String },
+    #[error("Failed to apply wallpaper '{path}': {source}")]
+    WallpaperApplyFailed {
+        path: String,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     #[error("Every configured monitor failed to receive a wallpaper ({failed} attempted)")]
     AllConfiguredMonitorsFailed { failed: usize },
     #[error("Theme manifest 'theme.toml' is missing in theme directory")]

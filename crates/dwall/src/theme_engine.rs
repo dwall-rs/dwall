@@ -61,15 +61,20 @@ where
     /// clears that, and the comparison would otherwise skip it until the theme's frame
     /// changes — hours later.
     reapply_lock_screen: Cell<bool>,
-    /// The failures the last cycle reported, as one comparable signature.
+    /// Reports the solar and lock-screen failures of a cycle once per distinct set.
     ///
     /// A theme that cannot be applied fails on every cycle (a deleted frame, a
     /// manifest that no longer parses), and a partial failure does not take the
     /// daemon's backoff — `process_theme_cycle_at` only errors when every configured
     /// monitor failed. Repeating the same warning every interval rotated the log
-    /// through its whole budget, so repeats are demoted to `debug!` until the
-    /// failure changes or a cycle succeeds.
-    last_failures: RefCell<Option<String>>,
+    /// through its whole budget, so the set is reported once and repeats are demoted
+    /// to `debug!` until it changes or a cycle succeeds.
+    failures: FailureReporter,
+    /// Reports the failure that has no cycle of its own: a configured
+    /// `battery_wallpaper` that no longer exists. It is resolved before either cycle
+    /// runs, so sharing the reporter above would let the solar cycle that follows
+    /// clear its signature every interval.
+    battery_failures: FailureReporter,
 }
 
 impl<'a, M, W, C, P> ThemeEngine<'a, M, W, C, P>
@@ -105,7 +110,8 @@ where
             power_status,
             empty_cycle_reported: Cell::new(false),
             reapply_lock_screen: Cell::new(false),
-            last_failures: RefCell::new(None),
+            failures: FailureReporter::default(),
+            battery_failures: FailureReporter::default(),
         }
     }
 
@@ -132,17 +138,20 @@ where
     fn active_battery_wallpaper(&self) -> Option<&Path> {
         let path = self.config.battery_wallpaper()?;
         if !(self.power_status)() {
+            // The condition is gone; a failure recorded on battery must not linger.
+            self.battery_failures.clear();
             return None;
         }
 
         if !path.is_file() {
-            warn!(
-                path = %path.display(),
-                "Battery wallpaper does not exist; falling back to solar wallpapers"
-            );
+            self.battery_failures.report(&[WallpaperFailure::for_target(
+                "battery wallpaper",
+                &format_args!("{} does not exist", path.display()),
+            )]);
             return None;
         }
 
+        self.battery_failures.clear();
         Some(path)
     }
 
@@ -157,34 +166,39 @@ where
             .apply_battery_scheme(self.config, &now_local)?;
 
         let monitors = self.monitor_provider.get_monitors()?;
-        let mut failed = 0;
+        let mut failures = Vec::new();
 
         for monitor_id in monitors.keys() {
             if let Err(e) = self
                 .wallpaper_setter
                 .set_monitor_wallpaper(monitor_id, path)
             {
-                failed += 1;
-                warn!(
-                    error = %e,
-                    monitor_id = monitor_id,
-                    path = %path.display(),
-                    "Failed to apply the battery wallpaper to a monitor"
-                );
+                failures.push(WallpaperFailure::for_monitor(
+                    monitor_id,
+                    None,
+                    &format_args!("{e} (battery wallpaper {})", path.display()),
+                ));
             }
         }
+
+        // Monitor failures only: a lock-screen failure does not mean the monitors are
+        // covered, so it must not change the cycle's outcome.
+        let failed = failures.len();
 
         if self.config.lock_screen_wallpaper_enabled()
             && let Err(e) = self
                 .wallpaper_setter
                 .set_lock_screen_image(path, self.reapply_lock_screen.replace(false))
         {
-            warn!(
-                error = %e,
-                path = %path.display(),
-                "Failed to apply the battery wallpaper to the lock screen"
-            );
+            failures.push(WallpaperFailure::for_target(
+                "lock screen",
+                &format_args!("{e} (battery wallpaper {})", path.display()),
+            ));
         }
+
+        // One report for the set: the battery cycle repeats every interval, so the same
+        // missing file or unwritable monitor must not warn every time.
+        self.failures.report(&failures);
 
         if failed > 0 && failed == monitors.len() {
             return Err(ThemeError::AllConfiguredMonitorsFailed { failed }.into());
@@ -271,13 +285,20 @@ where
             },
             &mut failures,
         );
-        self.report_failures(&failures);
 
         if let Some(theme_id) = lock_screen_theme.as_deref()
             && let Err(e) = self.process_lock_screen(&solar_position, theme_id)
         {
-            warn!(error = %e, theme_id = theme_id, "Failed to apply lock screen wallpaper");
+            failures.push(WallpaperFailure::for_target_theme(
+                "lock screen",
+                theme_id,
+                &e,
+            ));
         }
+
+        // One report per cycle: the monitors and the lock screen share one signature,
+        // so a cycle that keeps failing the same way warns once and then stays quiet.
+        self.failures.report(&failures);
 
         // Runs even when no wallpaper could be applied: the light/dark switch is
         // driven by the sun and has nothing to do with a broken theme.
@@ -328,46 +349,6 @@ where
         Ok(())
     }
 
-    /// Reports this cycle's failures, demoting a repeat of the previous cycle's set.
-    fn report_failures(&self, failures: &[MonitorFailure]) {
-        if failures.is_empty() {
-            self.last_failures.replace(None);
-            return;
-        }
-
-        let signature = failures
-            .iter()
-            .map(|failure| {
-                format!(
-                    "{}\u{1}{}\u{1}{}",
-                    failure.monitor_id, failure.theme_id, failure.error
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\u{2}");
-        let repeated = self.last_failures.borrow().as_deref() == Some(signature.as_str());
-
-        for failure in failures {
-            if repeated {
-                debug!(
-                    error = %failure.error,
-                    monitor_id = %failure.monitor_id,
-                    theme_id = %failure.theme_id,
-                    "Wallpaper still failing for monitor"
-                );
-            } else {
-                warn!(
-                    error = %failure.error,
-                    monitor_id = %failure.monitor_id,
-                    theme_id = %failure.theme_id,
-                    "Failed to apply wallpaper for monitor"
-                );
-            }
-        }
-
-        self.last_failures.replace(Some(signature));
-    }
-
     fn process_single(
         &self,
         monitor_id: &str,
@@ -387,7 +368,11 @@ where
             self.select_wallpaper_path(&theme_dir, solar_position, is_customized, theme_id)?;
 
         self.wallpaper_setter
-            .set_monitor_wallpaper(monitor_id, &image_path)?;
+            .set_monitor_wallpaper(monitor_id, &image_path)
+            .map_err(|e| ThemeError::WallpaperApplyFailed {
+                path: image_path.display().to_string(),
+                source: Box::new(e),
+            })?;
 
         debug!(
             monitor_id = monitor_id,
@@ -403,6 +388,18 @@ where
     /// Called once after the machine resumes; the flag is consumed by that cycle.
     pub(crate) fn reapply_lock_screen_on_next_cycle(&self) {
         self.reapply_lock_screen.set(true);
+    }
+
+    /// The failure set the last reported cycle went through, for the tests.
+    #[cfg(test)]
+    fn reported_failure_signature(&self) -> Option<String> {
+        self.failures.last_signature.borrow().clone()
+    }
+
+    /// The battery failure the last resolution reported, for the tests.
+    #[cfg(test)]
+    fn reported_battery_signature(&self) -> Option<String> {
+        self.battery_failures.last_signature.borrow().clone()
     }
 
     /// Applies the lock screen wallpaper if enabled
@@ -428,7 +425,11 @@ where
         // Consumed here so one resume produces one forced set, not one per cycle.
         let force = self.reapply_lock_screen.replace(false);
         self.wallpaper_setter
-            .set_lock_screen_image(&image_path, force)?;
+            .set_lock_screen_image(&image_path, force)
+            .map_err(|e| ThemeError::WallpaperApplyFailed {
+                path: image_path.display().to_string(),
+                source: Box::new(e),
+            })?;
 
         Ok(())
     }
@@ -629,11 +630,129 @@ impl MonitorPassOutcome {
     }
 }
 
-/// One configured monitor whose wallpaper could not be applied in this cycle.
-struct MonitorFailure {
-    monitor_id: String,
-    theme_id: String,
+/// One target whose wallpaper could not be applied in this cycle.
+struct WallpaperFailure {
+    /// A monitor's device path, or a named target such as `lock screen`.
+    target: String,
+    /// The theme the target was asked to show, when the failure belongs to a theme.
+    theme_id: Option<String>,
     error: String,
+}
+
+impl WallpaperFailure {
+    fn for_monitor(
+        monitor_id: &str,
+        theme_id: Option<&str>,
+        error: &dyn std::fmt::Display,
+    ) -> Self {
+        Self {
+            target: monitor_id.to_string(),
+            theme_id: theme_id.map(str::to_string),
+            error: error.to_string(),
+        }
+    }
+
+    fn for_target(target: &str, error: &dyn std::fmt::Display) -> Self {
+        Self {
+            target: target.to_string(),
+            theme_id: None,
+            error: error.to_string(),
+        }
+    }
+
+    /// A named target that was showing a theme, such as the lock screen.
+    fn for_target_theme(target: &str, theme_id: &str, error: &dyn std::fmt::Display) -> Self {
+        Self {
+            target: target.to_string(),
+            theme_id: Some(theme_id.to_string()),
+            error: error.to_string(),
+        }
+    }
+
+    /// The comparable form used to tell "the same failure again" from a new one.
+    fn signature(&self) -> String {
+        format!(
+            "{}\u{1}{}\u{1}{}",
+            self.target,
+            self.theme_id.as_deref().unwrap_or(""),
+            self.error
+        )
+    }
+}
+
+/// Reports a failure set once, demoting repeats of the same set to `debug!`.
+///
+/// The cycle repeats every few seconds, so a permanent failure (a deleted frame, a
+/// monitor the shell will not accept a wallpaper for) would otherwise write a warning
+/// per target per cycle and rotate the 5 MB log through its budget. The signature is
+/// the whole set: a different failure, or another target joining a failing one, is new
+/// and is reported at WARN again.
+#[derive(Default)]
+struct FailureReporter {
+    last_signature: RefCell<Option<String>>,
+}
+
+/// What a failure set means for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailureDecision {
+    /// Different from the set reported last time: write it at WARN.
+    Report,
+    /// The same set as last time: write it at DEBUG.
+    Repeat,
+}
+
+impl FailureReporter {
+    /// Whether this set is new, repeats the last one, or is empty (which clears).
+    fn decision(&self, failures: &[WallpaperFailure]) -> Option<FailureDecision> {
+        if failures.is_empty() {
+            self.clear();
+            return None;
+        }
+
+        // Compared as a set: whichever order the caller collected the targets in, one
+        // failing target joining or leaving is what makes the report news again — not a
+        // snapshot that happened to enumerate the same targets in another order.
+        let mut signatures: Vec<String> =
+            failures.iter().map(WallpaperFailure::signature).collect();
+        signatures.sort();
+        let signature = signatures.join("\u{2}");
+        let mut last = self.last_signature.borrow_mut();
+
+        if last.as_deref() == Some(signature.as_str()) {
+            Some(FailureDecision::Repeat)
+        } else {
+            *last = Some(signature);
+            Some(FailureDecision::Report)
+        }
+    }
+
+    /// Logs the set: WARN the first time, DEBUG while it repeats.
+    fn report(&self, failures: &[WallpaperFailure]) {
+        let Some(decision) = self.decision(failures) else {
+            return;
+        };
+
+        for failure in failures {
+            match decision {
+                FailureDecision::Report => warn!(
+                    target = %failure.target,
+                    theme_id = %failure.theme_id.as_deref().unwrap_or("-"),
+                    error = %failure.error,
+                    "Failed to apply wallpaper"
+                ),
+                FailureDecision::Repeat => debug!(
+                    target = %failure.target,
+                    theme_id = %failure.theme_id.as_deref().unwrap_or("-"),
+                    error = %failure.error,
+                    "Wallpaper still failing"
+                ),
+            }
+        }
+    }
+
+    fn clear(&self) {
+        *self.last_signature.borrow_mut() = None;
+    }
 }
 
 /// Applies `apply` to every target, counting successes and collecting failures.
@@ -644,7 +763,7 @@ struct MonitorFailure {
 fn apply_monitor_targets<'a, I, F>(
     targets: I,
     mut apply: F,
-    failures: &mut Vec<MonitorFailure>,
+    failures: &mut Vec<WallpaperFailure>,
 ) -> MonitorPassOutcome
 where
     I: IntoIterator<Item = (&'a str, &'a str)>,
@@ -656,11 +775,11 @@ where
         match apply(monitor_id, theme_id) {
             Ok(()) => outcome.applied += 1,
             Err(e) => {
-                failures.push(MonitorFailure {
-                    monitor_id: monitor_id.to_string(),
-                    theme_id: theme_id.to_string(),
-                    error: e.to_string(),
-                });
+                failures.push(WallpaperFailure::for_monitor(
+                    monitor_id,
+                    Some(theme_id),
+                    &e,
+                ));
                 outcome.failed += 1;
             }
         }
@@ -1599,6 +1718,253 @@ azimuth = 0.0
         fixture.cleanup();
     }
 
+    /// A configured battery wallpaper that has been deleted is a condition to report,
+    /// not a reason to stop: the solar wallpapers come back instead.
+    #[test]
+    fn a_missing_battery_wallpaper_falls_back_to_the_solar_wallpapers() {
+        let fixture = Fixture::new(
+            "battery_missing",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        );
+
+        let missing = fixture.directory.join("gone.jpg");
+        let extra = format!(
+            r#""battery_wallpaper":{}"#,
+            serde_json::to_string(&missing.to_string_lossy()).unwrap()
+        );
+        let config = fixture.config_with_extra(&extra);
+        let engine = ThemeEngine::new(
+            &config,
+            &fixture.directory,
+            fixture.wallpapers.clone(),
+            Rc::clone(&fixture.monitors),
+            fixture.scheme.clone(),
+            FixedPosition(fixture.position),
+            || true,
+        );
+
+        engine.run_once().unwrap();
+
+        let applied = fixture.wallpapers.images_for("MON-A");
+        assert_eq!(
+            applied.len(),
+            1,
+            "the missing battery wallpaper must fall back to the solar cycle"
+        );
+        assert!(
+            applied[0].ends_with(".jpg") && applied[0] != "gone.jpg",
+            "the applied image has to be the solar frame, not the missing battery file: {applied:?}"
+        );
+
+        fixture.cleanup();
+    }
+
+    /// The lock screen is part of the same reported set as the monitors: with the
+    /// backend no longer logging, a lock-screen failure that is not folded in would be
+    /// invisible.
+    #[test]
+    fn a_failing_lock_screen_is_reported_with_the_monitor_failures() {
+        let mut fixture = Fixture::new(
+            "lock_screen_failure",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        )
+        .with_lock_screen();
+        fixture.wallpapers = RecordingWallpapers::failing_lock_screen();
+
+        let engine = fixture.engine();
+        engine
+            .process_theme_cycle_at(&fixture.position, &summer_noon())
+            .unwrap();
+
+        let signature = engine
+            .reported_failure_signature()
+            .expect("a failing lock screen has to be reported");
+        assert!(
+            signature.contains("lock screen"),
+            "the lock-screen failure has to join the monitor set: {signature}"
+        );
+        assert!(
+            signature.contains("Failed to apply wallpaper"),
+            "the report has to wrap the failed set with the image: {signature}"
+        );
+
+        fixture.cleanup();
+    }
+
+    /// A failed monitor apply names the image it could not set: the backend no longer
+    /// logs, and the theme id alone does not say which frame failed.
+    #[test]
+    fn a_failed_monitor_apply_names_the_image() {
+        let fixture = Fixture::new(
+            "failed_image_path",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        )
+        .fail_for(&["MON-A"]);
+
+        let engine = fixture.engine();
+        // Every configured monitor failed, so the cycle reports the error after the
+        // failure set has been recorded.
+        let _ = engine.process_theme_cycle_at(&fixture.position, &summer_noon());
+
+        let signature = engine
+            .reported_failure_signature()
+            .expect("the failing monitor has to be reported");
+        assert!(
+            signature.contains("Failed to apply wallpaper"),
+            "the failed image has to be named: {signature}"
+        );
+
+        fixture.cleanup();
+    }
+
+    /// A battery wallpaper that fails on one monitor while the other applies is a
+    /// partial failure: it has to be reported (the backend no longer logs it) and the
+    /// cycle still succeeds, so the daemon keeps its normal cadence.
+    #[test]
+    fn a_partially_failing_battery_wallpaper_is_reported_but_does_not_fail_the_cycle() {
+        let fixture = Fixture::new(
+            "battery_partial",
+            &["MON-A", "MON-B"],
+            individual(&[("MON-A", "Big Sur"), ("MON-B", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        )
+        .fail_for(&["MON-A"]);
+
+        let image = fixture.directory.join("battery.jpg");
+        fs::write(&image, "image").unwrap();
+        let extra = format!(
+            r#""battery_wallpaper":{}"#,
+            serde_json::to_string(&image.to_string_lossy()).unwrap()
+        );
+        let config = fixture.config_with_extra(&extra);
+        let engine = ThemeEngine::new(
+            &config,
+            &fixture.directory,
+            fixture.wallpapers.clone(),
+            Rc::clone(&fixture.monitors),
+            fixture.scheme.clone(),
+            FixedPosition(fixture.position),
+            || true,
+        );
+
+        engine
+            .run_once()
+            .expect("one failing monitor must not fail the cycle");
+
+        let signature = engine
+            .reported_failure_signature()
+            .expect("the failing monitor has to be reported");
+        assert!(signature.contains("MON-A"), "{signature}");
+        assert!(
+            signature.contains("battery.jpg"),
+            "the report has to name the battery wallpaper: {signature}"
+        );
+        assert_eq!(
+            fixture.wallpapers.images_for("MON-B"),
+            vec!["battery.jpg".to_string()],
+            "the healthy monitor still received the battery wallpaper"
+        );
+
+        fixture.cleanup();
+    }
+
+    /// A battery cycle whose lock screen fails must not fail the cycle either: the
+    /// outcome rule is monitor-only, as it is on the solar path.
+    #[test]
+    fn a_failing_battery_lock_screen_does_not_fail_the_cycle() {
+        let mut fixture = Fixture::new(
+            "battery_lock_screen",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        )
+        .with_lock_screen();
+        fixture.wallpapers = RecordingWallpapers::failing_lock_screen();
+
+        let image = fixture.directory.join("battery.jpg");
+        fs::write(&image, "image").unwrap();
+        let json = format!(
+            r#"{{"themes_directory":{},"customized_themes_directory":{},"image_format":"jpeg","lock_screen_wallpaper_enabled":true,"battery_wallpaper":{}}}"#,
+            serde_json::to_string(&fixture.themes_directory.to_string_lossy()).unwrap(),
+            serde_json::to_string(&fixture.themes_directory.join("custom").to_string_lossy())
+                .unwrap(),
+            serde_json::to_string(&image.to_string_lossy()).unwrap(),
+        );
+        let mut config: Config = serde_json::from_str(&json).unwrap();
+        config.set_wallpaper_mode(fixture.config.wallpaper_mode().clone());
+
+        let engine = ThemeEngine::new(
+            &config,
+            &fixture.directory,
+            fixture.wallpapers.clone(),
+            Rc::clone(&fixture.monitors),
+            fixture.scheme.clone(),
+            FixedPosition(fixture.position),
+            || true,
+        );
+
+        engine
+            .run_once()
+            .expect("a failing battery lock screen must not fail the cycle");
+
+        let signature = engine
+            .reported_failure_signature()
+            .expect("the failing lock screen has to be reported");
+        assert!(signature.contains("lock screen"), "{signature}");
+
+        fixture.cleanup();
+    }
+
+    /// A missing battery wallpaper is its own reported condition: the solar cycle that
+    /// runs afterwards must not clear it, which is why the two reporters are separate.
+    #[test]
+    fn a_missing_battery_wallpaper_is_reported_on_its_own() {
+        let fixture = Fixture::new(
+            "battery_missing_report",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        );
+        let missing = fixture.directory.join("gone.jpg");
+        let extra = format!(
+            r#""battery_wallpaper":{}"#,
+            serde_json::to_string(&missing.to_string_lossy()).unwrap()
+        );
+        let config = fixture.config_with_extra(&extra);
+        let engine = ThemeEngine::new(
+            &config,
+            &fixture.directory,
+            fixture.wallpapers.clone(),
+            Rc::clone(&fixture.monitors),
+            fixture.scheme.clone(),
+            FixedPosition(fixture.position),
+            || true,
+        );
+
+        engine.run_once().unwrap();
+
+        let signature = engine
+            .reported_battery_signature()
+            .expect("a missing battery wallpaper has to be reported");
+        assert!(signature.contains("battery wallpaper"), "{signature}");
+        assert!(
+            signature.contains("gone.jpg"),
+            "the report has to name the file: {signature}"
+        );
+        assert!(
+            engine.reported_failure_signature().is_none(),
+            "the solar fallback succeeded, so the monitor set reports nothing"
+        );
+
+        fixture.cleanup();
+    }
+
     #[test]
     fn battery_polling_caps_only_while_auto_detection_is_on() {
         let mut fixture = Fixture::new(
@@ -2080,5 +2446,81 @@ azimuth = 0.0
         );
 
         fixture.cleanup();
+    }
+
+    // ── FailureReporter ─────────────────────────────────────────────────────
+
+    fn target_failure(target: &str, error: &str) -> WallpaperFailure {
+        WallpaperFailure::for_target(target, &error)
+    }
+
+    /// A clean cycle has to make the same failure reportable again, otherwise a theme
+    /// that broke, was repaired and broke the same way would stay silent after the
+    /// first warning.
+    #[test]
+    fn an_empty_failure_set_clears_the_signature() {
+        let reporter = FailureReporter::default();
+        let failure = || target_failure("lock screen", "access denied");
+
+        assert_eq!(
+            reporter.decision(&[failure()]),
+            Some(FailureDecision::Report)
+        );
+        assert_eq!(reporter.decision(&[]), None);
+        assert_eq!(
+            reporter.decision(&[failure()]),
+            Some(FailureDecision::Report),
+            "after a clean cycle the same failure is news again"
+        );
+    }
+
+    /// The same set is reported once and then demoted; a changed set — a different
+    /// error, or another target joining — is reported at WARN again.
+    #[test]
+    fn a_repeated_failure_set_is_demoted_and_a_changed_one_is_not() {
+        let reporter = FailureReporter::default();
+        let one = || [target_failure("MON-A", "missing frame")];
+        let too = || {
+            [
+                target_failure("MON-A", "missing frame"),
+                target_failure("lock screen", "access denied"),
+            ]
+        };
+
+        assert_eq!(reporter.decision(&one()), Some(FailureDecision::Report));
+        assert_eq!(reporter.decision(&one()), Some(FailureDecision::Repeat));
+        assert_eq!(
+            reporter.decision(&too()),
+            Some(FailureDecision::Report),
+            "a target joining the failing set makes it a new set"
+        );
+        assert_eq!(reporter.decision(&too()), Some(FailureDecision::Repeat));
+        assert_eq!(
+            reporter.decision(&one()),
+            Some(FailureDecision::Report),
+            "a target leaving the failing set also makes it a new set"
+        );
+    }
+
+    /// Two targets failing in the same cycle are one set. The order the caller happens
+    /// to collect them in is not information: a snapshot that enumerates the same
+    /// targets differently must not turn the same failure into "news" and re-warn.
+    #[test]
+    fn the_signature_is_order_insensitive() {
+        let reporter = FailureReporter::default();
+        let mut swapped = [
+            target_failure("MON-A", "missing frame"),
+            target_failure("MON-B", "missing frame"),
+        ];
+
+        assert_eq!(reporter.decision(&swapped), Some(FailureDecision::Report));
+
+        swapped.swap(0, 1);
+        assert_eq!(
+            reporter.decision(&swapped),
+            Some(FailureDecision::Repeat),
+            "reordering the same failure set is not a new failure"
+        );
+        assert_eq!(reporter.decision(&swapped), Some(FailureDecision::Repeat));
     }
 }
