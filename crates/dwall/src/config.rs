@@ -418,10 +418,10 @@ impl Config {
     ///
     /// Checks the interval range, the position source and the network settings. The
     /// first problem is returned, not logged: the daemon calls this from inside its
-    /// configuration read, which it retries every five seconds and rate-limits, so an
-    /// `error!` here bypassed that limiter and produced 720 records an hour for one
-    /// unchanged invalid file. Callers own the cadence; the reasons carry the values
-    /// a log or a console needs (coordinates are left out on purpose).
+    /// configuration read, which it rate-limits (and now retries only when the file
+    /// changes, for this class of failure), so an `error!` here produced 720 records an
+    /// hour for one unchanged invalid file. Callers own the cadence; the reasons carry
+    /// the values a log or a console needs (coordinates are left out on purpose).
     pub fn validate(&self) -> DwallResult<()> {
         if self.interval < MIN_INTERVAL_SECONDS || self.interval > MAX_INTERVAL_SECONDS {
             return Err(ConfigError::Validation {
@@ -683,10 +683,11 @@ impl From<RawConfig> for Config {
 /// can carry a token.
 ///
 /// A parse failure is not logged here either: the callers disagree about the cadence.
-/// The daemon retries the file every five seconds and has to rate-limit what it writes
-/// (an unreadable configuration used to flood the log and rotate the history that
-/// explains the failure), while `--check-config` prints the error and the settings
-/// window logs it once per attempt. A log line here bypassed every one of those.
+/// The daemon owns a retry policy (it waits for the file to change for this class of
+/// failure and rate-limits what it writes — an unreadable configuration used to flood
+/// the log and rotate the history that explains the failure), while `--check-config`
+/// prints the error and the settings window logs it once per attempt. A log line here
+/// bypassed every one of those.
 fn parse_raw_config(content: &str) -> Result<(RawConfig, Vec<String>), ConfigError> {
     let raw_config: RawConfig = toml::from_str(content).map_err(ConfigError::from)?;
 

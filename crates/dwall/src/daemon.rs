@@ -14,7 +14,7 @@ use crate::config::{
     Config, ConfigReader, ConfigWriter, MonitorSpecificWallpapers, WallpaperMode, config_path,
 };
 use crate::config_watcher::ConfigWatcher;
-use crate::error::DwallError;
+use crate::error::{ConfigError, DwallError};
 use crate::lazy::DWALL_CONFIG_DIR;
 use crate::platform::{ColorSchemeScheduler, DisplayMonitorProvider, Positioner, WallpaperSetter};
 use crate::solar::GeographicPositionProvider;
@@ -73,7 +73,13 @@ const CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// failure is not: a lock can be released and a network share can come back, so only the
 /// deterministic failures wait for a file change instead of retrying.
 fn is_deterministic_config_failure(error: &DwallError) -> bool {
-    matches!(error, DwallError::Config(_))
+    // Named rather than `DwallError::Config(_)`: `ConfigError::Io` exists and an I/O
+    // failure routed through it must keep the retry, or a transient lock would strand
+    // the daemon until the file was touched.
+    matches!(
+        error,
+        DwallError::Config(ConfigError::Deserialization(_) | ConfigError::Validation { .. })
+    )
 }
 
 /// Rate limit for repeated configuration read failures.
@@ -1099,6 +1105,14 @@ mod tests {
             !is_deterministic_config_failure(&io),
             "an I/O failure can clear without the file changing"
         );
+
+        // `ConfigError::Io` is not produced by the read path today, but if it ever is,
+        // it must not be mistaken for a deterministic failure.
+        let wrapped_io = DwallError::Config(ConfigError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "locked",
+        )));
+        assert!(!is_deterministic_config_failure(&wrapped_io));
     }
 
     #[test]

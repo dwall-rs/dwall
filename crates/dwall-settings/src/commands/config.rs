@@ -27,9 +27,9 @@ pub async fn write_config_file(
     config: dwall::Config,
 ) -> DwallSettingsResult<()> {
     // These paths drive recursive filesystem operations, so validate what the
-    // renderer sent before persisting it. The validator does not log (the daemon
-    // reads through it on a five-second retry), so this is the one record of a
-    // rejected write.
+    // renderer sent before persisting it. The validator does not log (the daemon reads
+    // through it and has its own retry policy), so this is the one record of a rejected
+    // write.
     config.validate().map_err(|e| {
         error!(error = %e, "Rejected an invalid configuration");
         e
