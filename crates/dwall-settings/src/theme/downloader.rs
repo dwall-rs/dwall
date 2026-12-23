@@ -408,12 +408,6 @@ const STAGING_MARKER: &str = ".dwall-staging";
 /// Marker written into the previous installation while a swap replaces it.
 const BACKUP_MARKER: &str = ".dwall-backup";
 
-/// Marker written into a directory parked in the cache.
-///
-/// The cleanup ages a parked copy from this marker: the copy belongs to the app the moment
-/// it is parked, and the directory's own timestamps say nothing about when that happened.
-const PARKED_MARKER: &str = ".dwall-parked";
-
 /// Whether `directory` carries `marker` for exactly `theme_id`.
 ///
 /// The marker records the theme id it belongs to: a theme may be installed under a name
@@ -535,15 +529,19 @@ fn cleanup_partials_older_than(
     // Directories parked out of a themes root wait here until their age limit passes;
     // this is the one place where a directory inside the cache is collected.
     let orphaned_directory = scratch_directory.join("orphaned");
-    if let Ok(entries) = std::fs::read_dir(&orphaned_directory) {
+    // A themes root can be configured to point into the cache; then its entries are the
+    // user's themes, not parked copies, and the directory scan above already judged them.
+    if !themes_directory.starts_with(&orphaned_directory)
+        && let Ok(entries) = std::fs::read_dir(&orphaned_directory)
+    {
         for entry in entries.flatten() {
             let path = entry.path();
-            // A parked copy may be years old at the moment it is parked; the marker written
-            // when the copy was made is what the age is measured from.
-            let modified = std::fs::metadata(path.join(PARKED_MARKER))
-                .and_then(|metadata| metadata.modified())
-                .or_else(|_| entry.metadata().and_then(|metadata| metadata.modified()))
-                .ok();
+            let modified = parked_at(&path).or_else(|| {
+                entry
+                    .metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+            });
             removed += remove_if_modified_older(&path, modified, max_age);
         }
     }
@@ -681,16 +679,6 @@ async fn park_unowned_directory(
         .await
         .map_err(|error| std::io::Error::other(error.to_string()))?;
 
-    // Written after the move: the directory's own timestamp then records the parking
-    // time, which is what the cleanup ages.
-    if let Err(error) = fs::write(destination.join(PARKED_MARKER), b"").await {
-        debug!(
-            destination = %destination.display(),
-            error = %error,
-            "Failed to mark a parked directory"
-        );
-    }
-
     warn!(
         from = %directory.display(),
         to = %destination.display(),
@@ -698,6 +686,18 @@ async fn park_unowned_directory(
     );
 
     Ok(destination)
+}
+
+/// When a parked copy was made, from the timestamp in its name.
+///
+/// The parking time is part of the name rather than a marker file inside the copy, so the
+/// payload is not written to and a pre-existing file of that name cannot be replaced.
+fn parked_at(path: &Path) -> Option<std::time::SystemTime> {
+    let name = path.file_name()?.to_str()?;
+    let (_, stamp) = name.rsplit_once('-')?;
+    let nanos: u64 = stamp.parse().ok()?;
+
+    Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_nanos(nanos))
 }
 
 /// Truncates a path component to `max_units` UTF-16 units without splitting a character.
@@ -718,6 +718,22 @@ fn truncate_component(name: &str, max_units: usize) -> String {
     }
 
     truncated
+}
+
+/// Puts a marker file back exactly as it was, best effort.
+async fn restore_marker(directory: &Path, marker: &str, previous: Option<&[u8]>) {
+    let path = directory.join(marker);
+    let result = match previous {
+        Some(bytes) => fs::write(&path, bytes).await,
+        None => fs::remove_file(&path).await,
+    };
+    if let Err(error) = result {
+        debug!(
+            path = %path.display(),
+            error = %error,
+            "Failed to restore a marker file"
+        );
+    }
 }
 
 /// Best-effort removal of a staging directory.
@@ -781,11 +797,17 @@ async fn swap_staged_theme(
         }
     }
 
+    // A theme can ship a file named like the backup marker; it is put back when the swap
+    // aborts instead of being left overwritten or deleted.
+    let previous_marker = fs::read(theme_dir.join(BACKUP_MARKER)).await.ok();
+
     if had_previous {
         // The marker has to be written before the rename: a drop between the rename and
         // the mark would leave an unmarked backup, which the next swap refuses to touch
-        // and the cleanup will not collect.
+        // and the cleanup will not collect. A pre-existing file of that name cannot be
+        // preserved while the swap runs, but it is put back when the swap aborts.
         if !mark_artifact(theme_dir, BACKUP_MARKER, theme_id).await {
+            restore_marker(theme_dir, BACKUP_MARKER, previous_marker.as_deref()).await;
             return Err(std::io::Error::other(format!(
                 "could not mark {} as the backup of this swap",
                 theme_dir.display()
@@ -793,7 +815,7 @@ async fn swap_staged_theme(
         }
 
         if let Err(error) = fs::rename(theme_dir, &backup_dir).await {
-            let _ = fs::remove_file(theme_dir.join(BACKUP_MARKER)).await;
+            restore_marker(theme_dir, BACKUP_MARKER, previous_marker.as_deref()).await;
             return Err(error);
         }
     }
@@ -802,7 +824,7 @@ async fn swap_staged_theme(
         if had_previous {
             match fs::rename(&backup_dir, theme_dir).await {
                 Ok(()) => {
-                    let _ = fs::remove_file(theme_dir.join(BACKUP_MARKER)).await;
+                    restore_marker(theme_dir, BACKUP_MARKER, previous_marker.as_deref()).await;
                 }
                 Err(restore) => error!(
                     theme_dir = %theme_dir.display(),
@@ -1194,6 +1216,36 @@ azimuth = 20.0
         assert!(theme_dir.join("new.jpg").is_file());
         assert!(!backup_dir.exists(), "the backup was consumed by the swap");
         assert!(!staging_dir.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A theme can ship a file named like the backup marker; an aborted swap must put it
+    /// back instead of leaving the installed payload changed.
+    #[test]
+    fn an_aborted_swap_restores_a_preexisting_backup_marker() {
+        let root = scratch_themes_directory("marker_restore");
+        let theme_dir = root.join("Demo");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(theme_dir.join("solar.json"), "[]").unwrap();
+        fs::write(theme_dir.join(BACKUP_MARKER), "user data").unwrap();
+        // No staging directory: the replacement rename fails after the marker was written.
+
+        let error = runtime()
+            .block_on(swap_staged_theme(
+                &root.join("Demo.staging"),
+                &theme_dir,
+                &root.join("scratch"),
+            ))
+            .expect_err("the staging directory does not exist");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(
+            fs::read_to_string(theme_dir.join(BACKUP_MARKER)).unwrap(),
+            "user data",
+            "the theme's own file is restored, not deleted"
+        );
+        assert!(theme_dir.join("solar.json").is_file());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1637,12 +1689,6 @@ azimuth = 20.0
         );
     }
 
-    fn set_modified(path: &Path, age: Duration) {
-        let file = fs::File::options().write(true).open(path).unwrap();
-        file.set_modified(std::time::SystemTime::now() - age)
-            .unwrap();
-    }
-
     /// A finished archive in the themes root carries no marker, so it cannot be told
     /// apart from a user's file and is never collected.
     #[test]
@@ -1687,17 +1733,35 @@ azimuth = 20.0
         );
         assert!(parked.join("solar.json").is_file());
 
-        // Once the parking itself is old enough, the copy goes; the age is measured
-        // from the marker, not from the source directory's own timestamp.
-        set_modified(
-            &parked.join(PARKED_MARKER),
-            Duration::from_secs(90 * 24 * 3_600),
-        );
+        // A parking timestamp from long ago is collectable; the age comes from the
+        // name, not from the source directory's own timestamp.
+        std::fs::create_dir(scratch.join("orphaned").join("Old.staging-1")).unwrap();
         assert_eq!(
             cleanup_partials_older_than(dir, &scratch, STALE_PARTIAL_MAX_AGE),
             1
         );
-        assert!(!parked.exists());
+        assert!(!scratch.join("orphaned").join("Old.staging-1").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A configured themes root that points into the cache orphan directory is still the
+    /// user's themes root, not a pile of parked copies.
+    #[test]
+    fn an_orphan_directory_used_as_the_themes_root_is_not_collected() {
+        let root = scratch_themes_directory("orphan_namespace");
+        let scratch = root.join("scratch");
+        let orphaned = scratch.join("orphaned");
+        std::fs::create_dir_all(&orphaned).unwrap();
+        std::fs::create_dir(orphaned.join("Summer")).unwrap();
+        std::fs::write(orphaned.join("Summer").join("solar.json"), "[]").unwrap();
+
+        assert_eq!(
+            cleanup_partials_older_than(&orphaned, &scratch, Duration::ZERO),
+            0,
+            "the themes root is not treated as a parked copy"
+        );
+        assert!(orphaned.join("Summer").join("solar.json").is_file());
 
         let _ = fs::remove_dir_all(&root);
     }
