@@ -31,7 +31,8 @@ const FAILURE_BACKOFF_BASE: Duration = Duration::from_secs(5);
 /// stops growing here and the daemon keeps trying every few minutes.
 const FAILURE_BACKOFF_MAX: Duration = Duration::from_secs(300);
 
-/// Backoff before retrying a configuration read that failed.
+/// How often a failed configuration read is retried, and how often the file is
+/// checked for a change while a deterministic failure waits.
 const CONFIG_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 /// How often the same configuration read failure may be reported at ERROR.
@@ -467,18 +468,21 @@ impl DaemonApplication {
                     // Rate-limited so a permanently unreadable file cannot rotate the
                     // whole log budget away in a few hours. The decision is reused for
                     // the "keeping the last one" line below: they report one event.
+                    let deterministic = is_deterministic_config_failure(&e);
                     let report = config_failure_log.should_report(Instant::now(), &e.to_string());
                     if report {
                         error!(
                             error = %e,
                             path = %self.config_watcher.config_path().display(),
-                            retry_in_seconds = CONFIG_RETRY_DELAY.as_secs(),
+                            waiting_for_file_change = deterministic,
+                            retry_in_seconds = if deterministic { 0 } else { CONFIG_RETRY_DELAY.as_secs() },
                             "Failed to read configuration"
                         );
                     } else {
                         debug!(
                             error = %e,
                             path = %self.config_watcher.config_path().display(),
+                            waiting_for_file_change = deterministic,
                             "Failed to read configuration, still retrying"
                         );
                     }
@@ -499,23 +503,38 @@ impl DaemonApplication {
                             config
                         }
                         None => {
-                            if is_deterministic_config_failure(&e) {
+                            if deterministic {
                                 // A parse or validation failure is a function of the bytes:
                                 // reading the same unchanged file again cannot fix it, and
                                 // every retry re-writes the reader's warnings (unknown
                                 // keys), which the limiter above cannot reach. Wait for the
                                 // file to change instead of polling it every five seconds.
-                                while wait_for_config_change(
-                                    &self.config_watcher,
-                                    CONFIG_RETRY_DELAY,
-                                ) != WakeReason::ConfigChanged
-                                {}
+                                //
+                                // The wait is still capped: the stamp is (mtime, length), and
+                                // a coarse filesystem clock plus a same-length edit can leave
+                                // both unchanged (FAT/exFAT, a network share). One re-read
+                                // every CONFIG_FAILURE_LOG_INTERVAL restores that recovery at
+                                // a cost the limiter keeps quiet.
+                                let mut waited = Duration::ZERO;
+                                loop {
+                                    if wait_for_config_change(
+                                        &self.config_watcher,
+                                        CONFIG_RETRY_DELAY,
+                                    ) == WakeReason::ConfigChanged
+                                    {
+                                        if let Err(e) = self.config_watcher.update_stamp() {
+                                            warn!(
+                                                error = %e,
+                                                "Failed to record the configuration file stamp"
+                                            );
+                                        }
+                                        break;
+                                    }
 
-                                if let Err(e) = self.config_watcher.update_stamp() {
-                                    warn!(
-                                        error = %e,
-                                        "Failed to record the configuration file stamp"
-                                    );
+                                    waited += CONFIG_RETRY_DELAY;
+                                    if waited >= CONFIG_FAILURE_LOG_INTERVAL {
+                                        break;
+                                    }
                                 }
                             } else {
                                 // An I/O failure can clear on its own (a transient lock, a
@@ -1095,6 +1114,14 @@ mod tests {
         assert!(
             is_deterministic_config_failure(&validation),
             "the same bytes will fail validation again"
+        );
+
+        let parse = DwallError::Config(crate::error::ConfigError::Deserialization(
+            toml::from_str::<toml::Value>("not toml").unwrap_err(),
+        ));
+        assert!(
+            is_deterministic_config_failure(&parse),
+            "the same bytes will fail to parse again"
         );
 
         let io = DwallError::Io(std::io::Error::new(
