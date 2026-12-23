@@ -57,8 +57,8 @@ reads them.
   sun actually goes for the latitudes you care about, and spread them by altitude.
 - **Limits** (`crates/dwall/src/theme/mod.rs`): a theme source file may be at most
   4 MiB and may declare at most 2 048 frames. The source is read through that byte
-  bound, and the frame count is checked before the frames become resident; a theme
-  over either limit is reported as a theme error and never applied.
+  bound, and the frame count is checked before the frames are converted and cached; a
+  theme over either limit is reported as a theme error and never applied.
 - **Settings** (`crates/dwall-settings`): lists custom themes (id = directory name,
   metadata from `[theme]`), merges them into the catalog with `source = "custom"`
   and local thumbnails, and resolves wallpapers through `theme.toml`.

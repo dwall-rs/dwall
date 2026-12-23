@@ -61,14 +61,10 @@ pub(crate) fn read_theme_source(path: &std::path::Path) -> crate::DwallResult<St
 
     // The error deliberately drops the byte vector: `FromUtf8Error` keeps it, and both
     // loaders log the error with `Debug`, so keeping it would print up to four mebibytes
-    // of a malformed theme on every failed load once debug logging is on.
-    String::from_utf8(bytes).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "theme source is not valid UTF-8",
-        )
-        .into()
-    })
+    // of a malformed theme on every failed load once debug logging is on. `utf8_error`
+    // keeps the position and reason for the message.
+    String::from_utf8(bytes)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.utf8_error()).into())
 }
 
 // ── Errors ──────────────────────────────────────────────────────────────────
@@ -439,11 +435,11 @@ mode = "native"
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The size limit is enforced by the bounded read itself: an oversized source is
-    /// refused without being read in full or parsed (it used to be read and parsed with
-    /// no bound at all).
+    /// The size is checked before the document is parsed: an oversized source is
+    /// refused without a JSON/TOML parse error (it used to be read and parsed with no
+    /// bound at all). The read itself is bounded by `Read::take`.
     #[test]
-    fn an_oversized_theme_file_is_refused_without_being_read_in_full() {
+    fn an_oversized_theme_file_is_refused_before_it_is_parsed() {
         let dir = scratch("oversized_source");
         let theme_dir = dir.join("Oversized");
         fs::create_dir_all(&theme_dir).unwrap();
@@ -544,6 +540,14 @@ mode = "native"
                     if source.kind() == std::io::ErrorKind::InvalidData
             ),
             "{error}"
+        );
+        assert!(
+            error.to_string().contains("invalid utf-8 sequence"),
+            "the message keeps the decoding position: {error}"
+        );
+        assert!(
+            !format!("{error:?}").contains("[255,"),
+            "the error must not retain the source bytes: {error:?}"
         );
 
         let _ = fs::remove_dir_all(&dir);
