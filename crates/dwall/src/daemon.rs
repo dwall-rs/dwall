@@ -67,6 +67,15 @@ const RANDOM_SELECTION_RETRY: Duration = Duration::from_secs(60);
 /// at the window.
 const CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
+/// Whether a configuration read failure cannot be fixed by reading the same file again.
+///
+/// A parse or validation failure is a deterministic function of the bytes on disk. An I/O
+/// failure is not: a lock can be released and a network share can come back, so only the
+/// deterministic failures wait for a file change instead of retrying.
+fn is_deterministic_config_failure(error: &DwallError) -> bool {
+    matches!(error, DwallError::Config(_))
+}
+
 /// Rate limit for repeated configuration read failures.
 #[derive(Debug, Default)]
 struct ConfigFailureLog {
@@ -484,7 +493,29 @@ impl DaemonApplication {
                             config
                         }
                         None => {
-                            sleep(CONFIG_RETRY_DELAY);
+                            if is_deterministic_config_failure(&e) {
+                                // A parse or validation failure is a function of the bytes:
+                                // reading the same unchanged file again cannot fix it, and
+                                // every retry re-writes the reader's warnings (unknown
+                                // keys), which the limiter above cannot reach. Wait for the
+                                // file to change instead of polling it every five seconds.
+                                while wait_for_config_change(
+                                    &self.config_watcher,
+                                    CONFIG_RETRY_DELAY,
+                                ) != WakeReason::ConfigChanged
+                                {}
+
+                                if let Err(e) = self.config_watcher.update_stamp() {
+                                    warn!(
+                                        error = %e,
+                                        "Failed to record the configuration file stamp"
+                                    );
+                                }
+                            } else {
+                                // An I/O failure can clear on its own (a transient lock, a
+                                // network share coming back), so it keeps the retry.
+                                sleep(CONFIG_RETRY_DELAY);
+                            }
                             continue;
                         }
                     }
@@ -1048,6 +1079,26 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_parse_and_validation_failures_are_deterministic() {
+        let validation = DwallError::Config(crate::error::ConfigError::Validation {
+            reason: "interval is out of range".to_string(),
+        });
+        assert!(
+            is_deterministic_config_failure(&validation),
+            "the same bytes will fail validation again"
+        );
+
+        let io = DwallError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "locked",
+        ));
+        assert!(
+            !is_deterministic_config_failure(&io),
+            "an I/O failure can clear without the file changing"
+        );
     }
 
     #[test]
