@@ -16,7 +16,7 @@ use crate::network::progress::{OwnedProgressEmitter, ProgressEmitter};
 use crate::network::tasks::DownloadTaskManager;
 use crate::network::{DownloadValidator, HttpClient, MirrorUrlResolver};
 use crate::theme::download_url::ThemeDownloadUrlBuilder;
-use crate::theme::paths::ThemePathResolver;
+use crate::theme::paths::{ThemePathResolver, download_scratch_dir};
 
 /// Removes the download task from the tracker when dropped, so no early return can
 /// leave the theme permanently marked as "already being processed".
@@ -48,6 +48,8 @@ struct ScratchGuard {
 }
 
 impl ScratchGuard {
+    /// An armed guard, for the tests that exercise the drop behaviour directly.
+    #[cfg(test)]
     fn new(staging_dir: PathBuf, zip_path: PathBuf, temp_path: PathBuf) -> Self {
         Self {
             staging_dir,
@@ -55,6 +57,25 @@ impl ScratchGuard {
             temp_path,
             armed: true,
         }
+    }
+
+    /// A guard that removes nothing until [`arm`](Self::arm) is called.
+    ///
+    /// The staging path is a theme id plus a suffix, so a directory there may belong to
+    /// an installed theme named like an artifact. Nothing may be removed before this
+    /// download has created (and marked) the directory itself.
+    fn disarmed(staging_dir: PathBuf, zip_path: PathBuf, temp_path: PathBuf) -> Self {
+        Self {
+            staging_dir,
+            zip_path,
+            temp_path,
+            armed: false,
+        }
+    }
+
+    /// Takes ownership of the scratch paths: from here on a dropped future cleans them.
+    fn arm(&mut self) {
+        self.armed = true;
     }
 
     /// Leaves the paths to the explicit cleanup, which knows what to keep.
@@ -117,18 +138,26 @@ impl ThemeDownloader {
         let zip_path = ThemePathResolver::zip_path(config, theme_id);
         let temp_path = ThemePathResolver::temp_zip_path(config, theme_id);
 
+        let themes_directory = config.themes_directory();
+
         // Cleans these up if this future is dropped before the download finishes; the
-        // one path that keeps a file disarms it below.
+        // one path that keeps a file disarms it below. It starts disarmed: the staging
+        // path may still be someone else's directory.
         let mut scratch =
-            ScratchGuard::new(staging_dir.clone(), zip_path.clone(), temp_path.clone());
+            ScratchGuard::disarmed(staging_dir.clone(), zip_path.clone(), temp_path.clone());
 
         // Always start from a clean staging directory; the installed theme (if any)
         // is left untouched until the swap below.
-        if staging_dir.exists() {
-            fs::remove_dir_all(&staging_dir).await?;
-        }
+        clear_previous_staging(themes_directory, &staging_dir).await?;
         create_dir_if_missing(&staging_dir).await?;
         mark_artifact(&staging_dir, STAGING_MARKER).await;
+
+        // The archive and its partial transfer live in this app's own directory, never
+        // next to the installed themes.
+        create_dir_if_missing(&download_scratch_dir(themes_directory)).await?;
+
+        // From here the directory is this download's: a dropped future may clean it.
+        scratch.arm();
 
         let download_result = self
             .download_with_retry(
@@ -394,10 +423,6 @@ fn is_collectable_artifact(themes_directory: &Path, path: &Path) -> bool {
         return false;
     };
 
-    if name.ends_with(".zip.tmp") || name.ends_with(".zip") {
-        return !path.is_dir();
-    }
-
     let marker = if name.ends_with(".staging") {
         STAGING_MARKER
     } else if name.ends_with(".old") {
@@ -428,48 +453,74 @@ pub fn cleanup_stale_partials(themes_directory: &Path) -> usize {
 }
 
 fn cleanup_partials_older_than(themes_directory: &Path, max_age: Duration) -> usize {
-    let Ok(entries) = std::fs::read_dir(themes_directory) else {
-        return 0;
-    };
-
     let mut removed = 0;
 
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !is_collectable_artifact(themes_directory, &path) {
-            continue;
-        }
-
-        let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) else {
-            continue;
-        };
-        let older_than_limit = std::time::SystemTime::now()
-            .duration_since(modified)
-            .is_ok_and(|age| age >= max_age);
-        if !older_than_limit {
-            continue;
-        }
-
-        let removal = if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-        } else {
-            std::fs::remove_file(&path)
-        };
-
-        match removal {
-            Ok(()) => {
-                removed += 1;
-                debug!(path = %path.display(), "Removed a stale theme download artifact");
+    // Directories in the themes root are ours only when they carry a marker: the ids in
+    // the configuration are directory names, so `Summer.staging` can be installed.
+    if let Ok(entries) = std::fs::read_dir(themes_directory) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !is_collectable_artifact(themes_directory, &path) {
+                continue;
             }
-            Err(e) => warn!(
-                path = %path.display(),
-                error = %e,
-                "Failed to remove a stale theme download artifact"
-            ),
+
+            removed += remove_if_older(&entry, &path, max_age);
         }
     }
 
+    // Everything inside the scratch directory is this app's: archives, partial
+    // transfers, nothing else. A file a user put in the themes root is never touched.
+    let scratch_directory = download_scratch_dir(themes_directory);
+    if let Ok(entries) = std::fs::read_dir(&scratch_directory) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                continue;
+            }
+
+            removed += remove_if_older(&entry, &path, max_age);
+        }
+
+        // Succeeds only when the cleanup left it empty; a directory that still holds
+        // something is left for the next run.
+        let _ = std::fs::remove_dir(&scratch_directory);
+    }
+
     removed
+}
+
+/// Removes `path` when it is at least `max_age` old; returns 1 when it was removed.
+fn remove_if_older(entry: &std::fs::DirEntry, path: &Path, max_age: Duration) -> usize {
+    let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) else {
+        return 0;
+    };
+    let older_than_limit = std::time::SystemTime::now()
+        .duration_since(modified)
+        .is_ok_and(|age| age >= max_age);
+    if !older_than_limit {
+        return 0;
+    }
+
+    let removal = if path.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    };
+
+    match removal {
+        Ok(()) => {
+            debug!(path = %path.display(), "Removed a stale theme download artifact");
+            1
+        }
+        Err(e) => {
+            warn!(
+                path = %path.display(),
+                error = %e,
+                "Failed to remove a stale theme download artifact"
+            );
+            0
+        }
+    }
 }
 
 /// Moves the finished download into place, extracts it, and clears the archive.
@@ -500,6 +551,31 @@ async fn stage_archive(
     extraction
 }
 
+/// Removes the staging directory of an earlier download of this theme.
+///
+/// `<id>.staging` is also a legal name for an installed theme (the id is the directory
+/// name), so a directory without the marker belongs to the user: this refuses instead of
+/// deleting it, because the download has not succeeded yet and the user's copy may be
+/// the only one.
+async fn clear_previous_staging(
+    themes_directory: &Path,
+    staging_dir: &Path,
+) -> DwallSettingsResult<()> {
+    if !staging_dir.exists() {
+        return Ok(());
+    }
+
+    if !is_collectable_artifact(themes_directory, staging_dir) {
+        return Err(DwallSettingsError::Other(format!(
+            "{} already exists and was not created by a download; move it out of the themes directory before downloading this theme",
+            staging_dir.display()
+        )));
+    }
+
+    fs::remove_dir_all(staging_dir).await?;
+    Ok(())
+}
+
 /// Best-effort removal of a staging directory.
 async fn cleanup_dir(dir: &std::path::Path) {
     if dir.exists()
@@ -527,10 +603,32 @@ fn backup_directory(theme_dir: &Path) -> PathBuf {
 /// removed before it is used again (the download lock rules out a live writer).
 async fn swap_staged_theme(staging_dir: &Path, theme_dir: &Path) -> std::io::Result<()> {
     let backup_dir = backup_directory(theme_dir);
-    let had_previous = theme_dir.exists();
+    let mut had_previous = theme_dir.exists();
 
     if backup_dir.exists() {
-        fs::remove_dir_all(&backup_dir).await?;
+        // `<id>.old` may be an installed theme with that name; only a marked backup of
+        // a previous swap may be touched.
+        if !backup_dir.join(BACKUP_MARKER).is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!(
+                    "{} already exists and was not created by a download; move it out of the themes directory before replacing this theme",
+                    backup_dir.display()
+                ),
+            ));
+        }
+
+        // An earlier swap was interrupted after parking the old theme: the backup is
+        // the only copy left, so put it back before taking a fresh one.
+        if !theme_dir.exists() {
+            fs::rename(&backup_dir, theme_dir).await?;
+            let _ = fs::remove_file(theme_dir.join(BACKUP_MARKER)).await;
+            had_previous = true;
+        }
+
+        if backup_dir.exists() {
+            fs::remove_dir_all(&backup_dir).await?;
+        }
     }
 
     if had_previous {
@@ -779,9 +877,10 @@ azimuth = 20.0
         fs::write(theme_dir.join("old.jpg"), b"old").unwrap();
         fs::create_dir_all(&staging_dir).unwrap();
         fs::write(staging_dir.join("new.jpg"), b"new").unwrap();
-        // A backup left by an earlier crash is cleaned before the swap.
+        // A marked backup left by an earlier crash is cleaned before the swap.
         fs::create_dir_all(&backup_dir).unwrap();
         fs::write(backup_dir.join("stale.jpg"), b"stale").unwrap();
+        fs::write(backup_dir.join(BACKUP_MARKER), b"").unwrap();
 
         runtime()
             .block_on(swap_staged_theme(&staging_dir, &theme_dir))
@@ -811,6 +910,108 @@ azimuth = 20.0
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         assert!(theme_dir.join("old.jpg").is_file());
         assert!(!root.join("Demo.old").exists());
+    }
+
+    /// A theme id is a directory name, so `<id>.old` can be an installed theme; the swap
+    /// must refuse rather than delete the only copy it would otherwise park the old
+    /// theme next to.
+    #[test]
+    fn an_installed_theme_named_like_the_backup_is_never_deleted() {
+        let root = scratch_themes_directory("swap_backup_name");
+        let theme_dir = root.join("Demo");
+        let staging_dir = root.join("Demo.staging");
+        let installed_like_artifact = root.join("Demo.old");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(theme_dir.join("old.jpg"), b"old").unwrap();
+        fs::create_dir_all(&staging_dir).unwrap();
+        fs::write(staging_dir.join("new.jpg"), b"new").unwrap();
+        fs::create_dir_all(&installed_like_artifact).unwrap();
+        fs::write(installed_like_artifact.join("solar.json"), "[]").unwrap();
+
+        let error = runtime()
+            .block_on(swap_staged_theme(&staging_dir, &theme_dir))
+            .expect_err("a directory this module did not create must stop the swap");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(
+            installed_like_artifact.join("solar.json").is_file(),
+            "the user's theme must survive"
+        );
+        assert!(
+            theme_dir.join("old.jpg").is_file(),
+            "the installed theme stays"
+        );
+        assert!(
+            staging_dir.join("new.jpg").is_file(),
+            "the staging copy stays recoverable"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A swap interrupted after parking the old theme leaves the marked backup as the
+    /// only copy; the next attempt puts it back before taking a fresh backup.
+    #[test]
+    fn an_interrupted_swap_is_restored_before_the_next_one() {
+        let root = scratch_themes_directory("swap_interrupted");
+        let theme_dir = root.join("Demo");
+        let staging_dir = root.join("Demo.staging");
+        let backup_dir = root.join("Demo.old");
+        fs::create_dir_all(&backup_dir).unwrap();
+        fs::write(backup_dir.join("old.jpg"), b"old").unwrap();
+        fs::write(backup_dir.join(BACKUP_MARKER), b"").unwrap();
+        fs::create_dir_all(&staging_dir).unwrap();
+        fs::write(staging_dir.join("new.jpg"), b"new").unwrap();
+
+        runtime()
+            .block_on(swap_staged_theme(&staging_dir, &theme_dir))
+            .expect("the interrupted swap has to recover");
+
+        assert!(theme_dir.join("new.jpg").is_file());
+        assert!(!backup_dir.exists(), "the backup was consumed by the swap");
+        assert!(!staging_dir.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // ── staging ownership ───────────────────────────────────────────────────
+
+    /// `<id>.staging` is also a legal theme directory name; a directory without the
+    /// marker belongs to the user and must not be deleted before the download succeeds.
+    #[test]
+    fn an_installed_theme_named_like_the_staging_directory_is_refused() {
+        let root = scratch_themes_directory("staging_installed");
+        let staging = root.join("Summer.staging");
+        write_layered_theme(&staging);
+
+        let error = runtime()
+            .block_on(clear_previous_staging(&root, &staging))
+            .expect_err("an unmarked directory must not be removed");
+
+        assert!(
+            error.to_string().contains("was not created by a download"),
+            "unexpected error: {error}"
+        );
+        assert!(staging.join("solar.json").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_marked_staging_directory_is_cleared() {
+        let root = scratch_themes_directory("staging_marked");
+        let staging = root.join("Demo.staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("leftover.jpg"), b"old").unwrap();
+        fs::write(staging.join(STAGING_MARKER), b"").unwrap();
+
+        runtime()
+            .block_on(clear_previous_staging(&root, &staging))
+            .expect("a marked staging directory is this module's to clear");
+
+        assert!(!staging.exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     // ── stage_archive ───────────────────────────────────────────────────────
@@ -972,6 +1173,40 @@ azimuth = 20.0
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// The guard is only armed once the download has created the staging directory; an
+    /// unarmed guard must not delete a directory that belongs to the user.
+    #[test]
+    fn an_unarmed_scratch_guard_removes_nothing_until_it_is_armed() {
+        let root = scratch_themes_directory("scratch_unarmed");
+        let staging = root.join("Summer.staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("solar.json"), "[]").unwrap();
+
+        drop(ScratchGuard::disarmed(
+            staging.clone(),
+            root.join("Demo.zip"),
+            root.join("Demo.zip.tmp"),
+        ));
+        assert!(
+            staging.join("solar.json").is_file(),
+            "an unarmed guard deletes nothing"
+        );
+
+        let mut guard = ScratchGuard::disarmed(
+            staging.clone(),
+            root.join("Demo.zip"),
+            root.join("Demo.zip.tmp"),
+        );
+        guard.arm();
+        drop(guard);
+        assert!(
+            !staging.exists(),
+            "an armed guard owns the paths it was given"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     // ── stale partials ──────────────────────────────────────────────────────
 
     /// A partial is kept so the next attempt can resume it; every artifact of an
@@ -981,9 +1216,13 @@ azimuth = 20.0
     fn stale_download_artifacts_are_removed_and_installed_themes_are_kept() {
         let root = scratch_themes_directory("partials");
         let dir = &*root;
-        std::fs::write(dir.join("Old.zip.tmp"), b"partial").unwrap();
-        std::fs::write(dir.join("New.zip.tmp"), b"partial").unwrap();
-        std::fs::write(dir.join("Theme.zip"), b"archive").unwrap();
+        let scratch = download_scratch_dir(dir);
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::fs::write(scratch.join("Old.zip.tmp"), b"partial").unwrap();
+        std::fs::write(scratch.join("New.zip.tmp"), b"partial").unwrap();
+        std::fs::write(scratch.join("Theme.zip"), b"archive").unwrap();
+        // A user's own archive in the themes root is not this app's to remove.
+        std::fs::write(dir.join("Backup.zip"), b"mine").unwrap();
         std::fs::create_dir(dir.join("Demo.staging")).unwrap();
         std::fs::write(dir.join("Demo.staging").join("solar.json"), "[]").unwrap();
         std::fs::write(dir.join("Demo.staging").join(STAGING_MARKER), b"").unwrap();
@@ -1002,18 +1241,23 @@ azimuth = 20.0
             cleanup_partials_older_than(dir, Duration::from_secs(3_600)),
             0
         );
-        assert!(dir.join("Old.zip.tmp").exists());
+        assert!(scratch.join("Old.zip.tmp").exists());
 
         assert_eq!(cleanup_partials_older_than(dir, Duration::ZERO), 5);
-        for artifact in [
-            "Old.zip.tmp",
-            "New.zip.tmp",
-            "Theme.zip",
-            "Demo.staging",
-            "Demo.old",
-        ] {
+        for artifact in ["Old.zip.tmp", "New.zip.tmp", "Theme.zip"] {
+            assert!(
+                !scratch.join(artifact).exists(),
+                "{artifact} must be collected"
+            );
+        }
+        for artifact in ["Demo.staging", "Demo.old"] {
             assert!(!dir.join(artifact).exists(), "{artifact} must be collected");
         }
+        assert!(!scratch.exists(), "an emptied scratch directory is removed");
+        assert!(
+            dir.join("Backup.zip").is_file(),
+            "a user archive in the themes root is not ours to remove"
+        );
         assert!(
             dir.join("Big Sur").join("solar.json").is_file(),
             "an installed theme is not an artifact"
