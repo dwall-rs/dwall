@@ -152,10 +152,39 @@ impl ThemeDownloader {
         // first, so a failure here cannot leave a marked staging directory behind.
         create_dir_if_missing(&scratch_directory).await?;
 
-        // Always start from a clean staging directory; the installed theme (if any)
-        // is left untouched until the swap below. A directory this module cannot prove
-        // it created (an older layout, a hand-placed theme named like one) is parked in
-        // the cache rather than deleted or allowed to block the download.
+        let download_result = self
+            .download_with_retry(
+                &asset_url,
+                &temp_path,
+                &cancel_flag,
+                progress_emitter,
+                theme_id,
+            )
+            .await;
+
+        if let Err(e) = download_result {
+            self.handle_download_error(&temp_path, &e).await;
+            // A non-empty partial is kept on purpose: the next attempt resumes it.
+            scratch.disarm();
+            return Err(e);
+        }
+
+        // The transfer can finish just as the user cancels, so the flag is checked
+        // again between the stages: a cancelled download must not be extracted, nor
+        // swapped in, after the work it already did.
+        if cancel_flag.load(Ordering::Relaxed) {
+            let _ = fs::remove_file(&temp_path).await;
+            scratch.disarm();
+            return Err(DwallSettingsError::Cancelled);
+        }
+
+        // The transfer succeeded, so only now is the themes root touched. Doing this
+        // before the download would park a user's `X.staging` away for a download that
+        // then failed, and the parked copy would be collected after its age limit.
+        // The installed theme (if any) is left untouched until the swap below; a
+        // directory this module cannot prove it created (an older layout, a hand-placed
+        // theme named like one) is parked in the cache rather than deleted or allowed to
+        // block the download.
         clear_previous_staging(themes_directory, &scratch_directory, &staging_dir).await?;
         create_dir_if_missing(&staging_dir).await?;
         if !mark_artifact(&staging_dir, STAGING_MARKER, theme_id).await {
@@ -168,34 +197,6 @@ impl ThemeDownloader {
 
         // From here the directory is this download's: a dropped future may clean it.
         scratch.arm();
-
-        let download_result = self
-            .download_with_retry(
-                &asset_url,
-                &temp_path,
-                &cancel_flag,
-                progress_emitter,
-                theme_id,
-            )
-            .await;
-
-        if let Err(e) = download_result {
-            cleanup_dir(&staging_dir).await;
-            self.handle_download_error(&temp_path, &e).await;
-            // A non-empty partial is kept on purpose: the next attempt resumes it.
-            scratch.disarm();
-            return Err(e);
-        }
-
-        // The transfer can finish just as the user cancels, so the flag is checked
-        // again between the stages: a cancelled download must not be extracted, nor
-        // swapped in, after the work it already did.
-        if cancel_flag.load(Ordering::Relaxed) {
-            cleanup_dir(&staging_dir).await;
-            let _ = fs::remove_file(&temp_path).await;
-            scratch.disarm();
-            return Err(DwallSettingsError::Cancelled);
-        }
 
         let extract_result = stage_archive(
             &temp_path,
@@ -480,8 +481,8 @@ fn is_collectable_artifact(themes_directory: &Path, path: &Path) -> bool {
 }
 
 /// Removes download leftovers older than [`STALE_PARTIAL_MAX_AGE`], returning how many
-/// were removed: marked directories and old-layout archives in a themes root, files in
-/// the cache scratch directory, and directories parked there.
+/// were removed: marked directories in a themes root, files in the cache scratch
+/// directory, and directories parked there. Files in a themes root are never collected.
 ///
 /// Synchronous on purpose: it walks the directories and is called from a blocking task,
 /// not from the async runtime.
@@ -1193,6 +1194,43 @@ azimuth = 20.0
         assert!(theme_dir.join("new.jpg").is_file());
         assert!(!backup_dir.exists(), "the backup was consumed by the swap");
         assert!(!staging_dir.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The recovery matters when the replacement then fails: the restored old theme must
+    /// be back in place, not lost together with the backup. Before the recovery existed
+    /// this state left no theme at all.
+    #[test]
+    fn an_interrupted_swap_stays_recoverable_when_the_replacement_fails() {
+        let root = scratch_themes_directory("swap_interrupted_fail");
+        let theme_dir = root.join("Demo");
+        let staging_dir = root.join("Demo.staging");
+        let backup_dir = root.join("Demo.old");
+        fs::create_dir_all(&backup_dir).unwrap();
+        fs::write(backup_dir.join("old.jpg"), b"old").unwrap();
+        fs::write(backup_dir.join(BACKUP_MARKER), b"Demo").unwrap();
+        // No installed directory and no staging directory: the swap recovers the backup,
+        // then the replacement rename fails and has to put it back again.
+
+        let error = runtime()
+            .block_on(swap_staged_theme(
+                &staging_dir,
+                &theme_dir,
+                &root.join("scratch"),
+            ))
+            .expect_err("the staging directory does not exist");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert!(
+            theme_dir.join("old.jpg").is_file(),
+            "the only copy is back in place"
+        );
+        assert!(
+            !backup_dir.exists(),
+            "the backup was consumed by the recovery"
+        );
+        assert!(!theme_dir.join(BACKUP_MARKER).exists());
 
         let _ = fs::remove_dir_all(&root);
     }
