@@ -643,13 +643,7 @@ async fn clear_previous_staging(
         return Ok(());
     }
 
-    let theme_id = staging_dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_suffix(".staging"));
-
-    if !theme_id.is_some_and(|theme_id| has_artifact_marker(staging_dir, STAGING_MARKER, theme_id))
-    {
+    if !is_collectable_artifact(themes_directory, staging_dir) {
         return Err(DwallSettingsError::Other(format!(
             "{} already exists and was not created by a download; move it out of the themes directory before downloading this theme",
             staging_dir.display()
