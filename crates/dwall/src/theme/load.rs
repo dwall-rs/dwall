@@ -12,7 +12,7 @@ use crate::theme_manifest::{THEME_MANIFEST_FILENAME, ThemeManifest};
 use crate::wallpaper::FrameIndex;
 use crate::{DwallResult, SolarAngle};
 
-use super::ThemeError;
+use super::{MAX_THEME_FRAMES, ThemeError, read_theme_source};
 
 /// Solar configuration filename
 pub(crate) const SOLAR_CONFIG_FILENAME: &str = "solar.json";
@@ -248,7 +248,7 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
         return Err(ThemeError::SolarConfigurationMissing.into());
     }
 
-    let solar_config_content = fs::read_to_string(&solar_config_path).map_err(|read_error| {
+    let solar_config_content = read_theme_source(&solar_config_path).map_err(|read_error| {
         debug!(
             solar_config_path = %solar_config_path.display(),
             error = ?read_error,
@@ -266,6 +266,22 @@ fn read_solar_json(theme_dir: &Path) -> DwallResult<Vec<SolarAngle>> {
             );
             parse_error
         })?;
+
+    // The frame count is bounded here as well as in the manifest path: a hand-deployed
+    // `solar.json` is external input, and its frames stay resident once parsed.
+    if solar_angles.len() > MAX_THEME_FRAMES {
+        debug!(
+            solar_config_path = %solar_config_path.display(),
+            frames = solar_angles.len(),
+            limit = MAX_THEME_FRAMES,
+            "Solar configuration declares more frames than the daemon accepts"
+        );
+        return Err(ThemeError::TooManyFrames {
+            frames: solar_angles.len(),
+            limit: MAX_THEME_FRAMES,
+        }
+        .into());
+    }
 
     // The manifest path rejects a theme with no frames (`NoSolarFrames`); this path
     // accepted an empty array, so a theme whose `solar.json` was `[]` passed

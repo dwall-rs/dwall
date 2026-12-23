@@ -19,6 +19,54 @@ pub(crate) use load::{SOLAR_CACHE_CAPACITY, SOLAR_CONFIG_FILENAME, SolarAngleCac
 #[cfg(test)]
 pub(crate) use random::SimpleRng;
 
+// ── Input limits ────────────────────────────────────────────────────────────
+
+/// Largest theme source file the daemon will read.
+///
+/// The parsed frames stay resident (LRU-cached per theme directory), and a theme is
+/// external input: a `solar.json` of a hundred megabytes of frames used to be read and
+/// parsed without a bound, which is how a "few megabytes" daemon becomes a
+/// hundred-megabyte one. Four mebibytes holds thousands of frames with room to spare.
+pub(crate) const MAX_THEME_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Largest number of frames a theme may declare.
+///
+/// This bound matters more than the file size: each frame costs about 72 bytes resident
+/// (the declared angle plus its precomputed trigonometry) and up to 32 themes are
+/// cached. 2 048 frames is a frame every ten minutes for two weeks — or a
+/// minute-by-minute theme for a day and a half — and caps the cache at a few megabytes.
+pub(crate) const MAX_THEME_FRAMES: usize = 2_048;
+
+/// Reads a theme source file, refusing to read more than the limit allows.
+///
+/// The read itself is bounded rather than a preceding `metadata` check: a theme being
+/// rewritten in place between the stat and the read would otherwise be read in full.
+/// The bytes are read before they are decoded so an oversized file is reported as such
+/// even when its first bytes are not valid UTF-8.
+pub(crate) fn read_theme_source(path: &std::path::Path) -> crate::DwallResult<String> {
+    use std::io::Read;
+
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_THEME_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+
+    if bytes.len() as u64 > MAX_THEME_FILE_BYTES {
+        return Err(ThemeError::ThemeFileTooLarge {
+            path: path.display().to_string(),
+            limit: MAX_THEME_FILE_BYTES,
+        }
+        .into());
+    }
+
+    // The error deliberately drops the byte vector: `FromUtf8Error` keeps it, and both
+    // loaders log the error with `Debug`, so keeping it would print up to four mebibytes
+    // of a malformed theme on every failed load once debug logging is on. `utf8_error`
+    // keeps the position and reason for the message.
+    String::from_utf8(bytes)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.utf8_error()).into())
+}
+
 // ── Errors ──────────────────────────────────────────────────────────────────
 
 /// Error type for solar theme-related operations
@@ -42,6 +90,10 @@ pub enum ThemeError {
     UnsupportedThemeSchema(u32),
     #[error("Theme has no solar frames")]
     NoSolarFrames,
+    #[error("Theme file '{path}' is larger than the {limit}-byte limit")]
+    ThemeFileTooLarge { path: String, limit: u64 },
+    #[error("Theme declares {frames} frames, above the {limit}-frame limit")]
+    TooManyFrames { frames: usize, limit: usize },
     #[error("Theme frame index {0} is out of range (max 255)")]
     FrameIndexOutOfRange(usize),
     #[error("Solar altitude {0} is out of range [-90, 90]")]
@@ -316,6 +368,254 @@ mode = "native"
         write_legacy(&dir, "Trusted", &[(0, 100.0, 400.0)], "jpg", &[1]);
 
         assert!(ThemeValidator::validate(&dir, "Trusted", false, &ImageFormat::Jpeg).is_ok());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ── Input limits ────────────────────────────────────────────────────────
+
+    /// A theme is external input and its frames stay resident once parsed, so a file
+    /// that declares more than the limit must be refused instead of allocated.
+    #[test]
+    fn a_theme_with_more_frames_than_the_limit_is_refused() {
+        let dir = scratch("too_many_frames");
+        let frames: Vec<(u8, f64, f64)> = (0..=MAX_THEME_FRAMES)
+            .map(|index| ((index % 256) as u8, 0.0, 0.0))
+            .collect();
+        write_legacy(&dir, "Massive", &frames, "jpg", &[]);
+
+        let error = super::load::read_theme_data(&dir.join("Massive"))
+            .err()
+            .expect("a theme over the frame limit must be refused");
+
+        assert!(
+            matches!(
+                error,
+                crate::error::DwallError::ThemeProcessing(ThemeError::TooManyFrames { .. })
+            ),
+            "{error}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_manifest_with_more_frames_than_the_limit_is_refused() {
+        let dir = scratch("too_many_manifest_frames");
+        let theme_dir = dir.join("Massive");
+        fs::create_dir_all(&theme_dir).unwrap();
+        let frames: String = (0..=MAX_THEME_FRAMES)
+            .map(|index| {
+                format!(
+                    "\n[[solar.frames]]\nindex = {}\naltitude = 0.0\nazimuth = 0.0\n",
+                    index % 256
+                )
+            })
+            .collect();
+        fs::write(
+            theme_dir.join(THEME_MANIFEST_FILENAME),
+            format!(
+                "schema = 1\n\n[theme]\nid = \"Massive\"\nname = \"Massive\"\nauthor = \"tester\"\nversion = 1\ncreated_at = 1700000000\nimage_format = \"png\"\n\n[solar]\nmode = \"native\"\n{frames}"
+            ),
+        )
+        .unwrap();
+
+        let error = super::load::read_theme_data(&theme_dir)
+            .err()
+            .expect("a manifest over the frame limit must be refused");
+
+        assert!(
+            matches!(
+                error,
+                crate::error::DwallError::ThemeProcessing(ThemeError::TooManyFrames { .. })
+            ),
+            "{error}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The size is checked before the document is parsed: an oversized source is
+    /// refused without a JSON/TOML parse error (it used to be read and parsed with no
+    /// bound at all). The read itself is bounded by `Read::take`.
+    #[test]
+    fn an_oversized_theme_file_is_refused_before_it_is_parsed() {
+        let dir = scratch("oversized_source");
+        let theme_dir = dir.join("Oversized");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(
+            theme_dir.join(SOLAR_CONFIG_FILENAME),
+            " ".repeat(MAX_THEME_FILE_BYTES as usize + 1),
+        )
+        .unwrap();
+
+        let error = super::load::read_theme_data(&theme_dir)
+            .err()
+            .expect("an oversized theme source must be refused");
+
+        assert!(
+            matches!(
+                error,
+                crate::error::DwallError::ThemeProcessing(ThemeError::ThemeFileTooLarge { .. })
+            ),
+            "{error}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The same bound applies to the manifest path; only the legacy reader used to be
+    /// exercised by a size test.
+    #[test]
+    fn an_oversized_manifest_is_refused() {
+        let dir = scratch("oversized_manifest");
+        let theme_dir = dir.join("Oversized");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(
+            theme_dir.join(THEME_MANIFEST_FILENAME),
+            " ".repeat(MAX_THEME_FILE_BYTES as usize + 1),
+        )
+        .unwrap();
+
+        let error = super::load::read_theme_data(&theme_dir)
+            .err()
+            .expect("an oversized manifest must be refused");
+
+        assert!(
+            matches!(
+                error,
+                crate::error::DwallError::ThemeProcessing(ThemeError::ThemeFileTooLarge { .. })
+            ),
+            "{error}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// An oversized file is still reported as a size problem when its first bytes are
+    /// not valid UTF-8: the size is checked before the text is decoded.
+    #[test]
+    fn an_oversized_theme_file_is_refused_even_when_it_is_not_utf8() {
+        let dir = scratch("oversized_binary");
+        let theme_dir = dir.join("Binary");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(
+            theme_dir.join(SOLAR_CONFIG_FILENAME),
+            vec![0xFFu8; MAX_THEME_FILE_BYTES as usize + 1],
+        )
+        .unwrap();
+
+        let error = super::load::read_theme_data(&theme_dir)
+            .err()
+            .expect("an oversized binary source must be refused");
+
+        assert!(
+            matches!(
+                error,
+                crate::error::DwallError::ThemeProcessing(ThemeError::ThemeFileTooLarge { .. })
+            ),
+            "{error}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A source that is not UTF-8 is refused without carrying its bytes: both loaders
+    /// log the error with Debug, so keeping the vector would print the whole file.
+    #[test]
+    fn an_invalid_utf8_theme_source_is_refused() {
+        let dir = scratch("invalid_utf8");
+        let theme_dir = dir.join("Broken");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(theme_dir.join(SOLAR_CONFIG_FILENAME), [0xFFu8, 0xFE, 0xFD]).unwrap();
+
+        let error = super::load::read_theme_data(&theme_dir)
+            .err()
+            .expect("an invalid UTF-8 source must be refused");
+
+        assert!(
+            matches!(
+                error,
+                crate::error::DwallError::Io(ref source)
+                    if source.kind() == std::io::ErrorKind::InvalidData
+            ),
+            "{error}"
+        );
+        assert!(
+            error.to_string().contains("invalid utf-8 sequence"),
+            "the message keeps the decoding position: {error}"
+        );
+        assert!(
+            !format!("{error:?}").contains("[255,"),
+            "the error must not retain the source bytes: {error:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The limit is inclusive: a source file of exactly the limit is a theme.
+    #[test]
+    fn a_theme_source_at_the_file_limit_is_accepted() {
+        let dir = scratch("source_at_limit");
+        let theme_dir = dir.join("AtLimit");
+        fs::create_dir_all(&theme_dir).unwrap();
+        let json = r#"[{"index":0,"altitude":0.0,"azimuth":0.0}]"#;
+        let padding = MAX_THEME_FILE_BYTES as usize - json.len();
+        fs::write(
+            theme_dir.join(SOLAR_CONFIG_FILENAME),
+            format!("{json}{}", " ".repeat(padding)),
+        )
+        .unwrap();
+
+        let data = super::load::read_theme_data(&theme_dir)
+            .expect("a theme at the size limit is a valid theme");
+        assert_eq!(data.angles.len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The manifest path's inclusive boundary, which the legacy path above does not
+    /// cover: a `>=` here would reject a legitimate 2 048-frame custom theme.
+    #[test]
+    fn a_manifest_at_the_frame_limit_is_accepted() {
+        let dir = scratch("manifest_frames_at_limit");
+        let theme_dir = dir.join("AtLimit");
+        fs::create_dir_all(&theme_dir).unwrap();
+        let frames: String = (0..MAX_THEME_FRAMES)
+            .map(|index| {
+                format!(
+                    "\n[[solar.frames]]\nindex = {}\naltitude = 0.0\nazimuth = 0.0\n",
+                    index % 256
+                )
+            })
+            .collect();
+        fs::write(
+            theme_dir.join(THEME_MANIFEST_FILENAME),
+            format!(
+                "schema = 1\n\n[theme]\nid = \"AtLimit\"\nname = \"AtLimit\"\nauthor = \"tester\"\nversion = 1\ncreated_at = 1700000000\nimage_format = \"png\"\n\n[solar]\nmode = \"native\"\n{frames}"
+            ),
+        )
+        .unwrap();
+
+        let data = super::load::read_theme_data(&theme_dir)
+            .expect("a manifest at the frame limit is a valid theme");
+        assert_eq!(data.angles.len(), MAX_THEME_FRAMES);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The frame limit is inclusive too: exactly the limit is a theme, one more is not.
+    #[test]
+    fn a_theme_at_the_frame_limit_is_accepted() {
+        let dir = scratch("frames_at_limit");
+        let frames: Vec<(u8, f64, f64)> = (0..MAX_THEME_FRAMES)
+            .map(|index| ((index % 256) as u8, 0.0, 0.0))
+            .collect();
+        write_legacy(&dir, "AtLimit", &frames, "jpg", &[]);
+
+        let data = super::load::read_theme_data(&dir.join("AtLimit"))
+            .expect("a theme at the frame limit is a valid theme");
+        assert_eq!(data.angles.len(), MAX_THEME_FRAMES);
 
         let _ = fs::remove_dir_all(&dir);
     }

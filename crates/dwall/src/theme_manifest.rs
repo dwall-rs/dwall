@@ -4,13 +4,12 @@
 //! the single source of truth for a custom theme: metadata, appearance indices,
 //! and the solar frames the daemon matches against.
 
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::ImageFormat;
-use crate::theme::ThemeError;
+use crate::theme::{MAX_THEME_FRAMES, ThemeError};
 use crate::{DwallResult, SolarAngle};
 
 /// Filename of the custom theme manifest.
@@ -119,7 +118,7 @@ impl ThemeManifest {
     /// Reads and schema-checks `<theme_dir>/theme.toml`.
     pub fn read(theme_dir: &Path) -> DwallResult<Self> {
         let path = theme_dir.join(THEME_MANIFEST_FILENAME);
-        let content = fs::read_to_string(&path).map_err(|e| {
+        let content = crate::theme::read_theme_source(&path).map_err(|e| {
             debug!(path = %path.display(), error = ?e, "Failed to read theme manifest");
             e
         })?;
@@ -160,6 +159,14 @@ impl ThemeManifest {
             return Err(ThemeError::NoSolarFrames.into());
         }
 
+        if frames.len() > MAX_THEME_FRAMES {
+            return Err(ThemeError::TooManyFrames {
+                frames: frames.len(),
+                limit: MAX_THEME_FRAMES,
+            }
+            .into());
+        }
+
         frames
             .into_iter()
             .map(|(index, altitude, azimuth)| {
@@ -173,6 +180,8 @@ impl ThemeManifest {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     const THEME_HEADER: &str = r#"
