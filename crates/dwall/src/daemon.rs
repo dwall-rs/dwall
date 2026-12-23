@@ -14,7 +14,7 @@ use crate::config::{
     Config, ConfigReader, ConfigWriter, MonitorSpecificWallpapers, WallpaperMode, config_path,
 };
 use crate::config_watcher::ConfigWatcher;
-use crate::error::DwallError;
+use crate::error::{ConfigError, DwallError};
 use crate::lazy::DWALL_CONFIG_DIR;
 use crate::platform::{ColorSchemeScheduler, DisplayMonitorProvider, Positioner, WallpaperSetter};
 use crate::solar::GeographicPositionProvider;
@@ -31,16 +31,18 @@ const FAILURE_BACKOFF_BASE: Duration = Duration::from_secs(5);
 /// stops growing here and the daemon keeps trying every few minutes.
 const FAILURE_BACKOFF_MAX: Duration = Duration::from_secs(300);
 
-/// Backoff before retrying a configuration read that failed.
+/// How often a failed configuration read is retried, and how often the file is
+/// checked for a change while a deterministic failure waits.
 const CONFIG_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 /// How often the same configuration read failure may be reported at ERROR.
 ///
-/// The retry runs every CONFIG_RETRY_DELAY and an unreadable file writes two error
-/// records each time; at 5 s that is 720 records an hour, which rotates the 5 MB live
-/// log (and its five backups) through in hours and destroys the history that would
-/// explain the failure. The first failure is always reported; repeats are debug!
-/// until this interval has passed.
+/// The retry runs every CONFIG_RETRY_DELAY, so an unreadable file at the retry cadence
+/// is 720 records an hour — enough to rotate the 5 MB live log (and its five backups)
+/// through in hours and destroy the history that would explain the failure. Both lines
+/// a failure writes (the error and "keeping the last readable configuration") go
+/// through this decision: the first failure is reported, repeats are debug! until the
+/// interval has passed.
 const CONFIG_FAILURE_LOG_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// How long random mode waits before trying again when no theme could be selected.
@@ -66,29 +68,55 @@ const RANDOM_SELECTION_RETRY: Duration = Duration::from_secs(60);
 /// at the window.
 const CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
+/// Whether a configuration read failure cannot be fixed by reading the same file again.
+///
+/// A parse or validation failure is a deterministic function of the bytes on disk. An I/O
+/// failure is not: a lock can be released and a network share can come back, so only the
+/// deterministic failures wait for a file change instead of retrying.
+fn is_deterministic_config_failure(error: &DwallError) -> bool {
+    // Named rather than `DwallError::Config(_)`: `ConfigError::Io` exists and an I/O
+    // failure routed through it must keep the retry, or a transient lock would strand
+    // the daemon until the file was touched.
+    matches!(
+        error,
+        DwallError::Config(ConfigError::Deserialization(_) | ConfigError::Validation { .. })
+    )
+}
+
 /// Rate limit for repeated configuration read failures.
 #[derive(Debug, Default)]
 struct ConfigFailureLog {
     last_report: Option<Instant>,
+    /// The error text that was last reported.
+    ///
+    /// The limit exists to stop one unchanged failure from flooding the log. A
+    /// *different* failure is a new event — the user fixed one line and broke another —
+    /// and has to be reported at once, or the newest ERROR in the log is one they have
+    /// already fixed and the window's "last error" shows it too.
+    last_message: Option<String>,
 }
 
 impl ConfigFailureLog {
     /// Whether a failure at `now` may be written at ERROR.
-    fn should_report(&mut self, now: Instant) -> bool {
+    fn should_report(&mut self, now: Instant, message: &str) -> bool {
+        let changed = self.last_message.as_deref() != Some(message);
         let due = self
             .last_report
             .is_none_or(|last| now.saturating_duration_since(last) >= CONFIG_FAILURE_LOG_INTERVAL);
 
-        if due {
+        if due || changed {
             self.last_report = Some(now);
+            self.last_message = Some(message.to_string());
+            return true;
         }
 
-        due
+        false
     }
 
     /// Forgets the last report, so the next failure is reported immediately.
     fn reset(&mut self) {
         self.last_report = None;
+        self.last_message = None;
     }
 }
 
@@ -447,32 +475,81 @@ impl DaemonApplication {
                 }
                 Err(e) => {
                     // Rate-limited so a permanently unreadable file cannot rotate the
-                    // whole log budget away in a few hours.
-                    if config_failure_log.should_report(Instant::now()) {
+                    // whole log budget away in a few hours. The decision is reused for
+                    // the "keeping the last one" line below: they report one event.
+                    let deterministic = is_deterministic_config_failure(&e);
+                    let report = config_failure_log.should_report(Instant::now(), &e.to_string());
+                    if report {
                         error!(
                             error = %e,
                             path = %self.config_watcher.config_path().display(),
-                            retry_in_seconds = CONFIG_RETRY_DELAY.as_secs(),
+                            waiting_for_file_change = deterministic,
+                            retry_in_seconds = if deterministic { 0 } else { CONFIG_RETRY_DELAY.as_secs() },
                             "Failed to read configuration"
                         );
                     } else {
                         debug!(
                             error = %e,
                             path = %self.config_watcher.config_path().display(),
+                            waiting_for_file_change = deterministic,
                             "Failed to read configuration, still retrying"
                         );
                     }
 
                     match last_good_config.clone() {
                         Some(config) => {
-                            warn!(
-                                path = %self.config_watcher.config_path().display(),
-                                "Keeping the last readable configuration"
-                            );
+                            if report {
+                                warn!(
+                                    path = %self.config_watcher.config_path().display(),
+                                    "Keeping the last readable configuration"
+                                );
+                            } else {
+                                debug!(
+                                    path = %self.config_watcher.config_path().display(),
+                                    "Keeping the last readable configuration, still retrying"
+                                );
+                            }
                             config
                         }
                         None => {
-                            sleep(CONFIG_RETRY_DELAY);
+                            if deterministic {
+                                // A parse or validation failure is a function of the bytes:
+                                // reading the same unchanged file again cannot fix it, and
+                                // every retry re-writes the reader's warnings (unknown
+                                // keys), which the limiter above cannot reach. Wait for the
+                                // file to change instead of polling it every five seconds.
+                                //
+                                // The wait is still capped: the stamp is (mtime, length), and
+                                // a coarse filesystem clock plus a same-length edit can leave
+                                // both unchanged (FAT/exFAT, a network share). One re-read
+                                // every CONFIG_FAILURE_LOG_INTERVAL restores that recovery at
+                                // a cost the limiter keeps quiet.
+                                let mut waited = Duration::ZERO;
+                                loop {
+                                    if wait_for_config_change(
+                                        &self.config_watcher,
+                                        CONFIG_RETRY_DELAY,
+                                    ) == WakeReason::ConfigChanged
+                                    {
+                                        if let Err(e) = self.config_watcher.update_stamp() {
+                                            warn!(
+                                                error = %e,
+                                                "Failed to record the configuration file stamp"
+                                            );
+                                        }
+                                        break;
+                                    }
+
+                                    waited += CONFIG_RETRY_DELAY;
+                                    if waited >= CONFIG_FAILURE_LOG_INTERVAL {
+                                        break;
+                                    }
+                                }
+                            } else {
+                                // An I/O failure can clear on its own (a transient lock, a
+                                // network share coming back), so it keeps the retry.
+                                sleep(CONFIG_RETRY_DELAY);
+                            }
                             continue;
                         }
                     }
@@ -1057,20 +1134,77 @@ mod tests {
     }
 
     #[test]
+    fn only_parse_and_validation_failures_are_deterministic() {
+        let validation = DwallError::Config(crate::error::ConfigError::Validation {
+            reason: "interval is out of range".to_string(),
+        });
+        assert!(
+            is_deterministic_config_failure(&validation),
+            "the same bytes will fail validation again"
+        );
+
+        let parse = DwallError::Config(crate::error::ConfigError::Deserialization(
+            toml::from_str::<toml::Value>("not toml").unwrap_err(),
+        ));
+        assert!(
+            is_deterministic_config_failure(&parse),
+            "the same bytes will fail to parse again"
+        );
+
+        let io = DwallError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "locked",
+        ));
+        assert!(
+            !is_deterministic_config_failure(&io),
+            "an I/O failure can clear without the file changing"
+        );
+
+        // `ConfigError::Io` is not produced by the read path today, but if it ever is,
+        // it must not be mistaken for a deterministic failure.
+        let wrapped_io = DwallError::Config(ConfigError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "locked",
+        )));
+        assert!(!is_deterministic_config_failure(&wrapped_io));
+    }
+
+    #[test]
     fn repeated_config_read_failures_are_reported_at_most_every_five_minutes() {
         let mut log = ConfigFailureLog::default();
         let start = Instant::now();
 
-        assert!(log.should_report(start), "the first failure is reported");
-        assert!(!log.should_report(start + Duration::from_secs(1)));
-        assert!(!log.should_report(start + Duration::from_secs(299)));
-        assert!(log.should_report(start + Duration::from_secs(300)));
-        assert!(!log.should_report(start + Duration::from_secs(301)));
+        let message = "expected `=` at line 3";
+
+        assert!(
+            log.should_report(start, message),
+            "the first failure is reported"
+        );
+        assert!(!log.should_report(start + Duration::from_secs(1), message));
+        assert!(!log.should_report(start + Duration::from_secs(299), message));
+        assert!(log.should_report(start + Duration::from_secs(300), message));
+        assert!(!log.should_report(start + Duration::from_secs(301), message));
 
         log.reset();
         assert!(
-            log.should_report(start + Duration::from_secs(302)),
+            log.should_report(start + Duration::from_secs(302), message),
             "a successful read makes the next failure reportable again"
+        );
+    }
+
+    /// A changed failure is a new event: the user fixed one line and broke another, and
+    /// holding it back for five minutes would leave the log — and the window's last
+    /// error — naming the line they already fixed.
+    #[test]
+    fn a_changed_configuration_failure_is_reported_immediately() {
+        let mut log = ConfigFailureLog::default();
+        let start = Instant::now();
+
+        assert!(log.should_report(start, "expected `=` at line 3"));
+        assert!(!log.should_report(start + Duration::from_secs(1), "expected `=` at line 3"));
+        assert!(
+            log.should_report(start + Duration::from_secs(2), "unknown field `interval`"),
+            "a different error has to be reported without waiting out the interval"
         );
     }
 

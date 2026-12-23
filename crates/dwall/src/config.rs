@@ -416,15 +416,19 @@ where
 impl Config {
     /// Validates the configuration values
     ///
-    /// Checks if the interval is within the valid range and if the coordinate source is valid
+    /// Checks the interval range, the position source and the network settings. The
+    /// first problem is returned, not logged: the daemon calls this from inside its
+    /// configuration read, which it rate-limits (and now retries only when the file
+    /// changes, for this class of failure), so an `error!` here produced 720 records an
+    /// hour for one unchanged invalid file. Callers own the cadence; the reasons carry
+    /// the values a log or a console needs (coordinates are left out on purpose).
     pub fn validate(&self) -> DwallResult<()> {
         if self.interval < MIN_INTERVAL_SECONDS || self.interval > MAX_INTERVAL_SECONDS {
-            error!(
-                "Interval validation failed: min={MIN_INTERVAL_SECONDS}, max={MAX_INTERVAL_SECONDS}, interval={}",
-                self.interval
-            );
             return Err(ConfigError::Validation {
-                reason: "Interval is out of range".to_string(),
+                reason: format!(
+                    "Interval {} is out of range ({}..={})",
+                    self.interval, MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS
+                ),
             }
             .into());
         }
@@ -436,17 +440,11 @@ impl Config {
                 PositionSource::Automatic { cache_minutes, .. }
                     if !position_cache_minutes_are_valid(*cache_minutes) =>
                 {
-                    error!(
-                        cache_minutes = cache_minutes,
-                        max = MAX_POSITION_CACHE_MINUTES,
-                        "Position cache validation failed"
-                    );
-                    "Position cache is out of range".to_string()
+                    format!(
+                        "Position cache of {cache_minutes} minutes exceeds the {MAX_POSITION_CACHE_MINUTES}-minute maximum"
+                    )
                 }
-                _ => {
-                    error!("Latitude or longitude is invalid");
-                    "Latitude or longitude is invalid".to_string()
-                }
+                _ => "Latitude or longitude is invalid".to_string(),
             };
 
             return Err(ConfigError::Validation { reason }.into());
@@ -455,7 +453,6 @@ impl Config {
         if let Some(network) = &self.network
             && !network.validate()
         {
-            error!("Network configuration is invalid");
             return Err(ConfigError::Validation {
                 reason: "Network settings are invalid".to_string(),
             }
@@ -684,11 +681,15 @@ impl From<RawConfig> for Config {
 /// place built to fix such a file, would refuse to open for the same reason. The
 /// returned paths are logged by the caller; they are key names only, because a value
 /// can carry a token.
+///
+/// A parse failure is not logged here either: the callers disagree about the cadence.
+/// The daemon owns a retry policy (it waits for the file to change for this class of
+/// failure and rate-limits what it writes — an unreadable configuration used to flood
+/// the log and rotate the history that explains the failure), while `--check-config`
+/// prints the error and the settings window logs it once per attempt. A log line here
+/// bypassed every one of those.
 fn parse_raw_config(content: &str) -> Result<(RawConfig, Vec<String>), ConfigError> {
-    let raw_config: RawConfig = toml::from_str(content).map_err(|e| {
-        error!(error = %e, "Failed to parse configuration");
-        ConfigError::from(e)
-    })?;
+    let raw_config: RawConfig = toml::from_str(content).map_err(ConfigError::from)?;
 
     let unknown = raw_config.unknown.keys().cloned().collect();
 

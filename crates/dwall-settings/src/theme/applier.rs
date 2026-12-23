@@ -15,8 +15,11 @@ impl ThemeApplier {
     pub async fn apply(config: Config) -> DwallSettingsResult<()> {
         // The renderer can send any interval or coordinate pair; writing an invalid
         // one used to make the daemon fail to read its own configuration after the
-        // restart that this command performs.
-        config.validate()?;
+        // restart that this command performs. The validator does not log by itself.
+        config.validate().map_err(|e| {
+            error!(error = %e, "Rejected an invalid theme configuration");
+            e
+        })?;
         validate_theme_roots(&config)?;
         validate_theme_ids(&config)?;
 
