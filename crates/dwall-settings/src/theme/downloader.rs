@@ -150,7 +150,7 @@ impl ThemeDownloader {
         // is left untouched until the swap below.
         clear_previous_staging(themes_directory, &staging_dir).await?;
         create_dir_if_missing(&staging_dir).await?;
-        if !mark_artifact(&staging_dir, STAGING_MARKER).await {
+        if !mark_artifact(&staging_dir, STAGING_MARKER, theme_id).await {
             cleanup_dir(&staging_dir).await;
             return Err(DwallSettingsError::Other(format!(
                 "could not mark the staging directory {}; the download was stopped so it cannot be confused with an installed theme",
@@ -403,14 +403,25 @@ const STAGING_MARKER: &str = ".dwall-staging";
 /// Marker written into the previous installation while a swap replaces it.
 const BACKUP_MARKER: &str = ".dwall-backup";
 
+/// Whether `directory` carries `marker` for exactly `theme_id`.
+///
+/// The marker records the theme id it belongs to: a theme may be installed under a name
+/// that itself ends in `.staging` or `.old`, so "a marker file exists" cannot tell this
+/// module's crash leftover from an installed theme that kept one. `trim` tolerates the
+/// newline an editor or a copy might add.
+fn has_artifact_marker(directory: &Path, marker: &str, theme_id: &str) -> bool {
+    std::fs::read_to_string(directory.join(marker))
+        .is_ok_and(|contents| contents.trim() == theme_id)
+}
+
 /// Writes an artifact marker, reporting whether it landed.
 ///
 /// The marker is what makes a directory removable by this module, so a download that
 /// cannot write it has to stop: leaving an unmarked staging or backup directory behind
 /// would make the next attempt refuse the path, or worse, hand the user's directory to
 /// the cleanup.
-async fn mark_artifact(directory: &Path, marker: &str) -> bool {
-    match fs::write(directory.join(marker), b"").await {
+async fn mark_artifact(directory: &Path, marker: &str, theme_id: &str) -> bool {
+    match fs::write(directory.join(marker), theme_id).await {
         Ok(()) => true,
         Err(e) => {
             debug!(
@@ -429,26 +440,48 @@ async fn mark_artifact(directory: &Path, marker: &str) -> bool {
 /// scratch-directory scan. A backup is only redundant once its replacement exists: if
 /// the swap was interrupted before the rename, that directory is the only copy of the
 /// previous installation.
+/// Whether an old-layout archive was written around the same time as the marked staging
+/// directory next to it, i.e. both are leftovers of one download attempt.
+///
+/// A user's own archive that happens to share a name with a crash leftover carries no
+/// marker of its own; the timestamps are what separate the two.
+fn same_download_era(archive: &std::fs::DirEntry, staging_dir: &Path) -> bool {
+    const ERA: Duration = Duration::from_secs(60 * 60);
+
+    let Ok(archive_modified) = archive.metadata().and_then(|metadata| metadata.modified()) else {
+        return false;
+    };
+    let Ok(marker_modified) = std::fs::metadata(staging_dir.join(STAGING_MARKER))
+        .and_then(|metadata| metadata.modified())
+    else {
+        return false;
+    };
+
+    archive_modified
+        .duration_since(marker_modified)
+        .or_else(|_| marker_modified.duration_since(archive_modified))
+        .is_ok_and(|difference| difference <= ERA)
+}
+
 fn is_collectable_artifact(themes_directory: &Path, path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
 
-    let marker = if name.ends_with(".staging") {
-        STAGING_MARKER
-    } else if name.ends_with(".old") {
-        BACKUP_MARKER
+    let (marker, theme_id) = if let Some(theme_id) = name.strip_suffix(".staging") {
+        (STAGING_MARKER, theme_id)
+    } else if let Some(theme_id) = name.strip_suffix(".old") {
+        (BACKUP_MARKER, theme_id)
     } else {
         return false;
     };
 
-    if !path.join(marker).is_file() {
+    if !has_artifact_marker(path, marker, theme_id) {
         return false;
     }
 
     if marker == BACKUP_MARKER {
-        let installed = name.strip_suffix(".old").unwrap_or_default();
-        return themes_directory.join(installed).is_dir();
+        return themes_directory.join(theme_id).is_dir();
     }
 
     true
@@ -491,10 +524,9 @@ fn cleanup_partials_older_than(
             let ours = if let Some(stem) = name.strip_suffix(".zip.tmp") {
                 !stem.is_empty()
             } else if let Some(stem) = name.strip_suffix(".zip") {
-                themes_directory
-                    .join(format!("{stem}.staging"))
-                    .join(STAGING_MARKER)
-                    .is_file()
+                let staging = themes_directory.join(format!("{stem}.staging"));
+                has_artifact_marker(&staging, STAGING_MARKER, stem)
+                    && same_download_era(&entry, &staging)
             } else {
                 false
             };
@@ -611,7 +643,13 @@ async fn clear_previous_staging(
         return Ok(());
     }
 
-    if !is_collectable_artifact(themes_directory, staging_dir) {
+    let theme_id = staging_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".staging"));
+
+    if !theme_id.is_some_and(|theme_id| has_artifact_marker(staging_dir, STAGING_MARKER, theme_id))
+    {
         return Err(DwallSettingsError::Other(format!(
             "{} already exists and was not created by a download; move it out of the themes directory before downloading this theme",
             staging_dir.display()
@@ -648,13 +686,20 @@ fn backup_directory(theme_dir: &Path) -> PathBuf {
 /// it is deleted only after the replacement is in place. A backup left by a crash is
 /// removed before it is used again (the download lock rules out a live writer).
 async fn swap_staged_theme(staging_dir: &Path, theme_dir: &Path) -> std::io::Result<()> {
+    let Some(theme_id) = theme_dir.file_name().and_then(|name| name.to_str()) else {
+        return Err(std::io::Error::other(format!(
+            "theme directory {} has no usable name",
+            theme_dir.display()
+        )));
+    };
+
     let backup_dir = backup_directory(theme_dir);
     let mut had_previous = theme_dir.exists();
 
     if backup_dir.exists() {
-        // `<id>.old` may be an installed theme with that name; only a marked backup of
-        // a previous swap may be touched.
-        if !backup_dir.join(BACKUP_MARKER).is_file() {
+        // `<id>.old` may be an installed theme with that name; only a backup marked with
+        // this very theme id may be touched.
+        if !has_artifact_marker(&backup_dir, BACKUP_MARKER, theme_id) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
                 format!(
@@ -681,7 +726,7 @@ async fn swap_staged_theme(staging_dir: &Path, theme_dir: &Path) -> std::io::Res
         // The marker has to be written before the rename: a drop between the rename and
         // the mark would leave an unmarked backup, which the next swap refuses to touch
         // and the cleanup will not collect.
-        if !mark_artifact(theme_dir, BACKUP_MARKER).await {
+        if !mark_artifact(theme_dir, BACKUP_MARKER, theme_id).await {
             return Err(std::io::Error::other(format!(
                 "could not mark {} as the backup of this swap",
                 theme_dir.display()
@@ -712,7 +757,9 @@ async fn swap_staged_theme(staging_dir: &Path, theme_dir: &Path) -> std::io::Res
 
     // The marker did its job while the directory was staging; the installed theme does
     // not need it.
-    let _ = fs::remove_file(theme_dir.join(STAGING_MARKER)).await;
+    if has_artifact_marker(theme_dir, STAGING_MARKER, theme_id) {
+        let _ = fs::remove_file(theme_dir.join(STAGING_MARKER)).await;
+    }
 
     if had_previous && let Err(error) = fs::remove_dir_all(&backup_dir).await {
         // The new theme is already in place; a leftover backup only costs disk.
@@ -956,7 +1003,7 @@ azimuth = 20.0
         // A marked backup left by an earlier crash is cleaned before the swap.
         fs::create_dir_all(&backup_dir).unwrap();
         fs::write(backup_dir.join("stale.jpg"), b"stale").unwrap();
-        fs::write(backup_dir.join(BACKUP_MARKER), b"").unwrap();
+        fs::write(backup_dir.join(BACKUP_MARKER), b"Demo").unwrap();
 
         runtime()
             .block_on(swap_staged_theme(&staging_dir, &theme_dir))
@@ -1035,7 +1082,7 @@ azimuth = 20.0
         let backup_dir = root.join("Demo.old");
         fs::create_dir_all(&backup_dir).unwrap();
         fs::write(backup_dir.join("old.jpg"), b"old").unwrap();
-        fs::write(backup_dir.join(BACKUP_MARKER), b"").unwrap();
+        fs::write(backup_dir.join(BACKUP_MARKER), b"Demo").unwrap();
         fs::create_dir_all(&staging_dir).unwrap();
         fs::write(staging_dir.join("new.jpg"), b"new").unwrap();
 
@@ -1079,13 +1126,60 @@ azimuth = 20.0
         let staging = root.join("Demo.staging");
         fs::create_dir_all(&staging).unwrap();
         fs::write(staging.join("leftover.jpg"), b"old").unwrap();
-        fs::write(staging.join(STAGING_MARKER), b"").unwrap();
+        fs::write(staging.join(STAGING_MARKER), b"Demo").unwrap();
 
         runtime()
             .block_on(clear_previous_staging(&root, &staging))
             .expect("a marked staging directory is this module's to clear");
 
         assert!(!staging.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The marker records the id it belongs to: an installed theme that happens to keep a
+    /// marker file from an earlier download of another id is not ours.
+    #[test]
+    fn a_marker_for_another_theme_is_not_ours() {
+        let root = scratch_themes_directory("marker_other_id");
+        let staging = root.join("Summer.staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("solar.json"), "[]").unwrap();
+        fs::write(staging.join(STAGING_MARKER), "Other").unwrap();
+
+        let error = runtime()
+            .block_on(clear_previous_staging(&root, &staging))
+            .expect_err("a marker for another id proves nothing");
+
+        assert!(
+            error.to_string().contains("was not created by a download"),
+            "unexpected error: {error}"
+        );
+        assert!(staging.join("solar.json").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A marker that cannot be written aborts the swap before anything is renamed.
+    #[test]
+    fn a_marker_that_cannot_be_written_aborts_the_swap() {
+        let root = scratch_themes_directory("marker_unwritable");
+        let theme_dir = root.join("Demo");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(theme_dir.join("solar.json"), "[]").unwrap();
+        // A directory in place of the marker file makes the write fail.
+        fs::create_dir(theme_dir.join(BACKUP_MARKER)).unwrap();
+        let staging = root.join("Demo.staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("new.jpg"), b"new").unwrap();
+
+        let error = runtime()
+            .block_on(swap_staged_theme(&staging, &theme_dir))
+            .expect_err("an unmarked backup cannot be recovered later");
+
+        assert!(error.to_string().contains("could not mark"), "{error}");
+        assert!(theme_dir.join("solar.json").is_file());
+        assert!(staging.join("new.jpg").is_file());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1306,9 +1400,9 @@ azimuth = 20.0
         std::fs::write(dir.join("Demo.zip"), b"archive").unwrap();
         std::fs::create_dir(dir.join("Demo.staging")).unwrap();
         std::fs::write(dir.join("Demo.staging").join("solar.json"), "[]").unwrap();
-        std::fs::write(dir.join("Demo.staging").join(STAGING_MARKER), b"").unwrap();
+        std::fs::write(dir.join("Demo.staging").join(STAGING_MARKER), "Demo").unwrap();
         std::fs::create_dir(dir.join("Demo.old")).unwrap();
-        std::fs::write(dir.join("Demo.old").join(BACKUP_MARKER), b"").unwrap();
+        std::fs::write(dir.join("Demo.old").join(BACKUP_MARKER), "Demo").unwrap();
         // The replacement the backup was taken for: without it the backup is the only
         // copy left and must stay.
         std::fs::create_dir(dir.join("Demo")).unwrap();
@@ -1351,6 +1445,63 @@ azimuth = 20.0
         );
     }
 
+    fn set_modified(path: &Path, age: Duration) {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age)
+            .unwrap();
+    }
+
+    /// An archive from the old layout is only ours when it was written next to the
+    /// marked staging directory of the same theme; a user archive that merely shares the
+    /// name is kept.
+    #[test]
+    fn an_old_archive_next_to_an_unrelated_marker_is_kept() {
+        let root = scratch_themes_directory("legacy_era");
+        let dir = &*root;
+        let staging = dir.join("Demo.staging");
+        std::fs::create_dir(&staging).unwrap();
+        std::fs::write(staging.join(STAGING_MARKER), "Demo").unwrap();
+        // The staging marker is three days older than the archive: different attempts.
+        set_modified(
+            &staging.join(STAGING_MARKER),
+            Duration::from_secs(3 * 24 * 3_600),
+        );
+        let archive = dir.join("Demo.zip");
+        std::fs::write(&archive, b"archive").unwrap();
+
+        assert_eq!(
+            cleanup_partials_older_than(dir, &dir.join("scratch"), Duration::ZERO),
+            1,
+            "the staging directory is collected, the unrelated archive is not"
+        );
+        assert!(
+            archive.is_file(),
+            "a user archive with that name has to stay"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The same archive written in the same download attempt is a leftover and goes.
+    #[test]
+    fn an_old_archive_next_to_its_own_marker_is_collected() {
+        let root = scratch_themes_directory("legacy_era_match");
+        let dir = &*root;
+        let staging = dir.join("Demo.staging");
+        std::fs::create_dir(&staging).unwrap();
+        std::fs::write(staging.join(STAGING_MARKER), "Demo").unwrap();
+        std::fs::write(dir.join("Demo.zip"), b"archive").unwrap();
+
+        assert_eq!(
+            cleanup_partials_older_than(dir, &dir.join("scratch"), Duration::ZERO),
+            2,
+            "the archive and its staging directory are both leftovers"
+        );
+        assert!(!dir.join("Demo.zip").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// The window between renaming the old installation aside and renaming the new one
     /// in leaves the backup as the only copy; it must outlive the cleanup.
     #[test]
@@ -1359,7 +1510,7 @@ azimuth = 20.0
         let dir = &*root;
         std::fs::create_dir(dir.join("Demo.old")).unwrap();
         std::fs::write(dir.join("Demo.old").join("solar.json"), "[]").unwrap();
-        std::fs::write(dir.join("Demo.old").join(BACKUP_MARKER), b"").unwrap();
+        std::fs::write(dir.join("Demo.old").join(BACKUP_MARKER), "Demo").unwrap();
 
         assert_eq!(
             cleanup_partials_older_than(dir, &dir.join("scratch"), Duration::ZERO),
