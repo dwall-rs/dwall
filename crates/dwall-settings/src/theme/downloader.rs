@@ -284,17 +284,11 @@ impl ThemeDownloader {
             return Err(e);
         }
 
-        // Markers are internal to the download: the installed theme must not carry one.
-        // The staging marker is removed after verification and before the swap, so a
-        // failure here stops the download while the installed theme is still intact.
-        if let Err(error) = remove_marker_entry(&staging_dir.join(STAGING_MARKER)).await {
-            cleanup_dir(&staging_dir).await;
-            return Err(DwallSettingsError::Other(format!(
-                "could not remove the staging marker from {}: {error}",
-                staging_dir.display()
-            )));
-        }
-
+        // The staging marker stays until the swap: it names the full download id and is
+        // the daemon filter's proof that `<id>.staging` is not an installed theme, so it
+        // must cover the whole swap (including parking an unowned backup) and is removed
+        // by the swap after the installation rename.
+        //
         // Swap: keep the previous installation until the replacement is in place.
         // Deleting it first meant a failed rename left the user with no theme at all;
         // the staging directory the rename would have moved is cleaned up by the
@@ -618,7 +612,10 @@ fn cleanup_for_roots(themes_roots: &[&Path], scratch_directory: &Path, max_age: 
     // scan runs, so no file that is inside a configured themes root is ever collected.
     let orphaned_directory = scratch_directory.join("orphaned");
     let cache_scans_safe = !themes_roots.iter().any(|root| {
-        path_contains(scratch_directory, root) || path_contains(root, scratch_directory)
+        path_contains(scratch_directory, root)
+            || path_contains(root, scratch_directory)
+            || path_contains(&orphaned_directory, root)
+            || path_contains(root, &orphaned_directory)
     });
 
     if cache_scans_safe {
@@ -845,12 +842,42 @@ async fn park_unowned_directory(
                 Ok(()) => {
                     let _ = fs::remove_dir_all(&destination).await;
                 }
-                Err(restore) => warn!(
-                    from = %destination.display(),
-                    to = %directory.display(),
-                    error = %restore,
-                    "Failed to put a parked directory back after a failed source removal"
-                ),
+                Err(restore) => {
+                    // The restore is incomplete: keep the complete parked copy somewhere no
+                    // age-based cleanup scans, and name it in the error so the user can
+                    // recover by hand.
+                    let recovery_directory = scratch_directory.join("recovery");
+                    let _ = create_dir_if_missing(&recovery_directory).await;
+                    let name = destination
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("theme")
+                        .to_string();
+                    let mut recovery_path = recovery_directory.join(&name);
+                    let mut attempt = 0u32;
+                    while recovery_path.exists() {
+                        attempt += 1;
+                        recovery_path = recovery_directory.join(format!("{name}-{attempt}"));
+                    }
+                    let preserved = if fs::rename(&destination, &recovery_path).await.is_ok() {
+                        recovery_path
+                    } else {
+                        destination.clone()
+                    };
+
+                    warn!(
+                        from = %directory.display(),
+                        parked = %preserved.display(),
+                        error = %restore,
+                        "Failed to put a parked directory back after a failed source removal; the complete copy is kept"
+                    );
+
+                    return Err(std::io::Error::other(format!(
+                        "{}: {restore}; the complete copy is kept at {}",
+                        error,
+                        preserved.display()
+                    )));
+                }
             }
         }
 
@@ -874,18 +901,31 @@ async fn park_unowned_directory(
 fn copy_tree_over(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
 
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
+    let mut first_error: Option<std::io::Error> = None;
+    let entries = std::fs::read_dir(from)?;
+
+    for entry in entries.flatten() {
         let path = entry.path();
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_tree_over(&path, &target)?;
+        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        let result = if is_dir {
+            copy_tree_over(&path, &target)
         } else {
-            std::fs::copy(&path, &target)?;
+            std::fs::copy(&path, &target).map(|_| ())
+        };
+        // Keep restoring the rest: one entry that cannot be written must not leave every
+        // later deleted file unrestored. The first error is reported afterwards.
+        if let Err(error) = result
+            && first_error.is_none()
+        {
+            first_error = Some(error);
         }
     }
 
-    Ok(())
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// When a parked copy was made, from the timestamp in its name.
@@ -1660,6 +1700,39 @@ azimuth = 20.0
 
         assert!(missing_root.join("Demo.staging").is_dir());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// One entry that cannot be overwritten must not stop the rest of a restore.
+    #[test]
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn copy_tree_over_continues_past_an_unwritable_target() {
+        let root = scratch_themes_directory("copy_over_partial");
+        let source = root.join("source");
+        let parked = root.join("parked");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&parked).unwrap();
+        fs::write(parked.join("a.txt"), b"a").unwrap();
+        fs::write(parked.join("b.txt"), b"b").unwrap();
+        let blocked = source.join("a.txt");
+        fs::write(&blocked, b"old").unwrap();
+        let mut permissions = fs::metadata(&blocked).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&blocked, permissions).unwrap();
+
+        let error = copy_tree_over(&parked, &source)
+            .expect_err("the read-only target cannot be overwritten");
+
+        assert!(error.kind() != std::io::ErrorKind::NotFound);
+        assert_eq!(
+            fs::read(source.join("b.txt")).unwrap(),
+            b"b",
+            "the other entries are restored even though one failed"
+        );
+
+        let mut permissions = fs::metadata(&blocked).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(&blocked, permissions).unwrap();
         let _ = fs::remove_dir_all(&root);
     }
 
