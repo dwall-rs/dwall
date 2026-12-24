@@ -220,10 +220,15 @@ impl ThemeDownloader {
         // directory this module cannot prove it created (an older layout, a hand-placed
         // theme named like one) is parked in the cache rather than deleted or allowed to
         // block the download.
-        clear_previous_staging(themes_directory, &scratch_directory, &staging_dir).await?;
-        create_staging_directory(themes_directory, &staging_dir).await?;
+        let parked_staging =
+            clear_previous_staging(themes_directory, &scratch_directory, &staging_dir).await?;
+        if let Err(error) = create_staging_directory(themes_directory, &staging_dir).await {
+            restore_parked_if_needed(&parked_staging, &staging_dir).await;
+            return Err(error);
+        }
         if !mark_artifact(&staging_dir, STAGING_MARKER, theme_id).await {
             cleanup_dir(&staging_dir).await;
+            restore_parked_if_needed(&parked_staging, &staging_dir).await;
             return Err(DwallSettingsError::Other(format!(
                 "could not mark the staging directory {}; the download was stopped so it cannot be confused with an installed theme",
                 staging_dir.display()
@@ -243,11 +248,13 @@ impl ThemeDownloader {
 
         if let Err(e) = extract_result {
             cleanup_dir(&staging_dir).await;
+            restore_parked_if_needed(&parked_staging, &staging_dir).await;
             return Err(e);
         }
 
         if cancel_flag.load(Ordering::Relaxed) {
             cleanup_dir(&staging_dir).await;
+            restore_parked_if_needed(&parked_staging, &staging_dir).await;
             return Err(DwallSettingsError::Cancelled);
         }
 
@@ -257,6 +264,7 @@ impl ThemeDownloader {
         // ownership of a suffixed id (`Demo.staging` carrying a marker that names `Demo`).
         if !mark_artifact(&staging_dir, STAGING_MARKER, theme_id).await {
             cleanup_dir(&staging_dir).await;
+            restore_parked_if_needed(&parked_staging, &staging_dir).await;
             return Err(DwallSettingsError::Other(format!(
                 "could not mark the staging directory {}; the download was stopped so it cannot be confused with an installed theme",
                 staging_dir.display()
@@ -264,6 +272,7 @@ impl ThemeDownloader {
         }
         if let Err(error) = remove_marker_entry(&staging_dir.join(BACKUP_MARKER)).await {
             cleanup_dir(&staging_dir).await;
+            restore_parked_if_needed(&parked_staging, &staging_dir).await;
             return Err(DwallSettingsError::Other(format!(
                 "could not remove an archive-supplied backup marker from {}: {error}",
                 staging_dir.display()
@@ -280,11 +289,18 @@ impl ThemeDownloader {
         // wraps in `spawn_blocking` for the same call.
         let verify_dir = staging_dir.clone();
         let staged_config = config.clone();
-        let verified = tauri::async_runtime::spawn_blocking(move || {
+        let verified = match tauri::async_runtime::spawn_blocking(move || {
             verify_staged_theme(&verify_dir, &staged_config)
         })
         .await
-        .map_err(|e| DwallSettingsError::Other(e.to_string()))?;
+        {
+            Ok(result) => result,
+            Err(e) => {
+                cleanup_dir(&staging_dir).await;
+                restore_parked_if_needed(&parked_staging, &staging_dir).await;
+                return Err(DwallSettingsError::Other(e.to_string()));
+            }
+        };
 
         if let Err(e) = verified {
             error!(
@@ -294,6 +310,7 @@ impl ThemeDownloader {
                 "Downloaded archive is not a theme the daemon can apply, keeping the installed theme"
             );
             cleanup_dir(&staging_dir).await;
+            restore_parked_if_needed(&parked_staging, &staging_dir).await;
             return Err(e);
         }
 
@@ -308,6 +325,7 @@ impl ThemeDownloader {
         // guard, so there was nothing left to recover from.
         if let Err(e) = swap_staged_theme(&staging_dir, &theme_dir, &scratch_directory).await {
             cleanup_dir(&staging_dir).await;
+            restore_parked_if_needed(&parked_staging, &staging_dir).await;
             error!(
                 theme_dir = %theme_dir.display(),
                 error = %e,
@@ -835,20 +853,57 @@ async fn clear_previous_staging(
     themes_directory: &Path,
     scratch_directory: &Path,
     staging_dir: &Path,
-) -> DwallSettingsResult<()> {
+) -> DwallSettingsResult<Option<PathBuf>> {
     if !staging_dir.exists() {
-        return Ok(());
+        return Ok(None);
     }
 
     if !is_collectable_artifact(themes_directory, staging_dir) {
         // An older layout wrote an empty marker or none at all, and a hand-placed theme
-        // may simply be called like this. Keep the bytes, clear the path.
-        park_unowned_directory(staging_dir, scratch_directory).await?;
-        return Ok(());
+        // may simply be called like this. Keep the bytes, clear the path; the caller puts
+        // the parked copy back if the update fails before installation.
+        return Ok(Some(
+            park_unowned_directory(staging_dir, scratch_directory).await?,
+        ));
     }
 
     fs::remove_dir_all(staging_dir).await?;
-    Ok(())
+    Ok(None)
+}
+
+/// Puts a parked directory back at its original path after a failed update.
+///
+/// Called on every error path after parking and before installation: the user's theme
+/// must not leave the themes root for an update that never happened. A path that now
+/// exists again (something else was created there) is left alone. Best effort: a failure
+/// is logged with both paths.
+async fn restore_parked_if_needed(parked: &Option<PathBuf>, original: &Path) {
+    let Some(parked) = parked else {
+        return;
+    };
+    if original.exists() || !parked.exists() {
+        return;
+    }
+
+    let restored = match fs::rename(parked, original).await {
+        Ok(()) => Ok(()),
+        Err(_) => match copy_tree_over(parked, original) {
+            Ok(()) => {
+                let _ = fs::remove_dir_all(parked).await;
+                Ok(())
+            }
+            Err(error) => Err(error),
+        },
+    };
+
+    if let Err(error) = restored {
+        warn!(
+            parked = %parked.display(),
+            original = %original.display(),
+            error = %error,
+            "Failed to put a parked directory back after a failed download"
+        );
+    }
 }
 
 /// Moves a directory this module cannot prove it owns out of the themes root.
@@ -874,6 +929,9 @@ async fn park_unowned_directory(
     let destination_root = scratch_directory.join("orphaned");
     let recovery_directory = scratch_directory.join("recovery");
     create_dir_if_missing(&recovery_directory).await?;
+    // Both cache directories exist before the source is touched, so a failure to create
+    // the destination can never strand the only copy after the source was removed.
+    create_dir_if_missing(&destination_root).await?;
 
     let mut stamp = now_nanos();
     let mut protected = recovery_directory.join(format!("{stem}-{stamp}"));
@@ -891,7 +949,6 @@ async fn park_unowned_directory(
 
     match fs::remove_dir_all(directory).await {
         Ok(()) => {
-            create_dir_if_missing(&destination_root).await?;
             let stamp = now_nanos();
             let mut destination = destination_root.join(format!("{stem}-{stamp}"));
             while destination.exists() {
@@ -1102,13 +1159,15 @@ async fn swap_staged_theme(
 
     let backup_dir = backup_directory(theme_dir);
     let mut had_previous = theme_dir.exists();
+    // Set when an unowned `<id>.old` was parked: put it back if this swap fails.
+    let mut parked_backup: Option<PathBuf> = None;
 
     if backup_dir.exists() {
         // `<id>.old` may be an installed theme with that name; only a backup marked with
         // this very theme id may be touched. Anything else is parked in the cache, so the
         // update can proceed without deleting the user's directory.
         if !has_artifact_marker(&backup_dir, BACKUP_MARKER, theme_id) {
-            park_unowned_directory(&backup_dir, scratch_directory).await?;
+            parked_backup = Some(park_unowned_directory(&backup_dir, scratch_directory).await?);
         } else {
             // An earlier swap was interrupted after parking the old theme: the backup is
             // the only copy left, so put it back before taking a fresh one.
@@ -1134,6 +1193,7 @@ async fn swap_staged_theme(
     let previous_marker = match fs::symlink_metadata(&marker_path).await {
         Ok(metadata) if metadata.is_file() => {
             if metadata.len() > MAX_BACKUP_MARKER_BYTES {
+                restore_parked_if_needed(&parked_backup, &backup_dir).await;
                 return Err(std::io::Error::other(format!(
                     "{} is larger than the {} bytes this swap preserves; move or shrink it before updating the theme",
                     marker_path.display(),
@@ -1146,6 +1206,7 @@ async fn swap_staged_theme(
                 .take(MAX_BACKUP_MARKER_BYTES + 1)
                 .read_to_end(&mut bytes)?;
             if bytes.len() as u64 > MAX_BACKUP_MARKER_BYTES {
+                restore_parked_if_needed(&parked_backup, &backup_dir).await;
                 return Err(std::io::Error::other(format!(
                     "{} grew past the {} bytes this swap preserves; move or shrink it before updating the theme",
                     marker_path.display(),
@@ -1155,13 +1216,17 @@ async fn swap_staged_theme(
             Some(bytes)
         }
         Ok(_) => {
+            restore_parked_if_needed(&parked_backup, &backup_dir).await;
             return Err(std::io::Error::other(format!(
                 "{} is not a regular file; the swap was stopped without changing it",
                 marker_path.display()
             )));
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
+        Err(error) => {
+            restore_parked_if_needed(&parked_backup, &backup_dir).await;
+            return Err(error);
+        }
     };
 
     if had_previous {
@@ -1171,6 +1236,7 @@ async fn swap_staged_theme(
         // preserved while the swap runs, but it is put back when the swap aborts.
         if !mark_artifact(theme_dir, BACKUP_MARKER, theme_id).await {
             restore_marker(theme_dir, BACKUP_MARKER, previous_marker.as_deref()).await;
+            restore_parked_if_needed(&parked_backup, &backup_dir).await;
             return Err(std::io::Error::other(format!(
                 "could not mark {} as the backup of this swap",
                 theme_dir.display()
@@ -1179,6 +1245,7 @@ async fn swap_staged_theme(
 
         if let Err(error) = fs::rename(theme_dir, &backup_dir).await {
             restore_marker(theme_dir, BACKUP_MARKER, previous_marker.as_deref()).await;
+            restore_parked_if_needed(&parked_backup, &backup_dir).await;
             return Err(error);
         }
     }
@@ -1196,6 +1263,7 @@ async fn swap_staged_theme(
                 ),
             }
         }
+        restore_parked_if_needed(&parked_backup, &backup_dir).await;
         return Err(error);
     }
 
@@ -1866,6 +1934,59 @@ azimuth = 20.0
             "the recovery directory is not an age-scanned cache directory"
         );
         assert!(recovery.join("Demo.staging-1").join("solar.json").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A parked directory is put back after a failed update, and an occupied original path
+    /// is left alone.
+    #[test]
+    fn a_parked_directory_is_restored_after_a_failed_update() {
+        let root = scratch_themes_directory("parked_restore");
+        let original = root.join("Summer.staging");
+        let parked = root.join("parked");
+        std::fs::create_dir_all(&parked).unwrap();
+        std::fs::write(parked.join("solar.json"), "[]").unwrap();
+
+        runtime().block_on(restore_parked_if_needed(&Some(parked.clone()), &original));
+        assert!(original.join("solar.json").is_file());
+        assert!(!parked.exists());
+
+        // The original path is occupied again: the parked copy is left where it is.
+        std::fs::create_dir_all(&parked).unwrap();
+        runtime().block_on(restore_parked_if_needed(&Some(parked.clone()), &original));
+        assert!(original.join("solar.json").is_file());
+        assert!(parked.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A failed swap must not lose the user's unowned `<id>.old` directory it parked.
+    #[test]
+    fn a_failed_swap_puts_a_parked_backup_directory_back() {
+        let root = scratch_themes_directory("swap_parked_restore");
+        let theme_dir = root.join("Demo");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(theme_dir.join("old.jpg"), b"old").unwrap();
+        let user_old = root.join("Demo.old");
+        fs::create_dir_all(&user_old).unwrap();
+        fs::write(user_old.join("solar.json"), "[]").unwrap();
+        // No staging directory: the swap fails after parking Demo.old and renaming Demo.
+
+        let error = runtime()
+            .block_on(swap_staged_theme(
+                &root.join("Demo.staging"),
+                &theme_dir,
+                &root.join("scratch"),
+            ))
+            .expect_err("the staging directory does not exist");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert!(theme_dir.join("old.jpg").is_file(), "the theme is restored");
+        assert!(
+            user_old.join("solar.json").is_file(),
+            "the user's Demo.old is back in the themes root"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
