@@ -107,10 +107,12 @@ pub struct ThemeDownloader {
     http_client: HttpClient,
     /// Serialises downloads across ids.
     ///
-    /// The tracker only blocks a second download of the same id, but one theme's staging
+    /// The tracker blocks a second download of the same id, but one theme's staging
     /// directory (`<id>.staging`) is another theme's final directory when that theme's id
     /// ends in `.staging`. Running two downloads at once would let one install or delete
-    /// the other's directory, so the whole download/extract/swap sequence is serialised.
+    /// the other's directory, so the whole download/extract/swap sequence is serialised;
+    /// the task is registered before this lock is awaited so duplicates still fail fast
+    /// and a queued download can still be cancelled.
     download_lock: tokio::sync::Mutex<()>,
 }
 
@@ -133,12 +135,22 @@ impl ThemeDownloader {
         theme_id: &str,
         progress_emitter: Option<&ProgressEmitter<'_, R>>,
     ) -> DwallSettingsResult<PathBuf> {
-        let _download = self.download_lock.lock().await;
+        // Register first: a second call for the same id fails fast, and a call queued behind
+        // the download lock can still be cancelled (cancel_task only knows registered ids).
         let cancel_flag = self.task_tracker.add_task(theme_id)?;
         let _task_guard = DownloadTaskGuard {
             tracker: &self.task_tracker,
             theme_id,
         };
+
+        // Wait for the download in progress, if any, to finish.
+        let _download = self.download_lock.lock().await;
+
+        // A cancel that arrived while queued must stop before anything is written: the
+        // partial is opened (and truncated on a non-resume try) only after this point.
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err(DwallSettingsError::Cancelled);
+        }
 
         let github_url = ThemeDownloadUrlBuilder::build(theme_id);
         let asset_url = MirrorUrlResolver::resolve(config.network(), &github_url).await;
@@ -736,10 +748,10 @@ async fn stage_archive(
 /// Creates the staging directory exclusively.
 ///
 /// The path is `<id>.staging`, which can also be the final directory of a theme whose id
-/// ends in `.staging`: a concurrent download of that theme (the lock only serialises
-/// equal ids), or a user directory, may have appeared since the ownership check. Adopting
-/// an existing directory would mark it as this download's and then delete it on failure,
-/// so an existing path aborts this attempt without touching it.
+/// ends in `.staging`. Downloads are serialised, but the directory may still have appeared
+/// since the ownership check — a user directory, or a leftover from an interrupted attempt.
+/// Adopting an existing directory would mark it as this download's and then delete it on
+/// failure, so an existing path aborts this attempt without touching it.
 async fn create_staging_directory(
     themes_directory: &Path,
     staging_dir: &Path,
@@ -1014,7 +1026,18 @@ async fn swap_staged_theme(
                 )));
             }
 
-            Some(fs::read(&marker_path).await?)
+            let mut bytes = Vec::new();
+            std::fs::File::open(&marker_path)?
+                .take(MAX_BACKUP_MARKER_BYTES + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > MAX_BACKUP_MARKER_BYTES {
+                return Err(std::io::Error::other(format!(
+                    "{} grew past the {} bytes this swap preserves; move or shrink it before updating the theme",
+                    marker_path.display(),
+                    MAX_BACKUP_MARKER_BYTES
+                )));
+            }
+            Some(bytes)
         }
         Ok(_) => {
             return Err(std::io::Error::other(format!(
