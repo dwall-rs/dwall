@@ -243,9 +243,9 @@ impl ThemeDownloader {
             )));
         }
 
-        // Restores a parked `<id>.staging` if this call returns or is dropped before the
-        // new theme is installed. Declared before the scratch guard so a drop cleans the
-        // staging directory first and restores the user's copy afterwards.
+        // Restores a parked `<id>.staging` on every error return before the new theme is
+        // installed: each post-arm error branch calls `restore()` after disarming the
+        // scratch guard. It has no Drop behaviour (see ParkedRestoreGuard).
         let mut parked_staging = ParkedRestoreGuard::new(staging_dir.clone());
 
         // Cleans these up if this future is dropped before the download finishes; the
@@ -294,15 +294,20 @@ impl ThemeDownloader {
         // directory this module cannot prove it created (an older layout, a hand-placed
         // theme named like one) is parked in the cache rather than deleted or allowed to
         // block the download.
-        if let Some(parked) = clear_previous_staging(
+        match clear_previous_staging(
             themes_directory,
             &scratch_directory,
             &staging_dir,
             Some(&mut parked_staging),
         )
-        .await?
+        .await
         {
-            parked_staging.set(parked);
+            Ok(Some(parked)) => parked_staging.set(parked),
+            Ok(None) => {}
+            Err(error) => {
+                parked_staging.restore().await;
+                return Err(error);
+            }
         }
         if let Err(error) = create_staging_directory(themes_directory, &staging_dir).await {
             parked_staging.restore().await;
@@ -1249,7 +1254,7 @@ async fn swap_staged_theme(
 
     let backup_dir = backup_directory(theme_dir);
     let mut had_previous = theme_dir.is_dir();
-    // Restores an unowned `<id>.old` parked for this swap if it fails or is dropped.
+    // Restores an unowned `<id>.old` parked for this swap if it fails.
     let mut parked_guard = ParkedRestoreGuard::new(backup_dir.clone());
 
     if backup_dir.is_dir() {
@@ -1298,9 +1303,16 @@ async fn swap_staged_theme(
             }
 
             let mut bytes = Vec::new();
-            std::fs::File::open(&marker_path)?
-                .take(MAX_BACKUP_MARKER_BYTES + 1)
-                .read_to_end(&mut bytes)?;
+            let read_result = match std::fs::File::open(&marker_path) {
+                Ok(file) => {
+                    std::io::Read::take(file, MAX_BACKUP_MARKER_BYTES + 1).read_to_end(&mut bytes)
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = read_result {
+                parked_guard.restore().await;
+                return Err(error);
+            }
             if bytes.len() as u64 > MAX_BACKUP_MARKER_BYTES {
                 parked_guard.restore().await;
                 return Err(std::io::Error::other(format!(
@@ -2084,10 +2096,10 @@ azimuth = 20.0
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// Parking hands the protected copy to the guard before removing the source, so a
-    /// drop while parking is still running restores the user's theme.
+    /// Parking hands the protected copy to the guard before removing the source, so an
+    /// explicit restore after parking puts the user's theme back.
     #[test]
-    fn a_guard_armed_by_parking_restores_the_theme_when_dropped() {
+    fn a_guard_armed_by_parking_restores_the_theme_when_restored() {
         let root = scratch_themes_directory("parking_guard");
         let scratch_root = scratch_themes_directory("parking_guard_scratch");
         let scratch = &*scratch_root;
@@ -2112,9 +2124,9 @@ azimuth = 20.0
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// Dropping the guard puts the parked directory back after a failed update; when the
-    /// original path is occupied the complete copy is kept in `recovery` instead of the
-    /// age-scanned orphan directory.
+    /// Restoring puts the parked directory back after a failed update; when the original
+    /// path is occupied the complete copy is kept where it already is in `recovery`, not
+    /// in the age-scanned orphan directory.
     #[test]
     fn a_parked_directory_is_restored_after_a_failed_update() {
         let root = scratch_themes_directory("parked_restore");
