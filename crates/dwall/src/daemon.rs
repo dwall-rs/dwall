@@ -930,7 +930,8 @@ impl DaemonApplication {
 
         // Only the downloads live under `themes_directory`. A custom theme's directory
         // name is its id, so it may legitimately end in `.old` or `.staging`; the
-        // artifact filter below therefore applies to the first root alone.
+        // artifact filter below therefore applies only to the download root — including
+        // a customized root that names the same directory.
         for (index, directory) in [
             config.themes_directory(),
             config.customized_themes_directory(),

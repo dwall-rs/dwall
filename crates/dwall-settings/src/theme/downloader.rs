@@ -35,12 +35,14 @@ impl Drop for DownloadTaskGuard<'_> {
 /// Removes the scratch paths of a download whose future is dropped before it
 /// finishes.
 ///
-/// Cancelling an invoke, or closing the window, drops the download future, and the
-/// cleanup on the error path never runs: the staging directory, the intermediate
-/// archive and the partial download stayed behind until the next download of the
-/// same theme happened to overwrite them. The guard is disarmed on the one path that
-/// deliberately keeps a file — a failed transfer keeps a non-empty partial so the
-/// next attempt can resume it.
+/// Tauri spawns async commands detached, so cancelling an invoke does not drop this
+/// future — cancellation is the flag — but a future can still be dropped on a panic
+/// unwind or by any other caller. Without this guard the staging directory, the
+/// intermediate archive and the partial download would stay behind until the next
+/// download of the same theme happened to overwrite them. It is armed once the
+/// exclusive staging create succeeded and disarmed on every error path after that,
+/// where the explicit cleanup has already run (a failed transfer keeps a non-empty
+/// partial so the next attempt can resume it).
 struct ScratchGuard {
     staging_dir: PathBuf,
     zip_path: PathBuf,
@@ -114,6 +116,7 @@ struct ParkedRestoreGuard {
     parked: Option<PathBuf>,
     original: PathBuf,
     scratch_directory: PathBuf,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl ParkedRestoreGuard {
@@ -122,11 +125,22 @@ impl ParkedRestoreGuard {
             parked: None,
             original,
             scratch_directory,
+            cancel: None,
         }
+    }
+
+    /// Also stop an extraction worker on drop before restoring the original path.
+    fn with_cancel(mut self, cancel: Arc<AtomicBool>) -> Self {
+        self.cancel = Some(cancel);
+        self
     }
 
     fn set(&mut self, parked: PathBuf) {
         self.parked = Some(parked);
+    }
+
+    fn parked(&self) -> Option<&PathBuf> {
+        self.parked.as_ref()
     }
 
     /// The new theme is installed: the parked copy now belongs to the orphan cleanup.
@@ -144,6 +158,19 @@ impl Drop for ParkedRestoreGuard {
             return;
         }
 
+        if let Some(cancel) = &self.cancel {
+            cancel.store(true, Ordering::Relaxed);
+            // The extraction worker runs on its own thread; give it a chance to observe the
+            // flag and stop writing before the user's directory is put back at this path.
+            for _ in 0..100 {
+                if !self.original.exists() {
+                    break;
+                }
+                let _ = std::fs::remove_dir_all(&self.original);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
         if !self.original.exists() {
             if std::fs::rename(&parked, &self.original).is_ok() {
                 return;
@@ -154,31 +181,11 @@ impl Drop for ParkedRestoreGuard {
             }
         }
 
-        // The original path is occupied or the restore failed: keep the complete copy
-        // where no cleanup ages it.
-        let recovery = self.scratch_directory.join("recovery");
-        if std::fs::create_dir_all(&recovery).is_ok()
-            && let Some(name) = parked.file_name()
-        {
-            let mut target = recovery.join(name);
-            let mut attempt = 0u32;
-            while target.exists() {
-                attempt += 1;
-                target = recovery.join(format!("{}-{attempt}", name.to_string_lossy()));
-            }
-            if std::fs::rename(&parked, &target).is_ok() {
-                return;
-            }
-            if copy_tree_over(&parked, &target).is_ok() {
-                let _ = std::fs::remove_dir_all(&parked);
-                return;
-            }
-        }
-
         warn!(
             parked = %parked.display(),
             original = %self.original.display(),
-            "Failed to restore a parked theme after a failed download; it stays in the orphan directory"
+            recovery = %self.scratch_directory.join("recovery").display(),
+            "Failed to restore a parked theme; the complete copy stays in the protected recovery directory"
         );
     }
 }
@@ -262,7 +269,8 @@ impl ThemeDownloader {
         // new theme is installed. Declared before the scratch guard so a drop cleans the
         // staging directory first and restores the user's copy afterwards.
         let mut parked_staging =
-            ParkedRestoreGuard::new(staging_dir.clone(), scratch_directory.clone());
+            ParkedRestoreGuard::new(staging_dir.clone(), scratch_directory.clone())
+                .with_cancel(Arc::clone(&cancel_flag));
 
         // Cleans these up if this future is dropped before the download finishes; the
         // one path that keeps a file disarms it below. It starts disarmed: the staging
@@ -319,6 +327,8 @@ impl ThemeDownloader {
             parked_staging.set(parked);
         }
         create_staging_directory(themes_directory, &staging_dir).await?;
+        // The directory is this download's the moment the exclusive create succeeded.
+        scratch.arm();
         if !mark_artifact(&staging_dir, STAGING_MARKER, theme_id).await {
             cleanup_dir(&staging_dir).await;
             return Err(DwallSettingsError::Other(format!(
@@ -326,9 +336,6 @@ impl ThemeDownloader {
                 staging_dir.display()
             )));
         }
-
-        // From here the directory is this download's: a dropped future may clean it.
-        scratch.arm();
 
         let extract_result = stage_archive(
             &temp_path,
@@ -426,7 +433,17 @@ impl ThemeDownloader {
             return Err(e.into());
         }
 
-        // The new theme is installed: the parked copy now belongs to the orphan cleanup.
+        // The new theme is installed: only now does the displaced theme move from the
+        // protected recovery directory into the age-scanned orphan directory.
+        if let Some(parked) = parked_staging.parked().cloned()
+            && let Err(error) = finalize_parked_directory(&parked, &scratch_directory).await
+        {
+            warn!(
+                parked = %parked.display(),
+                error = %error,
+                "Failed to move a parked theme into the orphan directory; it stays protected in recovery"
+            );
+        }
         parked_staging.disarm();
         Ok(theme_dir)
     }
@@ -989,9 +1006,9 @@ async fn clear_previous_staging(
 /// age-based cleanup scans that directory — and only then is the source removed. If the
 /// future is dropped or the process dies during that removal, the complete copy stays
 /// protected in recovery rather than in the orphan directory, whose entries expire after
-/// seven days. On success the copy is renamed into `<scratch>/orphaned` with the parking
-/// time encoded in its name; if removing the source fails, the copy is put back over the
-/// source without deleting anything else.
+/// seven days. The copy stays in `recovery` until the caller finalizes it into
+/// `<scratch>/orphaned` after the install commits; if removing the source fails, the copy
+/// is put back over the source without deleting anything else.
 async fn park_unowned_directory(
     directory: &Path,
     scratch_directory: &Path,
@@ -1003,12 +1020,8 @@ async fn park_unowned_directory(
         .unwrap_or("theme");
     let stem = truncate_component(stem, 200);
 
-    let destination_root = scratch_directory.join("orphaned");
     let recovery_directory = scratch_directory.join("recovery");
     create_dir_if_missing(&recovery_directory).await?;
-    // Both cache directories exist before the source is touched, so a failure to create
-    // the destination can never strand the only copy after the source was removed.
-    create_dir_if_missing(&destination_root).await?;
 
     let mut stamp = now_nanos();
     let mut protected = recovery_directory.join(format!("{stem}-{stamp}"));
@@ -1033,40 +1046,16 @@ async fn park_unowned_directory(
 
     match fs::remove_dir_all(directory).await {
         Ok(()) => {
-            let mut stamp = now_nanos();
-            let mut destination = destination_root.join(format!("{stem}-{stamp}"));
-            while destination.exists() {
-                stamp = stamp.wrapping_add(1);
-                destination = destination_root.join(format!("{stem}-{stamp}"));
-            }
-
-            match fs::rename(&protected, &destination).await {
-                Ok(()) => {
-                    if let Some(active) = guard.as_mut() {
-                        active.set(destination.clone());
-                    }
-                    warn!(
-                        from = %directory.display(),
-                        to = %destination.display(),
-                        "Moved a directory this app could not prove it owns out of the themes root"
-                    );
-                    Ok(destination)
-                }
-                Err(error) => {
-                    // The complete copy stays in recovery (not scanned by the cleanup);
-                    // say where it is so the user can recover it by hand.
-                    warn!(
-                        from = %directory.display(),
-                        parked = %protected.display(),
-                        error = %error,
-                        "The directory was removed from the themes root but its parked copy could not be named"
-                    );
-                    Err(std::io::Error::other(format!(
-                        "the directory was removed from the themes root; the complete copy is kept at {}: {error}",
-                        protected.display()
-                    )))
-                }
-            }
+            // The complete copy stays in `<scratch>/recovery` — not age-scanned — until the
+            // update commits; `finalize_parked_directory` moves it to the orphan directory
+            // only on success. A crash or a dropped future in between therefore leaves the
+            // only copy protected instead of in the seven-day orphan store.
+            warn!(
+                from = %directory.display(),
+                parked = %protected.display(),
+                "Moved a directory this app could not prove it owns out of the themes root"
+            );
+            Ok(protected)
         }
         Err(error) => {
             // The source may be partially gone: put the complete protected copy back over
@@ -1094,6 +1083,27 @@ async fn park_unowned_directory(
             }
         }
     }
+}
+
+/// Moves a parked copy from the protected recovery directory into the age-scanned orphan
+/// directory, once the update that displaced it has committed.
+async fn finalize_parked_directory(
+    parked: &Path,
+    scratch_directory: &Path,
+) -> std::io::Result<PathBuf> {
+    let orphaned = scratch_directory.join("orphaned");
+    create_dir_if_missing(&orphaned).await?;
+
+    let Some(name) = parked.file_name() else {
+        return Ok(parked.to_path_buf());
+    };
+    let mut destination = orphaned.join(name);
+    if destination.exists() {
+        destination = orphaned.join(format!("{}-{}", name.to_string_lossy(), now_nanos()));
+    }
+
+    fs::rename(parked, &destination).await?;
+    Ok(destination)
 }
 
 /// Current wall-clock time in nanoseconds since the Unix epoch, for parking names.
@@ -1374,7 +1384,17 @@ async fn swap_staged_theme(
         );
     }
 
-    // The new theme is installed: any parked `<id>.old` now belongs to the orphan cleanup.
+    // The new theme is installed: only now does a displaced `<id>.old` move from the
+    // protected recovery directory into the age-scanned orphan directory.
+    if let Some(parked) = parked_guard.parked().cloned()
+        && let Err(error) = finalize_parked_directory(&parked, scratch_directory).await
+    {
+        warn!(
+            parked = %parked.display(),
+            error = %error,
+            "Failed to move a parked theme into the orphan directory; it stays protected in recovery"
+        );
+    }
     parked_guard.disarm();
     Ok(())
 }
@@ -2108,7 +2128,8 @@ azimuth = 20.0
         assert!(original.join("solar.json").is_file());
         assert!(!parked.exists());
 
-        // The original path is occupied again: the parked copy moves to recovery.
+        // The original path is occupied again: the parked copy is left where it already
+        // is (the protected recovery directory).
         std::fs::create_dir_all(&parked).unwrap();
         std::fs::write(parked.join("solar.json"), "[]").unwrap();
         {
@@ -2116,8 +2137,10 @@ azimuth = 20.0
             guard.set(parked.clone());
         }
         assert!(original.join("solar.json").is_file());
-        assert!(!parked.exists());
-        assert!(root.join("scratch").join("recovery").exists());
+        assert!(
+            parked.join("solar.json").is_file(),
+            "the complete copy stays protected in recovery"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2223,26 +2246,29 @@ azimuth = 20.0
         remove_parked(&root.join("scratch"), "Installed.staging-");
         write_layered_theme(&staging);
 
-        runtime()
+        let parked = runtime()
             .block_on(clear_previous_staging(
                 &root,
                 &root.join("scratch"),
                 &staging,
                 None,
             ))
-            .expect("the directory is parked, not refused");
+            .expect("the directory is parked, not refused")
+            .expect("a parked path");
 
         assert!(
             !staging.exists(),
             "the themes root is cleared for the download"
         );
-        let parked = parked_entries(&root.join("scratch"), "Installed.staging-");
-        assert_eq!(parked.len(), 1, "{parked:?}");
         assert!(
-            parked[0].join("solar.json").is_file(),
+            parked.starts_with(root.join("scratch").join("recovery")),
+            "the parked copy is held in the protected recovery directory: {parked:?}"
+        );
+        assert!(
+            parked.join("solar.json").is_file(),
             "the user's copy survives in the cache"
         );
-        remove_parked(&root.join("scratch"), "Installed.staging-");
+        let _ = fs::remove_dir_all(&parked);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2257,19 +2283,19 @@ azimuth = 20.0
         write_layered_theme(&staging);
         fs::write(staging.join(STAGING_MARKER), b"").unwrap();
 
-        runtime()
+        let parked = runtime()
             .block_on(clear_previous_staging(
                 &root,
                 &root.join("scratch"),
                 &staging,
                 None,
             ))
-            .expect("an old-layout artifact is parked");
+            .expect("an old-layout artifact is parked")
+            .expect("a parked path");
 
         assert!(!staging.exists());
-        let parked = parked_entries(&root.join("scratch"), "OldLayout.staging-");
-        assert_eq!(parked.len(), 1, "{parked:?}");
-        remove_parked(&root.join("scratch"), "OldLayout.staging-");
+        assert!(parked.starts_with(root.join("scratch").join("recovery")));
+        let _ = fs::remove_dir_all(&parked);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2307,19 +2333,19 @@ azimuth = 20.0
         fs::write(staging.join("solar.json"), "[]").unwrap();
         fs::write(staging.join(STAGING_MARKER), "Other").unwrap();
 
-        runtime()
+        let parked = runtime()
             .block_on(clear_previous_staging(
                 &root,
                 &root.join("scratch"),
                 &staging,
                 None,
             ))
-            .expect("a marker for another id is parked, not trusted");
+            .expect("a marker for another id is parked, not trusted")
+            .expect("a parked path");
 
         assert!(!staging.exists());
-        let parked = parked_entries(&root.join("scratch"), "OtherId.staging-");
-        assert_eq!(parked.len(), 1, "{parked:?}");
-        remove_parked(&root.join("scratch"), "OtherId.staging-");
+        assert!(parked.starts_with(root.join("scratch").join("recovery")));
+        let _ = fs::remove_dir_all(&parked);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2677,12 +2703,17 @@ azimuth = 20.0
 
         // A parking timestamp from long ago is collectable; the age comes from the
         // name, not from the source directory's own timestamp.
+        std::fs::create_dir_all(scratch.join("orphaned")).unwrap();
         std::fs::create_dir(scratch.join("orphaned").join("Old.staging-1")).unwrap();
         assert_eq!(
             cleanup_partials_older_than(dir, scratch, STALE_PARTIAL_MAX_AGE),
             1
         );
         assert!(!scratch.join("orphaned").join("Old.staging-1").exists());
+        assert!(
+            parked.join("solar.json").is_file(),
+            "a parked copy still in recovery is not aged"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
