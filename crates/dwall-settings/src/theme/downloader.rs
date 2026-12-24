@@ -2,8 +2,8 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use tauri::Runtime;
@@ -168,19 +168,21 @@ impl ParkedRestoreGuard {
     }
 }
 
+/// Serialises theme downloads and startup cleanup against each other.
+///
+/// The tracker blocks a second download of the same id, but one theme's staging
+/// directory (`<id>.staging`) is another theme's final directory when that theme's id
+/// ends in `.staging`, and startup cleanup deletes stale `<id>.old` backups by pathname.
+/// Holding one process-wide lock across the whole download/extract/swap sequence and
+/// across cleanup means a cleanup cannot judge an old backup and then delete the fresh
+/// one a swap just renamed into that path (or the reverse).
+static DOWNLOAD_LOCK: LazyLock<tokio::sync::Mutex<()>> =
+    LazyLock::new(|| tokio::sync::Mutex::new(()));
+
 /// Orchestrates the theme download use case
 pub struct ThemeDownloader {
     task_tracker: DownloadTaskManager,
     http_client: HttpClient,
-    /// Serialises downloads across ids.
-    ///
-    /// The tracker blocks a second download of the same id, but one theme's staging
-    /// directory (`<id>.staging`) is another theme's final directory when that theme's id
-    /// ends in `.staging`. Running two downloads at once would let one install or delete
-    /// the other's directory, so the whole download/extract/swap sequence is serialised;
-    /// the task is registered before this lock is awaited so duplicates still fail fast
-    /// and a queued download can still be cancelled.
-    download_lock: tokio::sync::Mutex<()>,
 }
 
 impl ThemeDownloader {
@@ -188,7 +190,6 @@ impl ThemeDownloader {
         Self {
             task_tracker: DownloadTaskManager::new(),
             http_client,
-            download_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -211,7 +212,7 @@ impl ThemeDownloader {
         };
 
         // Wait for the download in progress, if any, to finish.
-        let _download = self.download_lock.lock().await;
+        let _download = DOWNLOAD_LOCK.lock().await;
 
         // A cancel that arrived while queued must stop before anything is written: the
         // partial is opened (and truncated on a non-resume try) only after this point.
@@ -698,11 +699,14 @@ fn is_collectable_artifact(themes_directory: &Path, path: &Path) -> bool {
 /// collected. Both configured theme roots are checked so neither can overlap the cache.
 ///
 /// Synchronous on purpose: it walks the directories and is called from a blocking task,
-/// not from the async runtime.
+/// not from the async runtime. It holds the same process-wide lock as a download/swap, so
+/// its age check and removal of a stale backup cannot interleave with a swap that renames
+/// a fresh backup into the same path. Call it from a blocking thread only.
 pub fn cleanup_stale_partials(
     themes_directory: &Path,
     customized_themes_directory: &Path,
 ) -> usize {
+    let _download = DOWNLOAD_LOCK.blocking_lock();
     cleanup_for_roots(
         &[themes_directory, customized_themes_directory],
         &download_scratch_dir(),
@@ -1134,7 +1138,19 @@ fn copy_tree_over(from: &Path, to: &Path) -> std::io::Result<()> {
         };
         let path = entry.path();
         let target = to.join(entry.file_name());
-        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        let file_type = entry.file_type().ok();
+        if file_type.as_ref().is_some_and(|kind| kind.is_symlink()) {
+            // A link is not copied: following it would read content from outside the theme
+            // into the cache and a later restore would recreate it as a regular file.
+            if first_error.is_none() {
+                first_error = Some(std::io::Error::other(format!(
+                    "{} is a symbolic link; the directory was not copied",
+                    path.display()
+                )));
+            }
+            continue;
+        }
+        let is_dir = file_type.is_some_and(|kind| kind.is_dir());
         let result = if is_dir {
             copy_tree_over(&path, &target)
         } else {
@@ -2020,6 +2036,22 @@ azimuth = 20.0
         ));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Startup cleanup runs on a blocking thread and takes the same lock a download uses;
+    /// `blocking_lock` inside spawn_blocking must not panic.
+    #[test]
+    fn startup_cleanup_can_take_the_download_lock_from_a_blocking_thread() {
+        let acquired = runtime().block_on(async {
+            tokio::task::spawn_blocking(|| {
+                let _guard = DOWNLOAD_LOCK.blocking_lock();
+                true
+            })
+            .await
+            .expect("the blocking task runs")
+        });
+
+        assert!(acquired, "cleanup can hold the download lock from spawn_blocking");
     }
 
     /// An existing ancestor is resolved even when the leaf does not exist yet.
