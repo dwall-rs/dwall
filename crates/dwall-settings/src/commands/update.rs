@@ -34,6 +34,19 @@ pub(crate) struct Metadata {
     body: Option<String>,
 }
 
+/// The release-notes page for the host this machine's updates come from.
+///
+/// The About section used to repeat `update_source§'s rule in TypeScript and treated an
+/// empty mirror template as a configured route to GitHub. The rule is answered only
+/// here now, so the changelog link and the installer always name the same host.
+#[tauri::command]
+pub fn update_changelog_url(
+    network: Option<dwall::config::Network>,
+    timezone: Option<String>,
+) -> String {
+    update::changelog_url(update::update_source(timezone.as_deref(), network.as_ref())).to_string()
+}
+
 /// Wraps a URL parse failure, naming what could not be parsed.
 fn invalid_url(what: &str, error: &impl std::fmt::Display) -> DwallSettingsError {
     DwallSettingsError::Other(format!("invalid {what} URL: {error}"))
