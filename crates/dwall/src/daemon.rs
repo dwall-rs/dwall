@@ -402,13 +402,51 @@ struct RandomModeState {
 /// chance.
 const RANDOM_REDRAW_AFTER_FAILURES: u32 = 3;
 
-/// Whether a directory name is a leftover of an interrupted download, not a theme.
+/// Marker files the settings downloader writes into its staging and backup directories.
+const STAGING_MARKER: &str = ".dwall-staging";
+const BACKUP_MARKER: &str = ".dwall-backup";
+
+/// Whether an entry in `themes_directory` is a leftover of an interrupted download.
 ///
-/// The settings app collects these on start-up, but the daemon can run without it, and
-/// `<id>.staging` holds a complete extracted tree: without this check it entered the
-/// random pool under that name and was applied as if it were a theme.
-fn is_download_artifact(name: &str) -> bool {
-    name.ends_with(".staging") || name.ends_with(".old")
+/// A theme id is a directory name, so `Summer.staging` / `Summer.old` can be installed
+/// themes. Only a directory whose marker names its own id is a download artifact; an
+/// unmarked directory stays visible to the daemon like any other installed theme.
+fn is_download_artifact(themes_directory: &std::path::Path, name: &str) -> bool {
+    let (marker, theme_id) = if let Some(theme_id) = name.strip_suffix(".staging") {
+        (STAGING_MARKER, theme_id)
+    } else if let Some(theme_id) = name.strip_suffix(".old") {
+        (BACKUP_MARKER, theme_id)
+    } else {
+        return false;
+    };
+    if theme_id.is_empty() {
+        return false;
+    }
+
+    let marker_path = themes_directory.join(name).join(marker);
+    let Ok(metadata) = std::fs::symlink_metadata(&marker_path) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() > 4096 {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(&marker_path) else {
+        return false;
+    };
+    let mut contents = String::new();
+    use std::io::Read;
+    if Read::take(file, 4097)
+        .read_to_string(&mut contents)
+        .is_err()
+        || contents.len() > 4096
+    {
+        return false;
+    }
+    if contents.trim() != theme_id {
+        return false;
+    }
+
+    marker != BACKUP_MARKER || themes_directory.join(theme_id).is_dir()
 }
 
 /// The candidate pool configured for random mode (`None` = every installed theme).
@@ -921,7 +959,7 @@ impl DaemonApplication {
                 }
 
                 if let Some(name) = entry.file_name().to_str()
-                    && !(is_download_root && is_download_artifact(name))
+                    && !(is_download_root && is_download_artifact(directory, name))
                     && !themes.iter().any(|existing| existing == name)
                 {
                     themes.push(name.to_string());
@@ -1514,8 +1552,22 @@ mod tests {
         let (config, _config_path, dir) =
             random_config("artifacts", WallpaperMode::Random { pool: None });
 
-        for leftover in ["Alpha.staging", "Alpha.old"] {
-            let theme = dir.join("themes").join(leftover);
+        // A marked directory is a real leftover of a download: its marker names its id.
+        let staging = dir.join("themes").join("Beta.staging");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("solar.json"), "[]").unwrap();
+        std::fs::write(staging.join(STAGING_MARKER), "Beta").unwrap();
+        let backup = dir.join("themes").join("Gamma.old");
+        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::write(backup.join("solar.json"), "[]").unwrap();
+        std::fs::write(backup.join(BACKUP_MARKER), "Gamma").unwrap();
+        let gamma = dir.join("themes").join("Gamma");
+        std::fs::create_dir_all(&gamma).unwrap();
+        std::fs::write(gamma.join("solar.json"), "[]").unwrap();
+
+        // An unmarked directory is a theme, even when its id ends in an artifact suffix.
+        for installed in ["Alpha.staging", "Alpha.old"] {
+            let theme = dir.join("themes").join(installed);
             std::fs::create_dir_all(&theme).unwrap();
             std::fs::write(theme.join("solar.json"), "[]").unwrap();
         }
@@ -1529,7 +1581,16 @@ mod tests {
         let daemon = DaemonApplication::with_config_path(dir.join("config.toml"));
         let themes = daemon.list_available_themes(&config).unwrap();
 
-        assert_eq!(themes, vec!["Alpha".to_string(), "Legacy.old".to_string()]);
+        assert_eq!(
+            themes,
+            vec![
+                "Alpha".to_string(),
+                "Alpha.old".to_string(),
+                "Alpha.staging".to_string(),
+                "Gamma".to_string(),
+                "Legacy.old".to_string(),
+            ]
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
