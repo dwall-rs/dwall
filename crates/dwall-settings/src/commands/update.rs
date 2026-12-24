@@ -36,7 +36,7 @@ pub(crate) struct Metadata {
 
 /// The release-notes page for the host this machine's updates come from.
 ///
-/// The About section used to repeat `update_source§'s rule in TypeScript and treated an
+/// The About section used to repeat `update_source`'s rule in TypeScript and treated an
 /// empty mirror template as a configured route to GitHub. The rule is answered only
 /// here now, so the changelog link and the installer always name the same host.
 #[tauri::command]

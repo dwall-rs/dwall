@@ -699,28 +699,35 @@ mod tests {
     /// that configures a proxy or a non-empty mirror template reads GitHub's.
     #[test]
     fn the_changelog_link_follows_the_download_host() {
+        // Literal URLs: a constant that drifted to another host would otherwise pass
+        // by comparing itself.
+        const GITHUB: &str = "https://github.com/dwall-rs/dwall/releases";
+        const GITCODE: &str = "https://gitcode.com/dwall-rs/dwall-release/releases";
+
         assert_eq!(
             changelog_url(update_source(Some(GITCODE_TIMEZONE), None)),
-            GITCODE_RELEASES_URL
+            GITCODE
         );
-        let empty = dwall::config::Network::GitHubMirrorTemplate("   ".to_string());
+        let blank = dwall::config::Network::GitHubMirrorTemplate(String::new());
         assert_eq!(
-            changelog_url(update_source(Some(GITCODE_TIMEZONE), Some(&empty))),
-            GITCODE_RELEASES_URL,
+            changelog_url(update_source(Some(GITCODE_TIMEZONE), Some(&blank))),
+            GITCODE,
             "an empty mirror template is not a route to GitHub"
+        );
+        let spaces = dwall::config::Network::GitHubMirrorTemplate("   ".to_string());
+        assert_eq!(
+            changelog_url(update_source(Some(GITCODE_TIMEZONE), Some(&spaces))),
+            GITCODE
         );
         assert_eq!(
             changelog_url(update_source(Some(GITCODE_TIMEZONE), Some(&socks5()))),
-            GITHUB_RELEASES_URL
+            GITHUB
         );
         assert_eq!(
             changelog_url(update_source(Some(GITCODE_TIMEZONE), Some(&mirror()))),
-            GITHUB_RELEASES_URL
+            GITHUB
         );
-        assert_eq!(
-            changelog_url(update_source(None, None)),
-            GITHUB_RELEASES_URL
-        );
+        assert_eq!(changelog_url(update_source(None, None)), GITHUB);
     }
 
     /// The release repository publishes each release under its tag, so no release list
