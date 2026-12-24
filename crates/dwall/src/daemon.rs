@@ -442,7 +442,11 @@ fn is_download_artifact(themes_directory: &std::path::Path, name: &str) -> bool 
     {
         return false;
     }
-    contents.trim() == theme_id.trim()
+    // A marker left by the previous release is empty; it still proves the directory is
+    // a download leftover for the hide decision (cleanup refuses to delete it, but the
+    // daemon must not list it as an installed theme either).
+    let trimmed = contents.trim();
+    trimmed.is_empty() || trimmed == theme_id.trim()
 }
 
 /// The candidate pool configured for random mode (`None` = every installed theme).
@@ -1574,6 +1578,12 @@ mod tests {
         std::fs::create_dir_all(&backup_only).unwrap();
         std::fs::write(backup_only.join("solar.json"), "[]").unwrap();
         std::fs::write(backup_only.join(BACKUP_MARKER), "Delta").unwrap();
+
+        // An empty marker is the previous release's layout: hide it too, without deleting it.
+        let legacy = dir.join("themes").join("Epsilon.staging");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("solar.json"), "[]").unwrap();
+        std::fs::write(legacy.join(STAGING_MARKER), "").unwrap();
 
         // An unmarked directory is a theme, even when its id ends in an artifact suffix.
         for installed in ["Alpha.staging", "Alpha.old"] {
