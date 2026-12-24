@@ -308,8 +308,13 @@ impl ThemeDownloader {
         // directory this module cannot prove it created (an older layout, a hand-placed
         // theme named like one) is parked in the cache rather than deleted or allowed to
         // block the download.
-        if let Some(parked) =
-            clear_previous_staging(themes_directory, &scratch_directory, &staging_dir).await?
+        if let Some(parked) = clear_previous_staging(
+            themes_directory,
+            &scratch_directory,
+            &staging_dir,
+            Some(&mut parked_staging),
+        )
+        .await?
         {
             parked_staging.set(parked);
         }
@@ -811,10 +816,13 @@ fn resolved_components(path: &Path) -> Option<Vec<String>> {
         }
 
         // Only a missing entry may be walked past. An entry that exists but cannot be
-        // resolved (a dangling link or junction) leaves the relationship unknown; the
-        // callers fail closed rather than compare its raw name.
-        if std::fs::symlink_metadata(existing).is_ok() {
-            return None;
+        // resolved (a dangling link or junction), or an error other than NotFound, leaves
+        // the relationship unknown; the callers fail closed rather than compare its raw
+        // name.
+        match std::fs::symlink_metadata(existing) {
+            Ok(_) => return None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
         }
 
         match (existing.parent(), existing.file_name()) {
@@ -955,6 +963,7 @@ async fn clear_previous_staging(
     themes_directory: &Path,
     scratch_directory: &Path,
     staging_dir: &Path,
+    guard: Option<&mut ParkedRestoreGuard>,
 ) -> DwallSettingsResult<Option<PathBuf>> {
     if !staging_dir.exists() {
         return Ok(None);
@@ -965,7 +974,7 @@ async fn clear_previous_staging(
         // may simply be called like this. Keep the bytes, clear the path; the caller puts
         // the parked copy back if the update fails before installation.
         return Ok(Some(
-            park_unowned_directory(staging_dir, scratch_directory).await?,
+            park_unowned_directory(staging_dir, scratch_directory, guard).await?,
         ));
     }
 
@@ -986,6 +995,7 @@ async fn clear_previous_staging(
 async fn park_unowned_directory(
     directory: &Path,
     scratch_directory: &Path,
+    guard: Option<&mut ParkedRestoreGuard>,
 ) -> std::io::Result<PathBuf> {
     let stem = directory
         .file_name()
@@ -1014,6 +1024,13 @@ async fn park_unowned_directory(
         return Err(error);
     }
 
+    // From here the source may be removed: hand the protected copy to the guard first, so
+    // a drop or error during the removal still puts the user's theme back.
+    let mut guard = guard;
+    if let Some(active) = guard.as_mut() {
+        active.set(protected.clone());
+    }
+
     match fs::remove_dir_all(directory).await {
         Ok(()) => {
             let mut stamp = now_nanos();
@@ -1025,6 +1042,9 @@ async fn park_unowned_directory(
 
             match fs::rename(&protected, &destination).await {
                 Ok(()) => {
+                    if let Some(active) = guard.as_mut() {
+                        active.set(destination.clone());
+                    }
                     warn!(
                         from = %directory.display(),
                         to = %destination.display(),
@@ -1054,6 +1074,9 @@ async fn park_unowned_directory(
             match copy_tree_over(&protected, directory) {
                 Ok(()) => {
                     let _ = fs::remove_dir_all(&protected).await;
+                    if let Some(active) = guard.as_mut() {
+                        active.disarm();
+                    }
                     Err(error)
                 }
                 Err(restore) => {
@@ -1235,8 +1258,7 @@ async fn swap_staged_theme(
         // this very theme id may be touched. Anything else is parked in the cache, so the
         // update can proceed without deleting the user's directory.
         if !has_artifact_marker(&backup_dir, BACKUP_MARKER, theme_id) {
-            let parked = park_unowned_directory(&backup_dir, scratch_directory).await?;
-            parked_guard.set(parked);
+            park_unowned_directory(&backup_dir, scratch_directory, Some(&mut parked_guard)).await?;
         } else {
             // An earlier swap was interrupted after parking the old theme: the backup is
             // the only copy left, so put it back before taking a fresh one.
@@ -2040,6 +2062,34 @@ azimuth = 20.0
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Parking hands the protected copy to the guard before removing the source, so a
+    /// drop while parking is still running restores the user's theme.
+    #[test]
+    fn a_guard_armed_by_parking_restores_the_theme_when_dropped() {
+        let root = scratch_themes_directory("parking_guard");
+        let scratch_root = scratch_themes_directory("parking_guard_scratch");
+        let scratch = &*scratch_root;
+        let source = root.join("Summer.staging");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("solar.json"), "[]").unwrap();
+
+        let mut guard = ParkedRestoreGuard::new(source.clone(), scratch.to_path_buf());
+        let parked = runtime()
+            .block_on(park_unowned_directory(&source, scratch, Some(&mut guard)))
+            .expect("the directory is parked");
+        assert!(!source.exists());
+        assert!(parked.join("solar.json").is_file());
+
+        drop(guard);
+        assert!(
+            source.join("solar.json").is_file(),
+            "dropping the guard puts the user's theme back"
+        );
+        assert!(!parked.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// Dropping the guard puts the parked directory back after a failed update; when the
     /// original path is occupied the complete copy is kept in `recovery` instead of the
     /// age-scanned orphan directory.
@@ -2178,6 +2228,7 @@ azimuth = 20.0
                 &root,
                 &root.join("scratch"),
                 &staging,
+                None,
             ))
             .expect("the directory is parked, not refused");
 
@@ -2211,6 +2262,7 @@ azimuth = 20.0
                 &root,
                 &root.join("scratch"),
                 &staging,
+                None,
             ))
             .expect("an old-layout artifact is parked");
 
@@ -2235,6 +2287,7 @@ azimuth = 20.0
                 &root,
                 &root.join("scratch"),
                 &staging,
+                None,
             ))
             .expect("a marked staging directory is this module's to clear");
 
@@ -2259,6 +2312,7 @@ azimuth = 20.0
                 &root,
                 &root.join("scratch"),
                 &staging,
+                None,
             ))
             .expect("a marker for another id is parked, not trusted");
 
@@ -2609,7 +2663,7 @@ azimuth = 20.0
         std::fs::write(source.join("solar.json"), "[]").unwrap();
 
         let parked = runtime()
-            .block_on(park_unowned_directory(&source, scratch))
+            .block_on(park_unowned_directory(&source, scratch, None))
             .expect("the directory is parked");
 
         assert!(!source.exists());
