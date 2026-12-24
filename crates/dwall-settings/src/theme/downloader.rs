@@ -228,7 +228,13 @@ impl ThemeDownloader {
                 staging_dir.display()
             )));
         }
-        let _ = fs::remove_file(staging_dir.join(BACKUP_MARKER)).await;
+        if let Err(error) = remove_marker_entry(&staging_dir.join(BACKUP_MARKER)).await {
+            cleanup_dir(&staging_dir).await;
+            return Err(DwallSettingsError::Other(format!(
+                "could not remove an archive-supplied backup marker from {}: {error}",
+                staging_dir.display()
+            )));
+        }
 
         // Extraction succeeding only means the archive unpacked. `archive::extract_zip`
         // strips a single shared top-level directory and nothing else, so an archive
@@ -255,6 +261,17 @@ impl ThemeDownloader {
             );
             cleanup_dir(&staging_dir).await;
             return Err(e);
+        }
+
+        // Markers are internal to the download: the installed theme must not carry one.
+        // The staging marker is removed after verification and before the swap, so a
+        // failure here stops the download while the installed theme is still intact.
+        if let Err(error) = remove_marker_entry(&staging_dir.join(STAGING_MARKER)).await {
+            cleanup_dir(&staging_dir).await;
+            return Err(DwallSettingsError::Other(format!(
+                "could not remove the staging marker from {}: {error}",
+                staging_dir.display()
+            )));
         }
 
         // Swap: keep the previous installation until the replacement is in place.
@@ -524,24 +541,36 @@ fn is_collectable_artifact(themes_directory: &Path, path: &Path) -> bool {
 }
 
 /// Removes download leftovers older than [`STALE_PARTIAL_MAX_AGE`], returning how many
-/// were removed: marked directories in a themes root, files in the cache scratch
-/// directory, and directories parked there. Files in a themes root are never collected.
+/// were removed: marked directories in the download themes root, files in the cache
+/// scratch directory, and directories parked there. Files in a themes root are never
+/// collected. Both configured theme roots are checked so neither can overlap the cache.
 ///
 /// Synchronous on purpose: it walks the directories and is called from a blocking task,
 /// not from the async runtime.
-pub fn cleanup_stale_partials(themes_directory: &Path) -> usize {
-    cleanup_partials_older_than(
-        themes_directory,
+pub fn cleanup_stale_partials(
+    themes_directory: &Path,
+    customized_themes_directory: &Path,
+) -> usize {
+    cleanup_for_roots(
+        &[themes_directory, customized_themes_directory],
         &download_scratch_dir(),
         STALE_PARTIAL_MAX_AGE,
     )
 }
 
+#[cfg(test)]
 fn cleanup_partials_older_than(
     themes_directory: &Path,
     scratch_directory: &Path,
     max_age: Duration,
 ) -> usize {
+    cleanup_for_roots(&[themes_directory], scratch_directory, max_age)
+}
+
+fn cleanup_for_roots(themes_roots: &[&Path], scratch_directory: &Path, max_age: Duration) -> usize {
+    let Some(themes_directory) = themes_roots.first() else {
+        return 0;
+    };
     let mut removed = 0;
 
     // Directories in the themes root are ours only when they carry a marker for their
@@ -567,8 +596,9 @@ fn cleanup_partials_older_than(
     // themes win — the marker-based scan above already judged them — and neither cache
     // scan runs, so no file that is inside a configured themes root is ever collected.
     let orphaned_directory = scratch_directory.join("orphaned");
-    let cache_scans_safe = !path_contains(scratch_directory, themes_directory)
-        && !path_contains(themes_directory, scratch_directory);
+    let cache_scans_safe = !themes_roots.iter().any(|root| {
+        path_contains(scratch_directory, root) || path_contains(root, scratch_directory)
+    });
 
     if cache_scans_safe {
         // The scratch directory holds nothing but this app's files (archives, partial
@@ -745,9 +775,29 @@ async fn park_unowned_directory(
         .unwrap_or(0);
     let destination = destination_root.join(format!("{stem}-{stamp}"));
 
-    crate::filesystem::move_directory(directory.to_path_buf(), destination.clone())
-        .await
-        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    if let Err(error) =
+        crate::filesystem::move_directory(directory.to_path_buf(), destination.clone()).await
+    {
+        // The copy completes before the source is removed. If removing the source failed
+        // (a file held open), the complete copy is already parked; put it back so the
+        // themes root is not left half-deleted, and only then report the error.
+        if destination.exists() {
+            let _ = fs::remove_dir_all(directory).await;
+            if let Err(restore) =
+                crate::filesystem::move_directory(destination.clone(), directory.to_path_buf())
+                    .await
+            {
+                warn!(
+                    from = %destination.display(),
+                    to = %directory.display(),
+                    error = %restore,
+                    "Failed to put a parked directory back after a failed source removal"
+                );
+            }
+        }
+
+        return Err(std::io::Error::other(error.to_string()));
+    }
 
     warn!(
         from = %directory.display(),
@@ -788,6 +838,17 @@ fn truncate_component(name: &str, max_units: usize) -> String {
     }
 
     truncated
+}
+
+/// Removes one of this module's marker entries, whatever kind an archive shipped under
+/// that name: a regular file, a directory or a link.
+async fn remove_marker_entry(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path).await {
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path).await,
+        Ok(_) => fs::remove_file(path).await,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Puts a marker file back exactly as it was, best effort.
@@ -934,9 +995,17 @@ async fn swap_staged_theme(
 
     // Markers are internal and never part of an installed theme. An archive can carry
     // files with these names, and one left behind could forge ownership for a suffixed
-    // id, so both are removed whatever their contents are.
-    let _ = fs::remove_file(theme_dir.join(STAGING_MARKER)).await;
-    let _ = fs::remove_file(theme_dir.join(BACKUP_MARKER)).await;
+    // id, so both are removed whatever kind of entry they are.
+    for marker in [STAGING_MARKER, BACKUP_MARKER] {
+        if let Err(error) = remove_marker_entry(&theme_dir.join(marker)).await {
+            warn!(
+                theme_dir = %theme_dir.display(),
+                marker = marker,
+                error = %error,
+                "Failed to remove an internal marker from the installed theme"
+            );
+        }
+    }
 
     if had_previous && let Err(error) = fs::remove_dir_all(&backup_dir).await {
         // The new theme is already in place; a leftover backup only costs disk.
@@ -1424,9 +1493,11 @@ azimuth = 20.0
         let staging_dir = root.join("Demo.staging.staging");
         fs::create_dir_all(&staging_dir).unwrap();
         fs::write(staging_dir.join("solar.json"), "[]").unwrap();
-        // A crafted archive for id `Demo.staging` can ship these two files.
+        // A crafted archive for id `Demo.staging` can ship these two entries; the backup
+        // marker is a directory, which a plain remove_file would leave behind.
         fs::write(staging_dir.join(STAGING_MARKER), "Demo").unwrap();
-        fs::write(staging_dir.join(BACKUP_MARKER), "Demo").unwrap();
+        fs::create_dir(staging_dir.join(BACKUP_MARKER)).unwrap();
+        fs::write(staging_dir.join(BACKUP_MARKER).join("inner"), b"x").unwrap();
 
         runtime()
             .block_on(swap_staged_theme(
@@ -1438,7 +1509,10 @@ azimuth = 20.0
 
         assert!(theme_dir.join("solar.json").is_file());
         assert!(!theme_dir.join(STAGING_MARKER).exists());
-        assert!(!theme_dir.join(BACKUP_MARKER).exists());
+        assert!(
+            !theme_dir.join(BACKUP_MARKER).exists(),
+            "an archive-supplied marker directory is removed too"
+        );
 
         // The prefix theme `Demo` exists, so a forged marker would have made cleanup
         // treat `Demo.staging` as an artifact; it must survive.
@@ -2036,6 +2110,27 @@ azimuth = 20.0
             0
         );
         assert!(scratch.join("Demo.zip.tmp").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The customized themes root is guarded like the download root: pointing it into
+    /// the cache orphan directory must not turn its themes into parked copies.
+    #[test]
+    fn a_customized_root_inside_the_orphan_directory_is_not_collected() {
+        let root = scratch_themes_directory("custom_orphan");
+        let scratch = root.join("scratch");
+        let orphaned = scratch.join("orphaned");
+        std::fs::create_dir_all(&orphaned).unwrap();
+        std::fs::create_dir(orphaned.join("Summer")).unwrap();
+        std::fs::write(orphaned.join("Summer").join("solar.json"), "[]").unwrap();
+
+        assert_eq!(
+            cleanup_for_roots(&[&root, &orphaned], &scratch, Duration::ZERO),
+            0,
+            "the customized root overlaps the cache, so neither cache scan runs"
+        );
+        assert!(orphaned.join("Summer").join("solar.json").is_file());
 
         let _ = fs::remove_dir_all(&root);
     }
