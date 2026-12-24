@@ -683,20 +683,44 @@ fn comparable_components(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Whether `path` is `ancestor` or inside it, comparing case-insensitively and, when both
-/// paths resolve, through the canonical path too (a junction or 8.3 alias must not hide
-/// it). The raw comparison also covers a not-yet-existing child of an existing directory.
+/// Case-folded components of `path` with its longest existing ancestor canonicalised and
+/// the not-yet-existing tail appended.
+///
+/// A missing leaf cannot be canonicalised, but an alias in its existing prefix (a junction
+/// or 8.3 name) still has to be seen: `C:\ThemeAlias\downloads\new` where `ThemeAlias`
+/// points at the cache is inside that cache before `downloads` exists.
+fn resolved_components(path: &Path) -> Vec<String> {
+    let mut existing = path;
+    let mut missing: Vec<&std::ffi::OsStr> = Vec::new();
+
+    loop {
+        if let Ok(canonical) = std::fs::canonicalize(existing) {
+            let mut resolved = canonical;
+            for component in missing.iter().rev() {
+                resolved.push(component);
+            }
+            return comparable_components(&resolved);
+        }
+
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name);
+                existing = parent;
+            }
+            _ => return comparable_components(path),
+        }
+    }
+}
+
+/// Whether `path` is `ancestor` or inside it, comparing case-insensitively, by raw
+/// components and through the resolved form of the longest existing ancestor (so a
+/// junction or 8.3 alias must not hide the relationship even when the leaf is missing).
 fn path_contains(ancestor: &Path, path: &Path) -> bool {
     if comparable_components(path).starts_with(&comparable_components(ancestor)) {
         return true;
     }
 
-    let (Ok(ancestor), Ok(path)) = (std::fs::canonicalize(ancestor), std::fs::canonicalize(path))
-    else {
-        return false;
-    };
-
-    comparable_components(&path).starts_with(&comparable_components(&ancestor))
+    resolved_components(path).starts_with(&resolved_components(ancestor))
 }
 
 /// Removes `path` when its own timestamp is at least `max_age` old.
@@ -830,106 +854,107 @@ async fn clear_previous_staging(
 /// Moves a directory this module cannot prove it owns out of the themes root.
 ///
 /// Deleting it could destroy a hand-placed theme with that name; leaving it would block
-/// the download forever. Parking it in the cache keeps the bytes, clears the path, and
-/// the stale cleanup collects the parked copy after its age limit. The move copies when
-/// the cache is on another volume (a themes directory may be), and the parking time is
-/// encoded in the parked name so an old directory is not collected immediately.
+/// the download forever. The complete tree is copied into `<scratch>/recovery` first — no
+/// age-based cleanup scans that directory — and only then is the source removed. If the
+/// future is dropped or the process dies during that removal, the complete copy stays
+/// protected in recovery rather than in the orphan directory, whose entries expire after
+/// seven days. On success the copy is renamed into `<scratch>/orphaned` with the parking
+/// time encoded in its name; if removing the source fails, the copy is put back over the
+/// source without deleting anything else.
 async fn park_unowned_directory(
     directory: &Path,
     scratch_directory: &Path,
 ) -> std::io::Result<PathBuf> {
-    let destination_root = scratch_directory.join("orphaned");
-    create_dir_if_missing(&destination_root).await?;
-
     let stem = directory
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("theme");
     let stem = truncate_component(stem, 200);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    // The timestamp is unique enough in practice; if a copy of an earlier run exists,
-    // step forward rather than reusing a destination this move did not create.
-    let mut stamp = stamp;
-    let mut destination = destination_root.join(format!("{stem}-{stamp}"));
-    while destination.exists() {
+
+    let destination_root = scratch_directory.join("orphaned");
+    let recovery_directory = scratch_directory.join("recovery");
+    create_dir_if_missing(&recovery_directory).await?;
+
+    let mut stamp = now_nanos();
+    let mut protected = recovery_directory.join(format!("{stem}-{stamp}"));
+    while protected.exists() {
         stamp = stamp.wrapping_add(1);
-        destination = destination_root.join(format!("{stem}-{stamp}"));
+        protected = recovery_directory.join(format!("{stem}-{stamp}"));
     }
 
-    if let Err(error) =
-        crate::filesystem::move_directory(directory.to_path_buf(), destination.clone()).await
-    {
-        // The copy completes before the source is removed. Only a failed source removal
-        // leaves the parked copy complete while the source may be partially gone; put
-        // the copied tree back over what is left, without deleting the source first.
-        if matches!(
-            error,
-            crate::filesystem::DirectoryMoveError::RemoveFailed(_)
-        ) && destination.exists()
-        {
-            match copy_tree_over(&destination, directory) {
-                Ok(()) => {
-                    let _ = fs::remove_dir_all(&destination).await;
-                }
-                Err(restore) => {
-                    // The restore is incomplete: keep the complete parked copy somewhere no
-                    // age-based cleanup scans, and name it in the error so the user can
-                    // recover by hand.
-                    let recovery_directory = scratch_directory.join("recovery");
-                    let _ = create_dir_if_missing(&recovery_directory).await;
-                    let name = destination
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or("theme")
-                        .to_string();
-                    let mut recovery_path = recovery_directory.join(&name);
-                    let mut attempt = 0u32;
-                    while recovery_path.exists() {
-                        attempt += 1;
-                        recovery_path = recovery_directory.join(format!("{name}-{attempt}"));
-                    }
-                    let moved_to_recovery = fs::rename(&destination, &recovery_path).await.is_ok();
-                    let preserved = if moved_to_recovery {
-                        recovery_path
-                    } else {
-                        destination.clone()
-                    };
-                    let kept_description = if moved_to_recovery {
-                        format!("the complete copy is kept at {}", preserved.display())
-                    } else {
-                        format!(
-                            "the complete copy remains at {} in the orphan directory, which the seven-day cleanup scans",
-                            preserved.display()
-                        )
-                    };
+    // Copy first: until this completes the source is untouched. A partial copy is removed
+    // and the source left alone.
+    if let Err(error) = copy_tree_over(directory, &protected) {
+        let _ = fs::remove_dir_all(&protected).await;
+        return Err(error);
+    }
 
+    match fs::remove_dir_all(directory).await {
+        Ok(()) => {
+            create_dir_if_missing(&destination_root).await?;
+            let stamp = now_nanos();
+            let mut destination = destination_root.join(format!("{stem}-{stamp}"));
+            while destination.exists() {
+                let stamp = stamp.wrapping_add(1);
+                destination = destination_root.join(format!("{stem}-{stamp}"));
+            }
+
+            match fs::rename(&protected, &destination).await {
+                Ok(()) => {
                     warn!(
                         from = %directory.display(),
-                        parked = %preserved.display(),
-                        error = %restore,
-                        "Failed to put a parked directory back after a failed source removal; the complete copy is kept"
+                        to = %destination.display(),
+                        "Moved a directory this app could not prove it owns out of the themes root"
                     );
-
-                    return Err(std::io::Error::other(format!(
-                        "{error}: {restore}; {kept_description}"
-                    )));
+                    Ok(destination)
+                }
+                Err(error) => {
+                    // The complete copy stays in recovery (not scanned by the cleanup);
+                    // say where it is so the user can recover it by hand.
+                    warn!(
+                        from = %directory.display(),
+                        parked = %protected.display(),
+                        error = %error,
+                        "The directory was removed from the themes root but its parked copy could not be named"
+                    );
+                    Err(std::io::Error::other(format!(
+                        "the directory was removed from the themes root; the complete copy is kept at {}: {error}",
+                        protected.display()
+                    )))
                 }
             }
         }
-
-        return Err(std::io::Error::other(error.to_string()));
+        Err(error) => {
+            // The source may be partially gone: put the complete protected copy back over
+            // it, continuing past individual failures, without deleting the source again.
+            match copy_tree_over(&protected, directory) {
+                Ok(()) => {
+                    let _ = fs::remove_dir_all(&protected).await;
+                    Err(error)
+                }
+                Err(restore) => {
+                    warn!(
+                        from = %directory.display(),
+                        parked = %protected.display(),
+                        error = %restore,
+                        "Failed to put a parked directory back after a failed source removal; the complete copy is kept in recovery"
+                    );
+                    Err(std::io::Error::other(format!(
+                        "{error}: {restore}; the complete copy is kept at {}",
+                        protected.display()
+                    )))
+                }
+            }
+        }
     }
+}
 
-    warn!(
-        from = %directory.display(),
-        to = %destination.display(),
-        "Moved a directory this app could not prove it owns out of the themes root"
-    );
-
-    Ok(destination)
+/// Current wall-clock time in nanoseconds since the Unix epoch, for parking names.
+fn now_nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0)
 }
 
 /// Copies `from` over `to`, creating directories and overwriting files, without removing
@@ -1805,6 +1830,42 @@ azimuth = 20.0
             &[&scratch.join("sub")],
             &scratch
         ));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// An existing ancestor is resolved even when the leaf does not exist yet.
+    #[test]
+    fn path_contains_resolves_an_existing_ancestor_when_the_leaf_is_missing() {
+        let root = scratch_themes_directory("ancestor_resolve");
+        let existing = root.join("existing");
+        std::fs::create_dir_all(&existing).unwrap();
+        let missing_child = existing.join("missing").join("deeper");
+
+        assert!(path_contains(&existing, &missing_child));
+        assert!(!path_contains(&missing_child, &existing));
+        assert!(resolved_components(&missing_child).starts_with(&resolved_components(&existing)));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Copies kept in `<scratch>/recovery` are not aged by cleanup: the directory exists so
+    /// a parked copy survives an interrupted removal.
+    #[test]
+    fn a_recovery_copy_is_not_aged_by_cleanup() {
+        let root = scratch_themes_directory("recovery_kept");
+        let scratch_root = scratch_themes_directory("recovery_kept_scratch");
+        let scratch = &*scratch_root;
+        let recovery = scratch.join("recovery");
+        std::fs::create_dir_all(recovery.join("Demo.staging-1")).unwrap();
+        std::fs::write(recovery.join("Demo.staging-1").join("solar.json"), "[]").unwrap();
+
+        assert_eq!(
+            cleanup_partials_older_than(&root, scratch, Duration::ZERO),
+            0,
+            "the recovery directory is not an age-scanned cache directory"
+        );
+        assert!(recovery.join("Demo.staging-1").join("solar.json").is_file());
 
         let _ = fs::remove_dir_all(&root);
     }
