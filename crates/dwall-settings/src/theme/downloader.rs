@@ -163,6 +163,19 @@ impl ThemeDownloader {
         let themes_directory = config.themes_directory();
         let scratch_directory = download_scratch_dir();
 
+        // A configured theme root that overlaps the cache would receive the app's own
+        // archive, partial and orphan files inside a user folder (and cleanup would have
+        // to skip it); downloads refuse that configuration before writing anything.
+        if cache_overlaps_theme_roots(
+            &[themes_directory, config.customized_themes_directory()],
+            &scratch_directory,
+        ) {
+            return Err(DwallSettingsError::Other(format!(
+                "A themes directory overlaps the app's download cache ({}); move it to a separate folder before downloading themes",
+                scratch_directory.display()
+            )));
+        }
+
         // Cleans these up if this future is dropped before the download finishes; the
         // one path that keeps a file disarms it below. It starts disarmed: the staging
         // path may still be someone else's directory.
@@ -611,12 +624,7 @@ fn cleanup_for_roots(themes_roots: &[&Path], scratch_directory: &Path, max_age: 
     // themes win — the marker-based scan above already judged them — and neither cache
     // scan runs, so no file that is inside a configured themes root is ever collected.
     let orphaned_directory = scratch_directory.join("orphaned");
-    let cache_scans_safe = !themes_roots.iter().any(|root| {
-        path_contains(scratch_directory, root)
-            || path_contains(root, scratch_directory)
-            || path_contains(&orphaned_directory, root)
-            || path_contains(root, &orphaned_directory)
-    });
+    let cache_scans_safe = !cache_overlaps_theme_roots(themes_roots, scratch_directory);
 
     if cache_scans_safe {
         // The scratch directory holds nothing but this app's files (archives, partial
@@ -652,19 +660,43 @@ fn cleanup_for_roots(themes_roots: &[&Path], scratch_directory: &Path, max_age: 
     removed
 }
 
-/// Case-folded, canonicalised components, for containment checks on Windows.
+/// Whether any configured theme root overlaps the cache scratch or orphan directory.
+///
+/// In that configuration the app's own download files would land inside a user's themes
+/// root (and cleanup could collect them), so downloads refuse it and cleanup skips its
+/// cache scans instead of classifying anything there.
+fn cache_overlaps_theme_roots(themes_roots: &[&Path], scratch_directory: &Path) -> bool {
+    let orphaned_directory = scratch_directory.join("orphaned");
+
+    themes_roots.iter().any(|root| {
+        path_contains(scratch_directory, root)
+            || path_contains(root, scratch_directory)
+            || path_contains(&orphaned_directory, root)
+            || path_contains(root, &orphaned_directory)
+    })
+}
+
+/// Case-folded path components, for containment checks on Windows.
 fn comparable_components(path: &Path) -> Vec<String> {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    resolved
-        .components()
+    path.components()
         .map(|component| component.as_os_str().to_string_lossy().to_lowercase())
         .collect()
 }
 
-/// Whether `path` is `ancestor` or inside it, comparing case-insensitively and through
-/// the resolved path when the entry exists (a junction or 8.3 alias must not hide it).
+/// Whether `path` is `ancestor` or inside it, comparing case-insensitively and, when both
+/// paths resolve, through the canonical path too (a junction or 8.3 alias must not hide
+/// it). The raw comparison also covers a not-yet-existing child of an existing directory.
 fn path_contains(ancestor: &Path, path: &Path) -> bool {
-    comparable_components(path).starts_with(&comparable_components(ancestor))
+    if comparable_components(path).starts_with(&comparable_components(ancestor)) {
+        return true;
+    }
+
+    let (Ok(ancestor), Ok(path)) = (std::fs::canonicalize(ancestor), std::fs::canonicalize(path))
+    else {
+        return false;
+    };
+
+    comparable_components(&path).starts_with(&comparable_components(&ancestor))
 }
 
 /// Removes `path` when its own timestamp is at least `max_age` old.
@@ -859,10 +891,19 @@ async fn park_unowned_directory(
                         attempt += 1;
                         recovery_path = recovery_directory.join(format!("{name}-{attempt}"));
                     }
-                    let preserved = if fs::rename(&destination, &recovery_path).await.is_ok() {
+                    let moved_to_recovery = fs::rename(&destination, &recovery_path).await.is_ok();
+                    let preserved = if moved_to_recovery {
                         recovery_path
                     } else {
                         destination.clone()
+                    };
+                    let kept_description = if moved_to_recovery {
+                        format!("the complete copy is kept at {}", preserved.display())
+                    } else {
+                        format!(
+                            "the complete copy remains at {} in the orphan directory, which the seven-day cleanup scans",
+                            preserved.display()
+                        )
                     };
 
                     warn!(
@@ -873,9 +914,7 @@ async fn park_unowned_directory(
                     );
 
                     return Err(std::io::Error::other(format!(
-                        "{}: {restore}; the complete copy is kept at {}",
-                        error,
-                        preserved.display()
+                        "{error}: {restore}; {kept_description}"
                     )));
                 }
             }
@@ -904,7 +943,18 @@ fn copy_tree_over(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut first_error: Option<std::io::Error> = None;
     let entries = std::fs::read_dir(from)?;
 
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                // An entry that could not be enumerated is not restored either; keep the
+                // error so the caller does not treat the copy as complete.
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+                continue;
+            }
+        };
         let path = entry.path();
         let target = to.join(entry.file_name());
         let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
@@ -1733,6 +1783,29 @@ azimuth = 20.0
         let mut permissions = fs::metadata(&blocked).unwrap().permissions();
         permissions.set_readonly(false);
         fs::set_permissions(&blocked, permissions).unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The overlap preflight covers every direction the cleanup guard does.
+    #[test]
+    fn cache_overlap_preflight_detects_every_direction() {
+        let root = scratch_themes_directory("overlap_helper");
+        let scratch = root.join("cache").join("downloads");
+        let orphaned = scratch.join("orphaned");
+        std::fs::create_dir_all(&orphaned).unwrap();
+
+        assert!(!cache_overlaps_theme_roots(
+            &[&root.join("themes")],
+            &scratch
+        ));
+        assert!(cache_overlaps_theme_roots(&[&scratch], &scratch));
+        assert!(cache_overlaps_theme_roots(&[&orphaned], &scratch));
+        assert!(cache_overlaps_theme_roots(&[&root], &scratch));
+        assert!(cache_overlaps_theme_roots(
+            &[&scratch.join("sub")],
+            &scratch
+        ));
+
         let _ = fs::remove_dir_all(&root);
     }
 
