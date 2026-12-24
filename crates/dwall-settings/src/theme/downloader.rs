@@ -187,7 +187,7 @@ impl ThemeDownloader {
         // theme named like one) is parked in the cache rather than deleted or allowed to
         // block the download.
         clear_previous_staging(themes_directory, &scratch_directory, &staging_dir).await?;
-        create_dir_if_missing(&staging_dir).await?;
+        create_staging_directory(&staging_dir).await?;
         if !mark_artifact(&staging_dir, STAGING_MARKER, theme_id).await {
             cleanup_dir(&staging_dir).await;
             return Err(DwallSettingsError::Other(format!(
@@ -724,6 +724,26 @@ async fn stage_archive(
     extraction
 }
 
+/// Creates the staging directory exclusively.
+///
+/// The path is `<id>.staging`, which can also be the final directory of a theme whose id
+/// ends in `.staging`: a concurrent download of that theme (the lock only serialises
+/// equal ids), or a user directory, may have appeared since the ownership check. Adopting
+/// an existing directory would mark it as this download's and then delete it on failure,
+/// so an existing path aborts this attempt without touching it.
+async fn create_staging_directory(staging_dir: &Path) -> DwallSettingsResult<()> {
+    match fs::create_dir(staging_dir).await {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(DwallSettingsError::Other(format!(
+                "{} appeared while the download was starting; the download was stopped without touching it",
+                staging_dir.display()
+            )))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Removes the staging directory of an earlier download of this theme.
 ///
 /// `<id>.staging` is also a legal name for an installed theme (the id is the directory
@@ -773,26 +793,36 @@ async fn park_unowned_directory(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
-    let destination = destination_root.join(format!("{stem}-{stamp}"));
+    // The timestamp is unique enough in practice; if a copy of an earlier run exists,
+    // step forward rather than reusing a destination this move did not create.
+    let mut stamp = stamp;
+    let mut destination = destination_root.join(format!("{stem}-{stamp}"));
+    while destination.exists() {
+        stamp = stamp.wrapping_add(1);
+        destination = destination_root.join(format!("{stem}-{stamp}"));
+    }
 
     if let Err(error) =
         crate::filesystem::move_directory(directory.to_path_buf(), destination.clone()).await
     {
-        // The copy completes before the source is removed. If removing the source failed
-        // (a file held open), the complete copy is already parked; put it back so the
-        // themes root is not left half-deleted, and only then report the error.
-        if destination.exists() {
-            let _ = fs::remove_dir_all(directory).await;
-            if let Err(restore) =
-                crate::filesystem::move_directory(destination.clone(), directory.to_path_buf())
-                    .await
-            {
-                warn!(
+        // The copy completes before the source is removed. Only a failed source removal
+        // leaves the parked copy complete while the source may be partially gone; put
+        // the copied tree back over what is left, without deleting the source first.
+        if matches!(
+            error,
+            crate::filesystem::DirectoryMoveError::RemoveFailed(_)
+        ) && destination.exists()
+        {
+            match copy_tree_over(&destination, directory) {
+                Ok(()) => {
+                    let _ = fs::remove_dir_all(&destination).await;
+                }
+                Err(restore) => warn!(
                     from = %destination.display(),
                     to = %directory.display(),
                     error = %restore,
                     "Failed to put a parked directory back after a failed source removal"
-                );
+                ),
             }
         }
 
@@ -806,6 +836,28 @@ async fn park_unowned_directory(
     );
 
     Ok(destination)
+}
+
+/// Copies `from` over `to`, creating directories and overwriting files, without removing
+/// anything already in `to`.
+///
+/// Used to put a parked copy back after a failed source removal: the source may be
+/// partially gone, and a second delete would risk losing what is left.
+fn copy_tree_over(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree_over(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+
+    Ok(())
 }
 
 /// When a parked copy was made, from the timestamp in its name.
@@ -1523,6 +1575,54 @@ azimuth = 20.0
             0
         );
         assert!(theme_dir.join("solar.json").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The staging directory is created exclusively: a directory that appeared after the
+    /// ownership check is left untouched and the attempt stops.
+    #[test]
+    fn an_existing_staging_directory_is_not_adopted() {
+        let root = scratch_themes_directory("staging_exclusive");
+        let staging = root.join("Demo.staging");
+        fs::create_dir(&staging).unwrap();
+        fs::write(staging.join("solar.json"), "[]").unwrap();
+
+        let error = runtime()
+            .block_on(create_staging_directory(&staging))
+            .expect_err("an existing directory is not adopted");
+
+        assert!(
+            error.to_string().contains("appeared while the download"),
+            "{error}"
+        );
+        assert!(
+            staging.join("solar.json").is_file(),
+            "the existing directory is untouched"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A source left partially deleted by a failed parking removal is restored from the
+    /// complete parked copy by copying over it, not by deleting it again.
+    #[test]
+    fn a_copy_over_restores_a_partially_deleted_theme() {
+        let root = scratch_themes_directory("copy_over");
+        let source = root.join("Demo.staging");
+        let parked = root.join("parked");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("kept.jpg"), b"kept").unwrap();
+        fs::create_dir_all(parked.join("jpg")).unwrap();
+        fs::write(parked.join("kept.jpg"), b"kept").unwrap();
+        fs::write(parked.join("jpg").join("1.jpg"), b"frame").unwrap();
+        fs::write(parked.join("solar.json"), "[]").unwrap();
+
+        copy_tree_over(&parked, &source).expect("the parked copy is copied back");
+
+        assert!(source.join("kept.jpg").is_file());
+        assert!(source.join("jpg").join("1.jpg").is_file());
+        assert!(source.join("solar.json").is_file());
 
         let _ = fs::remove_dir_all(&root);
     }
