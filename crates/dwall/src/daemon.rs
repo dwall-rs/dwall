@@ -442,7 +442,7 @@ fn is_download_artifact(themes_directory: &std::path::Path, name: &str) -> bool 
     {
         return false;
     }
-    if contents.trim() != theme_id {
+    if contents.trim() != theme_id.trim() {
         return false;
     }
 
@@ -1564,6 +1564,13 @@ mod tests {
         let gamma = dir.join("themes").join("Gamma");
         std::fs::create_dir_all(&gamma).unwrap();
         std::fs::write(gamma.join("solar.json"), "[]").unwrap();
+
+        // A leading space is a legal theme-id character; the marker comparison trims both
+        // sides exactly as the settings cleanup does, so this leftover stays hidden.
+        let spaced = dir.join("themes").join(" Spaced.staging");
+        std::fs::create_dir_all(&spaced).unwrap();
+        std::fs::write(spaced.join("solar.json"), "[]").unwrap();
+        std::fs::write(spaced.join(STAGING_MARKER), " Spaced").unwrap();
 
         // An unmarked directory is a theme, even when its id ends in an artifact suffix.
         for installed in ["Alpha.staging", "Alpha.old"] {
