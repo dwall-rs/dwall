@@ -1399,9 +1399,22 @@ async fn swap_staged_theme(
                         error = %restore,
                         "Failed to restore the previous theme after a failed swap"
                     );
-                    // The old theme stays at `<id>.old`: put its own marker file back there
-                    // so the interrupted-swap recovery does not delete it as ours.
-                    restore_marker(&backup_dir, BACKUP_MARKER, previous_marker.as_deref()).await;
+                    // The old theme stays at `<id>.old`. Put a pre-existing marker file
+                    // back byte-for-byte; when there was none, keep this swap's marker so
+                    // the directory still proves it is `<id>`'s backup for the next swap.
+                    match previous_marker.as_deref() {
+                        Some(bytes) => {
+                            restore_marker(&backup_dir, BACKUP_MARKER, Some(bytes)).await;
+                        }
+                        None => {
+                            if !mark_artifact(&backup_dir, BACKUP_MARKER, theme_id).await {
+                                warn!(
+                                    backup_dir = %backup_dir.display(),
+                                    "Failed to keep the backup marker after a failed rollback"
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2073,16 +2086,21 @@ azimuth = 20.0
         let themes = root.to_path_buf();
         let customized = other.to_path_buf();
         let cleanup_scratch = scratch.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
 
         runtime().block_on(async {
             let guard = DOWNLOAD_LOCK.lock().await;
             let handle = tokio::task::spawn_blocking(move || {
+                // Signal that the task is now running, so the negative check below
+                // cannot pass merely because the blocking pool has not started it yet.
+                let _ = started_tx.send(());
                 let removed = cleanup_stale_partials_in(&themes, &customized, &cleanup_scratch);
                 done_in_task.store(true, Ordering::SeqCst);
                 removed
             });
 
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            started_rx.await.expect("the blocking task started");
+            tokio::time::sleep(Duration::from_millis(100)).await;
             assert!(
                 !done.load(Ordering::SeqCst),
                 "cleanup must wait while a download holds the lock"
