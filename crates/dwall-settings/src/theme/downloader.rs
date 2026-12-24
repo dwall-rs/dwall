@@ -706,10 +706,23 @@ pub fn cleanup_stale_partials(
     themes_directory: &Path,
     customized_themes_directory: &Path,
 ) -> usize {
+    cleanup_stale_partials_in(
+        themes_directory,
+        customized_themes_directory,
+        &download_scratch_dir(),
+    )
+}
+
+/// The same pass with an explicit scratch directory (tests use a temporary one).
+fn cleanup_stale_partials_in(
+    themes_directory: &Path,
+    customized_themes_directory: &Path,
+    scratch_directory: &Path,
+) -> usize {
     let _download = DOWNLOAD_LOCK.blocking_lock();
     cleanup_for_roots(
         &[themes_directory, customized_themes_directory],
-        &download_scratch_dir(),
+        scratch_directory,
         STALE_PARTIAL_MAX_AGE,
     )
 }
@@ -1380,11 +1393,16 @@ async fn swap_staged_theme(
                 Ok(()) => {
                     restore_marker(theme_dir, BACKUP_MARKER, previous_marker.as_deref()).await;
                 }
-                Err(restore) => error!(
-                    theme_dir = %theme_dir.display(),
-                    error = %restore,
-                    "Failed to restore the previous theme after a failed swap"
-                ),
+                Err(restore) => {
+                    error!(
+                        theme_dir = %theme_dir.display(),
+                        error = %restore,
+                        "Failed to restore the previous theme after a failed swap"
+                    );
+                    // The old theme stays at `<id>.old`: put its own marker file back there
+                    // so the interrupted-swap recovery does not delete it as ours.
+                    restore_marker(&backup_dir, BACKUP_MARKER, previous_marker.as_deref()).await;
+                }
             }
         }
         parked_guard.restore().await;
@@ -2038,22 +2056,94 @@ azimuth = 20.0
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// Startup cleanup runs on a blocking thread and takes the same lock a download uses;
+    /// Startup cleanup runs on a blocking thread and takes the same lock a download uses:
+    /// it must wait for an in-flight download (the lock is held here by the test) and
     /// `blocking_lock` inside spawn_blocking must not panic.
     #[test]
-    fn startup_cleanup_can_take_the_download_lock_from_a_blocking_thread() {
-        let acquired = runtime().block_on(async {
-            tokio::task::spawn_blocking(|| {
-                let _guard = DOWNLOAD_LOCK.blocking_lock();
-                true
-            })
-            .await
-            .expect("the blocking task runs")
+    fn cleanup_waits_for_the_download_lock() {
+        let root = scratch_themes_directory("cleanup_lock_wait");
+        let other = scratch_themes_directory("cleanup_lock_wait_other");
+        let scratch_root = scratch_themes_directory("cleanup_lock_wait_scratch");
+        let scratch = scratch_root.to_path_buf();
+        std::fs::create_dir_all(scratch.join("orphaned")).unwrap();
+        std::fs::create_dir(scratch.join("orphaned").join("Old-1")).unwrap();
+
+        let done = Arc::new(AtomicBool::new(false));
+        let done_in_task = Arc::clone(&done);
+        let themes = root.to_path_buf();
+        let customized = other.to_path_buf();
+        let cleanup_scratch = scratch.clone();
+
+        runtime().block_on(async {
+            let guard = DOWNLOAD_LOCK.lock().await;
+            let handle = tokio::task::spawn_blocking(move || {
+                let removed = cleanup_stale_partials_in(&themes, &customized, &cleanup_scratch);
+                done_in_task.store(true, Ordering::SeqCst);
+                removed
+            });
+
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            assert!(
+                !done.load(Ordering::SeqCst),
+                "cleanup must wait while a download holds the lock"
+            );
+
+            drop(guard);
+            assert_eq!(handle.await.expect("the blocking task runs"), 1);
         });
 
-        assert!(acquired, "cleanup can hold the download lock from spawn_blocking");
+        assert!(done.load(Ordering::SeqCst));
+        assert!(!scratch.join("orphaned").join("Old-1").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
+    /// Parking refuses a directory tree containing a junction/link, leaves the source
+    /// untouched, and does not copy the link target into the cache.
+    #[cfg(windows)]
+    #[test]
+    fn parking_refuses_a_tree_containing_a_junction() {
+        let root = scratch_themes_directory("parking_junction");
+        let scratch_root = scratch_themes_directory("parking_junction_scratch");
+        let scratch = &*scratch_root;
+        let target = scratch_root.join("outside_target");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("secret.txt"), b"outside").unwrap();
+        let source = root.join("Summer.staging");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("solar.json"), "[]").unwrap();
+        let linked = source.join("linked");
+        let created = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&linked)
+            .arg(&target)
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !created {
+            eprintln!("skipping: could not create a junction in this environment");
+            return;
+        }
+
+        let error = runtime()
+            .block_on(park_unowned_directory(&source, scratch, None))
+            .expect_err("a tree with a link is not parked");
+
+        assert!(error.to_string().contains("symbolic link"), "{error}");
+        assert!(
+            source.join("solar.json").is_file(),
+            "the source tree is left untouched"
+        );
+        let recovery = scratch.join("recovery");
+        let leftovers: Vec<_> = fs::read_dir(&recovery)
+            .map(|entries| entries.flatten().collect())
+            .unwrap_or_default();
+        assert!(
+            leftovers.is_empty(),
+            "the partial copy is removed: {leftovers:?}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
     /// An existing ancestor is resolved even when the leaf does not exist yet.
     #[test]
     fn path_contains_resolves_an_existing_ancestor_when_the_leaf_is_missing() {
