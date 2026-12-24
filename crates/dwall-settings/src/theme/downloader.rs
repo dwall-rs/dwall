@@ -105,6 +105,13 @@ impl Drop for ScratchGuard {
 pub struct ThemeDownloader {
     task_tracker: DownloadTaskManager,
     http_client: HttpClient,
+    /// Serialises downloads across ids.
+    ///
+    /// The tracker only blocks a second download of the same id, but one theme's staging
+    /// directory (`<id>.staging`) is another theme's final directory when that theme's id
+    /// ends in `.staging`. Running two downloads at once would let one install or delete
+    /// the other's directory, so the whole download/extract/swap sequence is serialised.
+    download_lock: tokio::sync::Mutex<()>,
 }
 
 impl ThemeDownloader {
@@ -112,6 +119,7 @@ impl ThemeDownloader {
         Self {
             task_tracker: DownloadTaskManager::new(),
             http_client,
+            download_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -125,6 +133,7 @@ impl ThemeDownloader {
         theme_id: &str,
         progress_emitter: Option<&ProgressEmitter<'_, R>>,
     ) -> DwallSettingsResult<PathBuf> {
+        let _download = self.download_lock.lock().await;
         let cancel_flag = self.task_tracker.add_task(theme_id)?;
         let _task_guard = DownloadTaskGuard {
             tracker: &self.task_tracker,
@@ -187,7 +196,7 @@ impl ThemeDownloader {
         // theme named like one) is parked in the cache rather than deleted or allowed to
         // block the download.
         clear_previous_staging(themes_directory, &scratch_directory, &staging_dir).await?;
-        create_staging_directory(&staging_dir).await?;
+        create_staging_directory(themes_directory, &staging_dir).await?;
         if !mark_artifact(&staging_dir, STAGING_MARKER, theme_id).await {
             cleanup_dir(&staging_dir).await;
             return Err(DwallSettingsError::Other(format!(
@@ -731,7 +740,14 @@ async fn stage_archive(
 /// equal ids), or a user directory, may have appeared since the ownership check. Adopting
 /// an existing directory would mark it as this download's and then delete it on failure,
 /// so an existing path aborts this attempt without touching it.
-async fn create_staging_directory(staging_dir: &Path) -> DwallSettingsResult<()> {
+async fn create_staging_directory(
+    themes_directory: &Path,
+    staging_dir: &Path,
+) -> DwallSettingsResult<()> {
+    // The exclusive create below only makes the leaf; on a fresh profile the themes root
+    // itself does not exist yet and this call used to create it through create_dir_all.
+    create_dir_if_missing(themes_directory).await?;
+
     match fs::create_dir(staging_dir).await {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -1589,7 +1605,7 @@ azimuth = 20.0
         fs::write(staging.join("solar.json"), "[]").unwrap();
 
         let error = runtime()
-            .block_on(create_staging_directory(&staging))
+            .block_on(create_staging_directory(&root, &staging))
             .expect_err("an existing directory is not adopted");
 
         assert!(
@@ -1600,6 +1616,26 @@ azimuth = 20.0
             staging.join("solar.json").is_file(),
             "the existing directory is untouched"
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// On a fresh profile the themes root does not exist yet; creating the staging
+    /// directory exclusively has to create the root first.
+    #[test]
+    fn a_missing_themes_root_is_created_for_the_staging_directory() {
+        let root = scratch_themes_directory("staging_fresh_root");
+        let missing_root = root.join("themes");
+        assert!(!missing_root.exists());
+
+        runtime()
+            .block_on(create_staging_directory(
+                &missing_root,
+                &missing_root.join("Demo.staging"),
+            ))
+            .expect("the themes root is created");
+
+        assert!(missing_root.join("Demo.staging").is_dir());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2218,15 +2254,18 @@ azimuth = 20.0
     /// the cache orphan directory must not turn its themes into parked copies.
     #[test]
     fn a_customized_root_inside_the_orphan_directory_is_not_collected() {
-        let root = scratch_themes_directory("custom_orphan");
-        let scratch = root.join("scratch");
+        // Siblings: the download root does not overlap the cache, so only the customized
+        // root can trigger the guard.
+        let root = scratch_themes_directory("custom_orphan_themes");
+        let scratch_root = scratch_themes_directory("custom_orphan_scratch");
+        let scratch = &*scratch_root;
         let orphaned = scratch.join("orphaned");
         std::fs::create_dir_all(&orphaned).unwrap();
         std::fs::create_dir(orphaned.join("Summer")).unwrap();
         std::fs::write(orphaned.join("Summer").join("solar.json"), "[]").unwrap();
 
         assert_eq!(
-            cleanup_for_roots(&[&root, &orphaned], &scratch, Duration::ZERO),
+            cleanup_for_roots(&[&root, &orphaned], scratch, Duration::ZERO),
             0,
             "the customized root overlaps the cache, so neither cache scan runs"
         );
