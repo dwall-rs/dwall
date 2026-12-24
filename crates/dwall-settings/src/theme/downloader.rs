@@ -408,6 +408,13 @@ const STAGING_MARKER: &str = ".dwall-staging";
 /// Marker written into the previous installation while a swap replaces it.
 const BACKUP_MARKER: &str = ".dwall-backup";
 
+/// Largest `.dwall-backup` file the swap will carry across an aborted update.
+///
+/// The marker this module writes holds a theme id, at most a few hundred bytes. A larger
+/// pre-existing file of that name is a theme's own file: refusing the swap is better than
+/// allocating it in memory, and continuing without preserving it would lose it on abort.
+const MAX_BACKUP_MARKER_BYTES: u64 = 4096;
+
 /// Whether `directory` carries `marker` for exactly `theme_id`.
 ///
 /// The marker records the theme id it belongs to: a theme may be installed under a name
@@ -655,8 +662,8 @@ async fn clear_previous_staging(
 /// Deleting it could destroy a hand-placed theme with that name; leaving it would block
 /// the download forever. Parking it in the cache keeps the bytes, clears the path, and
 /// the stale cleanup collects the parked copy after its age limit. The move copies when
-/// the cache is on another volume (a themes directory may be), and the parked marker
-/// resets the age the cleanup measures so an old directory is not collected immediately.
+/// the cache is on another volume (a themes directory may be), and the parking time is
+/// encoded in the parked name so an old directory is not collected immediately.
 async fn park_unowned_directory(
     directory: &Path,
     scratch_directory: &Path,
@@ -759,8 +766,9 @@ fn backup_directory(theme_dir: &Path) -> PathBuf {
 /// Moves `staging_dir` onto `theme_dir`, keeping the installed copy recoverable.
 ///
 /// The previous directory is renamed aside first, so a failed move can put it back;
-/// it is deleted only after the replacement is in place. A backup left by a crash is
-/// removed before it is used again (the download lock rules out a live writer).
+/// it is deleted only after the replacement is in place. A marked backup left by an
+/// interrupted swap is restored before a fresh one is taken (the download lock rules
+/// out a live writer).
 async fn swap_staged_theme(
     staging_dir: &Path,
     theme_dir: &Path,
@@ -798,8 +806,33 @@ async fn swap_staged_theme(
     }
 
     // A theme can ship a file named like the backup marker; it is put back when the swap
-    // aborts instead of being left overwritten or deleted.
-    let previous_marker = fs::read(theme_dir.join(BACKUP_MARKER)).await.ok();
+    // aborts instead of being left overwritten or deleted. Only a missing entry means
+    // "no marker": an existing file is read within a bound, or the swap stops before it
+    // is overwritten. An entry that is not a regular file is refused the same way —
+    // writing through a link or over a directory would change something this swap cannot
+    // restore.
+    let marker_path = theme_dir.join(BACKUP_MARKER);
+    let previous_marker = match fs::symlink_metadata(&marker_path).await {
+        Ok(metadata) if metadata.is_file() => {
+            if metadata.len() > MAX_BACKUP_MARKER_BYTES {
+                return Err(std::io::Error::other(format!(
+                    "{} is larger than the {} bytes this swap preserves; move or shrink it before updating the theme",
+                    marker_path.display(),
+                    MAX_BACKUP_MARKER_BYTES
+                )));
+            }
+
+            Some(fs::read(&marker_path).await?)
+        }
+        Ok(_) => {
+            return Err(std::io::Error::other(format!(
+                "{} is not a regular file; the swap was stopped without changing it",
+                marker_path.display()
+            )));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
 
     if had_previous {
         // The marker has to be written before the rename: a drop between the rename and
@@ -1250,6 +1283,75 @@ azimuth = 20.0
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// A theme's own file named like the marker is not loaded without a bound: the swap
+    /// refuses an oversized one before it writes or renames anything.
+    #[test]
+    fn an_oversized_backup_marker_file_stops_the_swap_untouched() {
+        let root = scratch_themes_directory("marker_too_large");
+        let theme_dir = root.join("Demo");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(theme_dir.join("solar.json"), "[]").unwrap();
+        let marker = theme_dir.join(BACKUP_MARKER);
+        fs::write(&marker, vec![b'x'; MAX_BACKUP_MARKER_BYTES as usize + 1]).unwrap();
+        let staging = root.join("Demo.staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("new.jpg"), b"new").unwrap();
+
+        let error = runtime()
+            .block_on(swap_staged_theme(
+                &staging,
+                &theme_dir,
+                &root.join("scratch"),
+            ))
+            .expect_err("an oversized marker file is not loaded");
+
+        assert!(
+            error.to_string().contains("larger than"),
+            "unexpected error: {error}"
+        );
+        assert_eq!(
+            fs::metadata(&marker).unwrap().len(),
+            MAX_BACKUP_MARKER_BYTES + 1,
+            "the theme's file is left untouched"
+        );
+        assert!(theme_dir.join("solar.json").is_file());
+        assert!(staging.join("new.jpg").is_file(), "nothing was moved yet");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// An entry at the marker path that is not a regular file is refused before the swap
+    /// can write to it or remove it on an abort.
+    #[test]
+    fn a_non_file_backup_marker_stops_the_swap_untouched() {
+        let root = scratch_themes_directory("marker_not_file");
+        let theme_dir = root.join("Demo");
+        fs::create_dir_all(&theme_dir).unwrap();
+        fs::write(theme_dir.join("solar.json"), "[]").unwrap();
+        fs::create_dir(theme_dir.join(BACKUP_MARKER)).unwrap();
+        let staging = root.join("Demo.staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("new.jpg"), b"new").unwrap();
+
+        let error = runtime()
+            .block_on(swap_staged_theme(
+                &staging,
+                &theme_dir,
+                &root.join("scratch"),
+            ))
+            .expect_err("a directory at the marker path is not a marker file");
+
+        assert!(
+            error.to_string().contains("not a regular file"),
+            "unexpected error: {error}"
+        );
+        assert!(theme_dir.join(BACKUP_MARKER).is_dir());
+        assert!(theme_dir.join("solar.json").is_file());
+        assert!(staging.join("new.jpg").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// The recovery matters when the replacement then fails: the restored old theme must
     /// be back in place, not lost together with the backup. Before the recovery existed
     /// this state left no theme at all.
@@ -1397,13 +1499,18 @@ azimuth = 20.0
 
     /// A marker that cannot be written aborts the swap before anything is renamed.
     #[test]
+    #[allow(clippy::permissions_set_readonly_false)]
     fn a_marker_that_cannot_be_written_aborts_the_swap() {
         let root = scratch_themes_directory("marker_unwritable");
         let theme_dir = root.join("Demo");
         fs::create_dir_all(&theme_dir).unwrap();
         fs::write(theme_dir.join("solar.json"), "[]").unwrap();
-        // A directory in place of the marker file makes the write fail.
-        fs::create_dir(theme_dir.join(BACKUP_MARKER)).unwrap();
+        let marker = theme_dir.join(BACKUP_MARKER);
+        fs::write(&marker, "user data").unwrap();
+        // A read-only file makes the marker write fail; reading it for preservation works.
+        let mut permissions = fs::metadata(&marker).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&marker, permissions).unwrap();
         let staging = root.join("Demo.staging");
         fs::create_dir_all(&staging).unwrap();
         fs::write(staging.join("new.jpg"), b"new").unwrap();
@@ -1417,9 +1524,17 @@ azimuth = 20.0
             .expect_err("an unmarked backup cannot be recovered later");
 
         assert!(error.to_string().contains("could not mark"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            "user data",
+            "the theme's own file is untouched by the failed mark"
+        );
         assert!(theme_dir.join("solar.json").is_file());
         assert!(staging.join("new.jpg").is_file());
 
+        let mut permissions = fs::metadata(&marker).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(&marker, permissions).unwrap();
         let _ = fs::remove_dir_all(&root);
     }
 
