@@ -702,12 +702,13 @@ fn comparable_components(path: &Path) -> Vec<String> {
 }
 
 /// Case-folded components of `path` with its longest existing ancestor canonicalised and
-/// the not-yet-existing tail appended.
+/// the not-yet-existing tail appended; `None` when an existing entry could not be resolved
+/// (for example a dangling junction).
 ///
 /// A missing leaf cannot be canonicalised, but an alias in its existing prefix (a junction
 /// or 8.3 name) still has to be seen: `C:\ThemeAlias\downloads\new` where `ThemeAlias`
 /// points at the cache is inside that cache before `downloads` exists.
-fn resolved_components(path: &Path) -> Vec<String> {
+fn resolved_components(path: &Path) -> Option<Vec<String>> {
     let mut existing = path;
     let mut missing: Vec<&std::ffi::OsStr> = Vec::new();
 
@@ -717,7 +718,14 @@ fn resolved_components(path: &Path) -> Vec<String> {
             for component in missing.iter().rev() {
                 resolved.push(component);
             }
-            return comparable_components(&resolved);
+            return Some(comparable_components(&resolved));
+        }
+
+        // Only a missing entry may be walked past. An entry that exists but cannot be
+        // resolved (a dangling link or junction) leaves the relationship unknown; the
+        // callers fail closed rather than compare its raw name.
+        if std::fs::symlink_metadata(existing).is_ok() {
+            return None;
         }
 
         match (existing.parent(), existing.file_name()) {
@@ -725,7 +733,7 @@ fn resolved_components(path: &Path) -> Vec<String> {
                 missing.push(name);
                 existing = parent;
             }
-            _ => return comparable_components(path),
+            _ => return None,
         }
     }
 }
@@ -733,12 +741,17 @@ fn resolved_components(path: &Path) -> Vec<String> {
 /// Whether `path` is `ancestor` or inside it, comparing case-insensitively, by raw
 /// components and through the resolved form of the longest existing ancestor (so a
 /// junction or 8.3 alias must not hide the relationship even when the leaf is missing).
+/// An unresolved side is treated as contained: the cache scans and the download preflight
+/// fail closed rather than risk writing into or deleting a user's theme.
 fn path_contains(ancestor: &Path, path: &Path) -> bool {
     if comparable_components(path).starts_with(&comparable_components(ancestor)) {
         return true;
     }
 
-    resolved_components(path).starts_with(&resolved_components(ancestor))
+    match (resolved_components(path), resolved_components(ancestor)) {
+        (Some(path), Some(ancestor)) => path.starts_with(&ancestor),
+        _ => true,
+    }
 }
 
 /// Removes `path` when its own timestamp is at least `max_age` old.
@@ -949,10 +962,10 @@ async fn park_unowned_directory(
 
     match fs::remove_dir_all(directory).await {
         Ok(()) => {
-            let stamp = now_nanos();
+            let mut stamp = now_nanos();
             let mut destination = destination_root.join(format!("{stem}-{stamp}"));
             while destination.exists() {
-                let stamp = stamp.wrapping_add(1);
+                stamp = stamp.wrapping_add(1);
                 destination = destination_root.join(format!("{stem}-{stamp}"));
             }
 
@@ -1912,9 +1925,47 @@ azimuth = 20.0
 
         assert!(path_contains(&existing, &missing_child));
         assert!(!path_contains(&missing_child, &existing));
-        assert!(resolved_components(&missing_child).starts_with(&resolved_components(&existing)));
+        assert!(
+            resolved_components(&missing_child)
+                .unwrap()
+                .starts_with(&resolved_components(&existing).unwrap())
+        );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A junction alias in an existing ancestor is resolved before its missing child exists.
+    #[cfg(windows)]
+    #[test]
+    fn path_contains_resolves_a_junction_with_a_missing_child() {
+        let root = scratch_themes_directory("junction_alias");
+        let target = root.join("cache_downloads");
+        std::fs::create_dir_all(&target).unwrap();
+        let alias = root.join("ThemeAlias");
+        let created = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&alias)
+            .arg(&target)
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !created {
+            eprintln!("skipping: could not create a junction in this environment");
+            return;
+        }
+
+        let missing = alias.join("missing").join("child");
+        assert!(
+            path_contains(&target, &missing),
+            "the alias prefix is resolved even though the leaf is missing"
+        );
+        assert!(
+            path_contains(&alias, &missing),
+            "the raw prefix still matches"
+        );
+        assert!(!path_contains(&missing, &alias));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Copies kept in `<scratch>/recovery` are not aged by cleanup: the directory exists so
