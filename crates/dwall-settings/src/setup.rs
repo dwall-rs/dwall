@@ -76,8 +76,12 @@ pub fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
     // the download budget. Off the setup path, because it walks the themes directory.
     {
         let themes_directory = config.themes_directory().to_path_buf();
+        let customized_themes_directory = config.customized_themes_directory().to_path_buf();
         tauri::async_runtime::spawn_blocking(move || {
-            let removed = crate::theme::downloader::cleanup_stale_partials(&themes_directory);
+            let removed = crate::theme::downloader::cleanup_stale_partials(
+                &themes_directory,
+                &customized_themes_directory,
+            );
             if removed > 0 {
                 info!(removed = removed, "Removed abandoned theme downloads");
             }

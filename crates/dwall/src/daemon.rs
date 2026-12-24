@@ -402,13 +402,59 @@ struct RandomModeState {
 /// chance.
 const RANDOM_REDRAW_AFTER_FAILURES: u32 = 3;
 
-/// Whether a directory name is a leftover of an interrupted download, not a theme.
+/// Marker files the settings downloader writes into its staging and backup directories.
+const STAGING_MARKER: &str = ".dwall-staging";
+const BACKUP_MARKER: &str = ".dwall-backup";
+
+/// Whether two paths name the same directory, resolving aliases when both exist.
+fn same_directory(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// Whether an entry in `themes_directory` is a leftover of an interrupted download.
 ///
-/// The settings app collects these on start-up, but the daemon can run without it, and
-/// `<id>.staging` holds a complete extracted tree: without this check it entered the
-/// random pool under that name and was applied as if it were a theme.
-fn is_download_artifact(name: &str) -> bool {
-    name.ends_with(".staging") || name.ends_with(".old")
+/// A theme id is a directory name, so `Summer.staging` / `Summer.old` can be installed
+/// themes. Only a directory whose marker names its own id is a download artifact; an
+/// unmarked directory stays visible to the daemon like any other installed theme.
+fn is_download_artifact(themes_directory: &std::path::Path, name: &str) -> bool {
+    let (marker, theme_id) = if let Some(theme_id) = name.strip_suffix(".staging") {
+        (STAGING_MARKER, theme_id)
+    } else if let Some(theme_id) = name.strip_suffix(".old") {
+        (BACKUP_MARKER, theme_id)
+    } else {
+        return false;
+    };
+    if theme_id.is_empty() {
+        return false;
+    }
+
+    let marker_path = themes_directory.join(name).join(marker);
+    let Ok(metadata) = std::fs::symlink_metadata(&marker_path) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() > 4096 {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(&marker_path) else {
+        return false;
+    };
+    let mut contents = String::new();
+    use std::io::Read;
+    if Read::take(file, 4097)
+        .read_to_string(&mut contents)
+        .is_err()
+        || contents.len() > 4096
+    {
+        return false;
+    }
+    // A marker left by the previous release is empty; it still proves the directory is
+    // a download leftover for the hide decision (cleanup refuses to delete it, but the
+    // daemon must not list it as an installed theme either).
+    let trimmed = contents.trim();
+    trimmed.is_empty() || trimmed == theme_id.trim()
 }
 
 /// The candidate pool configured for random mode (`None` = every installed theme).
@@ -884,7 +930,8 @@ impl DaemonApplication {
 
         // Only the downloads live under `themes_directory`. A custom theme's directory
         // name is its id, so it may legitimately end in `.old` or `.staging`; the
-        // artifact filter below therefore applies to the first root alone.
+        // artifact filter below therefore applies only to the download root — including
+        // a customized root that names the same directory.
         for (index, directory) in [
             config.themes_directory(),
             config.customized_themes_directory(),
@@ -892,7 +939,10 @@ impl DaemonApplication {
         .into_iter()
         .enumerate()
         {
-            let is_download_root = index == 0;
+            // A customized root that names the download root (same path, case or alias)
+            // must still hide download leftovers.
+            let is_download_root =
+                index == 0 || same_directory(directory, config.themes_directory());
 
             // A missing root is normal on a fresh install; anything else is not, and
             // the caller's "no themes available" warning names neither the directory
@@ -921,7 +971,7 @@ impl DaemonApplication {
                 }
 
                 if let Some(name) = entry.file_name().to_str()
-                    && !(is_download_root && is_download_artifact(name))
+                    && !(is_download_root && is_download_artifact(directory, name))
                     && !themes.iter().any(|existing| existing == name)
                 {
                     themes.push(name.to_string());
@@ -1514,8 +1564,42 @@ mod tests {
         let (config, _config_path, dir) =
             random_config("artifacts", WallpaperMode::Random { pool: None });
 
-        for leftover in ["Alpha.staging", "Alpha.old"] {
-            let theme = dir.join("themes").join(leftover);
+        // A marked directory is a real leftover of a download: its marker names its id.
+        let staging = dir.join("themes").join("Beta.staging");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("solar.json"), "[]").unwrap();
+        std::fs::write(staging.join(STAGING_MARKER), "Beta").unwrap();
+        let backup = dir.join("themes").join("Gamma.old");
+        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::write(backup.join("solar.json"), "[]").unwrap();
+        std::fs::write(backup.join(BACKUP_MARKER), "Gamma").unwrap();
+        let gamma = dir.join("themes").join("Gamma");
+        std::fs::create_dir_all(&gamma).unwrap();
+        std::fs::write(gamma.join("solar.json"), "[]").unwrap();
+
+        // A leading space is a legal theme-id character; the marker comparison trims both
+        // sides exactly as the settings cleanup does, so this leftover stays hidden.
+        let spaced = dir.join("themes").join(" Spaced.staging");
+        std::fs::create_dir_all(&spaced).unwrap();
+        std::fs::write(spaced.join("solar.json"), "[]").unwrap();
+        std::fs::write(spaced.join(STAGING_MARKER), " Spaced").unwrap();
+
+        // A marked backup is a download artifact even when its replacement is missing
+        // (an interrupted swap, or the moment between the two renames): never listed.
+        let backup_only = dir.join("themes").join("Delta.old");
+        std::fs::create_dir_all(&backup_only).unwrap();
+        std::fs::write(backup_only.join("solar.json"), "[]").unwrap();
+        std::fs::write(backup_only.join(BACKUP_MARKER), "Delta").unwrap();
+
+        // An empty marker is the previous release's layout: hide it too, without deleting it.
+        let legacy = dir.join("themes").join("Epsilon.staging");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("solar.json"), "[]").unwrap();
+        std::fs::write(legacy.join(STAGING_MARKER), "").unwrap();
+
+        // An unmarked directory is a theme, even when its id ends in an artifact suffix.
+        for installed in ["Alpha.staging", "Alpha.old"] {
+            let theme = dir.join("themes").join(installed);
             std::fs::create_dir_all(&theme).unwrap();
             std::fs::write(theme.join("solar.json"), "[]").unwrap();
         }
@@ -1529,7 +1613,49 @@ mod tests {
         let daemon = DaemonApplication::with_config_path(dir.join("config.toml"));
         let themes = daemon.list_available_themes(&config).unwrap();
 
-        assert_eq!(themes, vec!["Alpha".to_string(), "Legacy.old".to_string()]);
+        assert_eq!(
+            themes,
+            vec![
+                "Alpha".to_string(),
+                "Alpha.old".to_string(),
+                "Alpha.staging".to_string(),
+                "Gamma".to_string(),
+                "Legacy.old".to_string(),
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When the customized root names the same directory as the download root, the
+    /// custom-root pass must hide marked leftovers too.
+    #[test]
+    fn a_customized_root_equal_to_the_download_root_still_hides_leftovers() {
+        let (_config, config_path, dir) =
+            random_config("same_root", WallpaperMode::Random { pool: None });
+        let themes = dir.join("themes");
+        let themes_text = themes.to_string_lossy().replace('\\', "/");
+        std::fs::write(
+            &config_path,
+            format!(
+                "themes_directory = \"{themes_text}\"\ncustomized_themes_directory = \"{themes_text}\"\n"
+            ),
+        )
+        .unwrap();
+        let mut config = ConfigReader::read_from_path(&config_path).unwrap();
+        config.set_wallpaper_mode(WallpaperMode::Random { pool: None });
+
+        let leftover = themes.join("Gamma.staging");
+        std::fs::create_dir_all(&leftover).unwrap();
+        std::fs::write(leftover.join("solar.json"), "[]").unwrap();
+        std::fs::write(leftover.join(STAGING_MARKER), "Gamma").unwrap();
+
+        let daemon = DaemonApplication::with_config_path(dir.join("config.toml"));
+        let themes = daemon.list_available_themes(&config).unwrap();
+        assert!(
+            !themes.contains(&"Gamma.staging".to_string()),
+            "the marked leftover is hidden in both passes: {themes:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

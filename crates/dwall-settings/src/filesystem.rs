@@ -72,10 +72,10 @@ const DOWNLOAD_SUFFIX_UNITS: usize = 8;
 
 /// Validates a theme id that is about to be downloaded.
 ///
-/// A downloaded theme is stored as `<id>.staging` and `<id>.zip.tmp` before it becomes
-/// `<id>`, so an id at the 255-unit limit would compose a component Windows cannot
-/// create and the download would fail on its first write. The custom-directory limit
-/// stays at 255: those ids are never given a suffix.
+/// A downloaded theme is staged as `<id>.staging` (and its archive as `<id>.zip.tmp` in
+/// the cache) before it becomes `<id>`, so an id at the 255-unit limit would compose a
+/// component Windows cannot create and the download would fail on its first write. The
+/// custom-directory limit stays at 255: those ids are never given a suffix.
 pub fn validate_download_theme_id(theme_id: &str) -> DwallSettingsResult<()> {
     validate_theme_id(theme_id)?;
 

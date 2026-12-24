@@ -4,6 +4,16 @@ use std::path::PathBuf;
 
 use dwall::DWALL_CACHE_DIR;
 
+/// Directory holding this app's download scratch files.
+///
+/// It lives under the cache directory, not under a themes root: a theme id is a
+/// directory name, so every name inside a themes root is a legal theme, and the
+/// stale-download cleanup must be able to treat this whole directory as its own. The
+/// archive is only read after the transfer completed, so it needs no particular volume.
+pub fn download_scratch_dir() -> PathBuf {
+    DWALL_CACHE_DIR.join("downloads")
+}
+
 /// Resolves file system paths for theme storage
 pub struct ThemePathResolver;
 
@@ -23,16 +33,14 @@ impl ThemePathResolver {
             .join(format!("{theme_id}.staging"))
     }
 
-    /// Get the path for the theme zip file
-    pub fn zip_path(config: &dwall::Config, theme_id: &str) -> PathBuf {
-        config.themes_directory().join(format!("{theme_id}.zip"))
+    /// The archive an extracted theme was downloaded as, inside the scratch directory.
+    pub fn zip_path(theme_id: &str) -> PathBuf {
+        download_scratch_dir().join(format!("{theme_id}.zip"))
     }
 
-    /// Get the path for the temporary download file
-    pub fn temp_zip_path(config: &dwall::Config, theme_id: &str) -> PathBuf {
-        config
-            .themes_directory()
-            .join(format!("{theme_id}.zip.tmp"))
+    /// The partial transfer the next attempt resumes, inside the scratch directory.
+    pub fn temp_zip_path(theme_id: &str) -> PathBuf {
+        download_scratch_dir().join(format!("{theme_id}.zip.tmp"))
     }
 
     /// Get the thumbnails directory for a theme
