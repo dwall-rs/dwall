@@ -103,36 +103,27 @@ impl Drop for ScratchGuard {
     }
 }
 
-/// Puts a parked theme back at its original path when a download or swap fails or is
-/// dropped before installation.
+/// Puts a parked theme back at its original path when a download or swap fails before
+/// installation.
 ///
-/// Declared before the `ScratchGuard`, so on a drop the staging directory is cleaned up
-/// first and the user's parked copy is restored afterwards; explicit error paths disarm
-/// the `ScratchGuard` for the same reason. If the original path is still occupied (the
-/// staging cleanup could not finish) or the restore fails, the complete copy is moved to
-/// `<scratch>/recovery`, which no age-based cleanup scans, instead of staying in the aged
-/// orphan directory.
+/// The parked copy lives in `<scratch>/recovery`, which no age-based cleanup scans, for
+/// the whole update; `restore` renames (or copies) it back to the original path, and
+/// `finalize_parked_directory` moves it to the age-scanned orphan directory only after
+/// the install commits. There is deliberately no `Drop` behaviour: Tauri spawns async
+/// commands detached, so cancellation never drops the future, and on the remaining
+/// unwind path the copy is simply left in the protected recovery directory instead of
+/// in-drop filesystem work racing an extraction worker.
 struct ParkedRestoreGuard {
     parked: Option<PathBuf>,
     original: PathBuf,
-    scratch_directory: PathBuf,
-    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl ParkedRestoreGuard {
-    fn new(original: PathBuf, scratch_directory: PathBuf) -> Self {
+    fn new(original: PathBuf) -> Self {
         Self {
             parked: None,
             original,
-            scratch_directory,
-            cancel: None,
         }
-    }
-
-    /// Also stop an extraction worker on drop before restoring the original path.
-    fn with_cancel(mut self, cancel: Arc<AtomicBool>) -> Self {
-        self.cancel = Some(cancel);
-        self
     }
 
     fn set(&mut self, parked: PathBuf) {
@@ -147,10 +138,11 @@ impl ParkedRestoreGuard {
     fn disarm(&mut self) {
         self.parked = None;
     }
-}
 
-impl Drop for ParkedRestoreGuard {
-    fn drop(&mut self) {
+    /// Puts the parked theme back. Call only after the staging directory is gone and the
+    /// scratch guard is disarmed. If the original path is occupied or the restore fails,
+    /// the complete copy stays in the protected recovery directory and a warning names it.
+    async fn restore(&mut self) {
         let Some(parked) = self.parked.take() else {
             return;
         };
@@ -158,25 +150,12 @@ impl Drop for ParkedRestoreGuard {
             return;
         }
 
-        if let Some(cancel) = &self.cancel {
-            cancel.store(true, Ordering::Relaxed);
-            // The extraction worker runs on its own thread; give it a chance to observe the
-            // flag and stop writing before the user's directory is put back at this path.
-            for _ in 0..100 {
-                if !self.original.exists() {
-                    break;
-                }
-                let _ = std::fs::remove_dir_all(&self.original);
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
-
         if !self.original.exists() {
-            if std::fs::rename(&parked, &self.original).is_ok() {
+            if fs::rename(&parked, &self.original).await.is_ok() {
                 return;
             }
             if copy_tree_over(&parked, &self.original).is_ok() {
-                let _ = std::fs::remove_dir_all(&parked);
+                let _ = fs::remove_dir_all(&parked).await;
                 return;
             }
         }
@@ -184,7 +163,6 @@ impl Drop for ParkedRestoreGuard {
         warn!(
             parked = %parked.display(),
             original = %self.original.display(),
-            recovery = %self.scratch_directory.join("recovery").display(),
             "Failed to restore a parked theme; the complete copy stays in the protected recovery directory"
         );
     }
@@ -268,9 +246,7 @@ impl ThemeDownloader {
         // Restores a parked `<id>.staging` if this call returns or is dropped before the
         // new theme is installed. Declared before the scratch guard so a drop cleans the
         // staging directory first and restores the user's copy afterwards.
-        let mut parked_staging =
-            ParkedRestoreGuard::new(staging_dir.clone(), scratch_directory.clone())
-                .with_cancel(Arc::clone(&cancel_flag));
+        let mut parked_staging = ParkedRestoreGuard::new(staging_dir.clone());
 
         // Cleans these up if this future is dropped before the download finishes; the
         // one path that keeps a file disarms it below. It starts disarmed: the staging
@@ -297,6 +273,7 @@ impl ThemeDownloader {
             self.handle_download_error(&temp_path, &e).await;
             // A non-empty partial is kept on purpose: the next attempt resumes it.
             scratch.disarm();
+            parked_staging.restore().await;
             return Err(e);
         }
 
@@ -306,6 +283,7 @@ impl ThemeDownloader {
         if cancel_flag.load(Ordering::Relaxed) {
             let _ = fs::remove_file(&temp_path).await;
             scratch.disarm();
+            parked_staging.restore().await;
             return Err(DwallSettingsError::Cancelled);
         }
 
@@ -326,11 +304,16 @@ impl ThemeDownloader {
         {
             parked_staging.set(parked);
         }
-        create_staging_directory(themes_directory, &staging_dir).await?;
+        if let Err(error) = create_staging_directory(themes_directory, &staging_dir).await {
+            parked_staging.restore().await;
+            return Err(error);
+        }
         // The directory is this download's the moment the exclusive create succeeded.
         scratch.arm();
         if !mark_artifact(&staging_dir, STAGING_MARKER, theme_id).await {
             cleanup_dir(&staging_dir).await;
+            scratch.disarm();
+            parked_staging.restore().await;
             return Err(DwallSettingsError::Other(format!(
                 "could not mark the staging directory {}; the download was stopped so it cannot be confused with an installed theme",
                 staging_dir.display()
@@ -348,12 +331,14 @@ impl ThemeDownloader {
         if let Err(e) = extract_result {
             cleanup_dir(&staging_dir).await;
             scratch.disarm();
+            parked_staging.restore().await;
             return Err(e);
         }
 
         if cancel_flag.load(Ordering::Relaxed) {
             cleanup_dir(&staging_dir).await;
             scratch.disarm();
+            parked_staging.restore().await;
             return Err(DwallSettingsError::Cancelled);
         }
 
@@ -364,6 +349,7 @@ impl ThemeDownloader {
         if !mark_artifact(&staging_dir, STAGING_MARKER, theme_id).await {
             cleanup_dir(&staging_dir).await;
             scratch.disarm();
+            parked_staging.restore().await;
             return Err(DwallSettingsError::Other(format!(
                 "could not mark the staging directory {}; the download was stopped so it cannot be confused with an installed theme",
                 staging_dir.display()
@@ -372,6 +358,7 @@ impl ThemeDownloader {
         if let Err(error) = remove_marker_entry(&staging_dir.join(BACKUP_MARKER)).await {
             cleanup_dir(&staging_dir).await;
             scratch.disarm();
+            parked_staging.restore().await;
             return Err(DwallSettingsError::Other(format!(
                 "could not remove an archive-supplied backup marker from {}: {error}",
                 staging_dir.display()
@@ -397,6 +384,7 @@ impl ThemeDownloader {
             Err(e) => {
                 cleanup_dir(&staging_dir).await;
                 scratch.disarm();
+                parked_staging.restore().await;
                 return Err(DwallSettingsError::Other(e.to_string()));
             }
         };
@@ -410,6 +398,7 @@ impl ThemeDownloader {
             );
             cleanup_dir(&staging_dir).await;
             scratch.disarm();
+            parked_staging.restore().await;
             return Err(e);
         }
 
@@ -425,6 +414,7 @@ impl ThemeDownloader {
         if let Err(e) = swap_staged_theme(&staging_dir, &theme_dir, &scratch_directory).await {
             cleanup_dir(&staging_dir).await;
             scratch.disarm();
+            parked_staging.restore().await;
             error!(
                 theme_dir = %theme_dir.display(),
                 error = %e,
@@ -1260,15 +1250,20 @@ async fn swap_staged_theme(
     let backup_dir = backup_directory(theme_dir);
     let mut had_previous = theme_dir.is_dir();
     // Restores an unowned `<id>.old` parked for this swap if it fails or is dropped.
-    let mut parked_guard =
-        ParkedRestoreGuard::new(backup_dir.clone(), scratch_directory.to_path_buf());
+    let mut parked_guard = ParkedRestoreGuard::new(backup_dir.clone());
 
     if backup_dir.is_dir() {
         // `<id>.old` may be an installed theme with that name; only a backup marked with
         // this very theme id may be touched. Anything else is parked in the cache, so the
         // update can proceed without deleting the user's directory.
         if !has_artifact_marker(&backup_dir, BACKUP_MARKER, theme_id) {
-            park_unowned_directory(&backup_dir, scratch_directory, Some(&mut parked_guard)).await?;
+            if let Err(error) =
+                park_unowned_directory(&backup_dir, scratch_directory, Some(&mut parked_guard))
+                    .await
+            {
+                parked_guard.restore().await;
+                return Err(error);
+            }
         } else {
             // An earlier swap was interrupted after parking the old theme: the backup is
             // the only copy left, so put it back before taking a fresh one.
@@ -1294,6 +1289,7 @@ async fn swap_staged_theme(
     let previous_marker = match fs::symlink_metadata(&marker_path).await {
         Ok(metadata) if metadata.is_file() => {
             if metadata.len() > MAX_BACKUP_MARKER_BYTES {
+                parked_guard.restore().await;
                 return Err(std::io::Error::other(format!(
                     "{} is larger than the {} bytes this swap preserves; move or shrink it before updating the theme",
                     marker_path.display(),
@@ -1306,6 +1302,7 @@ async fn swap_staged_theme(
                 .take(MAX_BACKUP_MARKER_BYTES + 1)
                 .read_to_end(&mut bytes)?;
             if bytes.len() as u64 > MAX_BACKUP_MARKER_BYTES {
+                parked_guard.restore().await;
                 return Err(std::io::Error::other(format!(
                     "{} grew past the {} bytes this swap preserves; move or shrink it before updating the theme",
                     marker_path.display(),
@@ -1315,6 +1312,7 @@ async fn swap_staged_theme(
             Some(bytes)
         }
         Ok(_) => {
+            parked_guard.restore().await;
             return Err(std::io::Error::other(format!(
                 "{} is not a regular file; the swap was stopped without changing it",
                 marker_path.display()
@@ -1322,6 +1320,7 @@ async fn swap_staged_theme(
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
+            parked_guard.restore().await;
             return Err(error);
         }
     };
@@ -1333,6 +1332,7 @@ async fn swap_staged_theme(
         // preserved while the swap runs, but it is put back when the swap aborts.
         if !mark_artifact(theme_dir, BACKUP_MARKER, theme_id).await {
             restore_marker(theme_dir, BACKUP_MARKER, previous_marker.as_deref()).await;
+            parked_guard.restore().await;
             return Err(std::io::Error::other(format!(
                 "could not mark {} as the backup of this swap",
                 theme_dir.display()
@@ -1341,6 +1341,7 @@ async fn swap_staged_theme(
 
         if let Err(error) = fs::rename(theme_dir, &backup_dir).await {
             restore_marker(theme_dir, BACKUP_MARKER, previous_marker.as_deref()).await;
+            parked_guard.restore().await;
             return Err(error);
         }
     }
@@ -1358,6 +1359,7 @@ async fn swap_staged_theme(
                 ),
             }
         }
+        parked_guard.restore().await;
         return Err(error);
     }
 
@@ -2093,17 +2095,17 @@ azimuth = 20.0
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("solar.json"), "[]").unwrap();
 
-        let mut guard = ParkedRestoreGuard::new(source.clone(), scratch.to_path_buf());
+        let mut guard = ParkedRestoreGuard::new(source.clone());
         let parked = runtime()
             .block_on(park_unowned_directory(&source, scratch, Some(&mut guard)))
             .expect("the directory is parked");
         assert!(!source.exists());
         assert!(parked.join("solar.json").is_file());
 
-        drop(guard);
+        runtime().block_on(guard.restore());
         assert!(
             source.join("solar.json").is_file(),
-            "dropping the guard puts the user's theme back"
+            "restoring the guard puts the user's theme back"
         );
         assert!(!parked.exists());
 
@@ -2121,10 +2123,9 @@ azimuth = 20.0
         std::fs::create_dir_all(&parked).unwrap();
         std::fs::write(parked.join("solar.json"), "[]").unwrap();
 
-        {
-            let mut guard = ParkedRestoreGuard::new(original.clone(), root.join("scratch"));
-            guard.set(parked.clone());
-        }
+        let mut guard = ParkedRestoreGuard::new(original.clone());
+        guard.set(parked.clone());
+        runtime().block_on(guard.restore());
         assert!(original.join("solar.json").is_file());
         assert!(!parked.exists());
 
@@ -2132,10 +2133,9 @@ azimuth = 20.0
         // is (the protected recovery directory).
         std::fs::create_dir_all(&parked).unwrap();
         std::fs::write(parked.join("solar.json"), "[]").unwrap();
-        {
-            let mut guard = ParkedRestoreGuard::new(original.clone(), root.join("scratch"));
-            guard.set(parked.clone());
-        }
+        let mut guard = ParkedRestoreGuard::new(original.clone());
+        guard.set(parked.clone());
+        runtime().block_on(guard.restore());
         assert!(original.join("solar.json").is_file());
         assert!(
             parked.join("solar.json").is_file(),
