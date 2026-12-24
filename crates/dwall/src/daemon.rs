@@ -442,11 +442,7 @@ fn is_download_artifact(themes_directory: &std::path::Path, name: &str) -> bool 
     {
         return false;
     }
-    if contents.trim() != theme_id.trim() {
-        return false;
-    }
-
-    marker != BACKUP_MARKER || themes_directory.join(theme_id).is_dir()
+    contents.trim() == theme_id.trim()
 }
 
 /// The candidate pool configured for random mode (`None` = every installed theme).
@@ -1571,6 +1567,13 @@ mod tests {
         std::fs::create_dir_all(&spaced).unwrap();
         std::fs::write(spaced.join("solar.json"), "[]").unwrap();
         std::fs::write(spaced.join(STAGING_MARKER), " Spaced").unwrap();
+
+        // A marked backup is a download artifact even when its replacement is missing
+        // (an interrupted swap, or the moment between the two renames): never listed.
+        let backup_only = dir.join("themes").join("Delta.old");
+        std::fs::create_dir_all(&backup_only).unwrap();
+        std::fs::write(backup_only.join("solar.json"), "[]").unwrap();
+        std::fs::write(backup_only.join(BACKUP_MARKER), "Delta").unwrap();
 
         // An unmarked directory is a theme, even when its id ends in an artifact suffix.
         for installed in ["Alpha.staging", "Alpha.old"] {
