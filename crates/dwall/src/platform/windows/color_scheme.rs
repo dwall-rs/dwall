@@ -270,8 +270,9 @@ mod tests {
     }
 
     /// Only a 4-byte `REG_DWORD` holding 0 or 1 is a usable theme value. A short
-    /// `REG_SZ` read into the DWORD buffer used to be taken as a random value, a wrong
-    /// length used to fail the read every cycle, and any non-1 DWORD was called dark.
+    /// `REG_SZ` read into the DWORD buffer used to be taken as a random value, a shorter
+    /// value was read as partial data, an oversized value failed the read every cycle,
+    /// and any non-1 DWORD was called dark.
     #[test]
     fn a_theme_value_is_only_a_zero_or_one_dword() {
         assert_eq!(decode_scheme(REG_DWORD, 4, 0), Some(ColorScheme::Dark));
@@ -292,8 +293,8 @@ mod tests {
     /// The whole read path against scratch HKCU\Software values: a valid 0/1 DWORD is
     /// decoded; a non-0/1 DWORD, a short or oversized `REG_SZ`, a 2-byte DWORD holding
     /// 1, a `REG_SZ` whose bytes look like 1, and a missing value all become `None` so
-    /// the write path can repair them. The last two make the type and length check (not
-    /// the 0/1 value check) the deciding factor.
+    /// the write path can repair them. The `string_one_bytes` and `short_dword_one`
+    /// cases make the type and length check (not the 0/1 value check) the deciding factor.
     #[test]
     fn read_scheme_accepts_only_a_four_byte_zero_or_one_dword() {
         use windows::Win32::System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE, REG_VALUE_TYPE};
