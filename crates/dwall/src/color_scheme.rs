@@ -215,15 +215,12 @@ pub enum DaylightState {
 
 impl DaylightState {
     /// Detect the extreme state by sampling solar altitudes at 24 whole hours.
-    pub fn detect(position: &Position, date: Date, config: &ThresholdConfig) -> Self {
-        Self::detect_at(position, date, config, Offset::local_offset())
-    }
-
-    /// [`detect`](Self::detect) with the time zone supplied.
     ///
-    /// The 24 samples are taken on the local clock, so the machine's zone moves
-    /// them; pinning the offset is what makes the result reproducible in a test.
-    fn detect_at(
+    /// The 24 samples are taken on the local clock, so the caller passes the offset of
+    /// the local time it is asking about (the same offset as `now`). Reading the system
+    /// zone here would sample a different clock whenever that offset failed to load,
+    /// and a failed query used to be indistinguishable from UTC.
+    pub fn detect(
         position: &Position,
         date: Date,
         config: &ThresholdConfig,
@@ -404,6 +401,7 @@ pub(crate) struct CachedThreshold {
 pub(crate) struct CachedDaylightState {
     pub(crate) position: Position,
     pub(crate) date: Date,
+    pub(crate) offset: Offset,
     pub(crate) state: DaylightState,
 }
 
@@ -463,6 +461,7 @@ fn cached_threshold(position: &Position) -> ThresholdConfig {
 fn cached_daylight_state(
     position: &Position,
     date: Date,
+    offset: Offset,
     threshold: &ThresholdConfig,
 ) -> DaylightState {
     let cache = get_cache();
@@ -470,15 +469,17 @@ fn cached_daylight_state(
     if let Some(cached) = cache.get::<CachedDaylightState>()
         && cached.position == *position
         && cached.date == date
+        && cached.offset == offset
     {
         return cached.state;
     }
 
-    let state = DaylightState::detect(position, date, threshold);
+    let state = DaylightState::detect(position, date, threshold, offset);
     cache.set(
         CachedDaylightState {
             position: *position,
             date,
+            offset,
             state,
         },
         DERIVED_TTL,
@@ -505,8 +506,12 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         current_scheme: ColorScheme,
     ) -> ColorScheme {
         let threshold_config = cached_threshold(geographic_position);
-        let daylight_state =
-            cached_daylight_state(geographic_position, now.date(), &threshold_config);
+        let daylight_state = cached_daylight_state(
+            geographic_position,
+            now.date(),
+            now.offset(),
+            &threshold_config,
+        );
 
         determine_color_scheme_with_hysteresis(
             solar_position,
@@ -828,8 +833,8 @@ mod tests {
         let today = date(2026, Month::June, 21);
         let before = counters::read(&counters::DAYLIGHT_STATES);
 
-        let first = cached_daylight_state(&position, today, &threshold);
-        let second = cached_daylight_state(&position, today, &threshold);
+        let first = cached_daylight_state(&position, today, utc(), &threshold);
+        let second = cached_daylight_state(&position, today, utc(), &threshold);
 
         assert_eq!(first, second);
         assert_eq!(
@@ -848,8 +853,8 @@ mod tests {
         let threshold = cached_threshold(&position);
         let before = counters::read(&counters::DAYLIGHT_STATES);
 
-        cached_daylight_state(&position, date(2026, Month::June, 21), &threshold);
-        cached_daylight_state(&position, date(2026, Month::June, 22), &threshold);
+        cached_daylight_state(&position, date(2026, Month::June, 21), utc(), &threshold);
+        cached_daylight_state(&position, date(2026, Month::June, 22), utc(), &threshold);
 
         assert_eq!(
             counters::read(&counters::DAYLIGHT_STATES) - before,
@@ -870,13 +875,32 @@ mod tests {
         let today = date(2026, Month::June, 21);
         let before = counters::read(&counters::DAYLIGHT_STATES);
 
-        cached_daylight_state(&mock_position(35.0), today, &threshold);
-        cached_daylight_state(&mock_position(78.0), today, &threshold);
+        cached_daylight_state(&mock_position(35.0), today, utc(), &threshold);
+        cached_daylight_state(&mock_position(78.0), today, utc(), &threshold);
 
         assert_eq!(
             counters::read(&counters::DAYLIGHT_STATES) - before,
             2,
             "another latitude is another day's sun path"
+        );
+    }
+
+    /// The zone is part of the cache key: the same day at another offset samples a
+    /// different local clock, so the state must not be reused across a zone change.
+    #[test]
+    fn the_daylight_state_is_recomputed_when_the_offset_changes() {
+        let position = mock_position(66.0);
+        let threshold = cached_threshold(&position);
+        let today = date(2026, Month::June, 21);
+        let before = counters::read(&counters::DAYLIGHT_STATES);
+
+        cached_daylight_state(&position, today, utc(), &threshold);
+        cached_daylight_state(&position, today, "+08:00".parse().unwrap(), &threshold);
+
+        assert_eq!(
+            counters::read(&counters::DAYLIGHT_STATES) - before,
+            2,
+            "another offset is another local clock"
         );
     }
 
@@ -955,7 +979,7 @@ mod tests {
         let threshold = ThresholdConfig::from_position(&position);
         let day = date(2026, Month::June, 21);
 
-        let state = DaylightState::detect_at(&position, day, &threshold, utc());
+        let state = DaylightState::detect(&position, day, &threshold, utc());
 
         assert_eq!(state, DaylightState::MidnightSun);
     }
@@ -967,7 +991,7 @@ mod tests {
         let threshold = ThresholdConfig::from_position(&position);
         let day = date(2026, Month::December, 21);
 
-        let state = DaylightState::detect_at(&position, day, &threshold, utc());
+        let state = DaylightState::detect(&position, day, &threshold, utc());
 
         assert_eq!(state, DaylightState::PolarNight);
     }
@@ -1025,7 +1049,7 @@ mod tests {
             (Month::December, 21),
         ] {
             assert_eq!(
-                DaylightState::detect_at(&position, date(2026, month, day), &threshold, utc()),
+                DaylightState::detect(&position, date(2026, month, day), &threshold, utc()),
                 DaylightState::Normal,
                 "{month:?} {day}"
             );
@@ -1318,7 +1342,8 @@ mod tests {
             .unwrap();
             let position = Position::from_raw_position(lat, lon, 0.);
             let sun = solar_position(&position, time);
-            let daylight_state = DaylightState::detect(&position, time.date(), &config);
+            let daylight_state =
+                DaylightState::detect(&position, time.date(), &config, time.offset());
             let actual = determine_color_scheme_with_hysteresis(
                 &sun,
                 &ColorScheme::Dark,

@@ -2,7 +2,7 @@ use std::time::SystemTimeError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("Year must be >= 1970, got {0}")]
+    #[error("Year must be in 1970..=9999, got {0}")]
     InvalidYear(u16),
 
     #[error("Day {0} is invalid for the given month")]
@@ -28,6 +28,9 @@ pub enum Error {
 
     #[error("Time difference would be negative")]
     NegativeDuration,
+
+    #[error("The system time zone offset is unavailable")]
+    LocalOffsetUnavailable,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

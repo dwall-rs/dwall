@@ -41,8 +41,10 @@ pub struct UtcDateTime {
 impl UtcDateTime {
     /// Creates a new UTC date-time with the specified components.
     pub fn new(year: u16, month: Month, day: u8, hour: u8, minute: u8, second: u8) -> Result<Self> {
-        // Validate input parameters
-        if year < 1970 {
+        // Validate input parameters. The upper bound is what `days_to_ymd` can read
+        // back: a later year is clamped to 9999-12-31 there, so accepting it would
+        // construct a value that reports a different date than it was given.
+        if !(1970..=9999).contains(&year) {
             return Err(Error::InvalidYear(year));
         }
         if day == 0 || day > month.days_in_month(year) {
@@ -403,7 +405,10 @@ impl OffsetDateTime {
     /// The internal `inner` is stored as `utc + offset`.
     /// Returns an error if the result is earlier than the Unix epoch or overflows.
     pub fn from_utc(utc: UtcDateTime, offset: Offset) -> Result<Self> {
-        let utc_secs = utc.timestamp() as i64;
+        // `UtcDateTime` can hold any u64 timestamp. The cast used to wrap values above
+        // i64::MAX into negative seconds which a positive offset could bring back to a
+        // non-negative (wrong) instant, bypassing the Overflow check.
+        let utc_secs = i64::try_from(utc.timestamp()).map_err(|_| Error::Overflow)?;
         let local_secs = utc_secs
             .checked_add(offset.seconds() as i64)
             .ok_or(Error::Overflow)?;
@@ -421,7 +426,7 @@ impl OffsetDateTime {
     /// That is, `inner - offset`.
     /// Returns an error if the result is earlier than the Unix epoch.
     pub fn utc(&self) -> Result<UtcDateTime> {
-        let local_secs = self.inner.timestamp() as i64;
+        let local_secs = i64::try_from(self.inner.timestamp()).map_err(|_| Error::Overflow)?;
         let utc_secs = local_secs
             .checked_sub(self.offset.seconds() as i64)
             .ok_or(Error::Overflow)?;
@@ -469,7 +474,7 @@ impl OffsetDateTime {
     /// Automatically reads the system time zone and converts to local time.
     pub fn now_local() -> Result<Self> {
         let utc_now = UtcDateTime::now();
-        let offset = Offset::local_offset();
+        let offset = Offset::local_offset().ok_or(Error::LocalOffsetUnavailable)?;
         Self::from_utc(utc_now, offset)
     }
 
@@ -679,7 +684,8 @@ impl Date {
     /// runs; [`with_hms_offset`](Self::with_hms_offset) is the variant a caller
     /// that needs a reproducible instant uses.
     pub fn with_hms(&self, hour: u8, minute: u8, second: u8) -> Result<OffsetDateTime> {
-        self.with_hms_offset(hour, minute, second, Offset::local_offset())
+        let offset = Offset::local_offset().ok_or(Error::LocalOffsetUnavailable)?;
+        self.with_hms_offset(hour, minute, second, offset)
     }
 
     /// Creates a local date-time on this date in the given time zone.
@@ -1048,6 +1054,13 @@ mod tests {
             UtcDateTime::new(1969, Month::January, 1, 0, 0, 0),
             Err(Error::InvalidYear(1969))
         ));
+        // 10000 used to be accepted and then read back as 9999-12-31: `days_to_ymd`
+        // clamps above the last representable date.
+        assert!(matches!(
+            UtcDateTime::new(10_000, Month::January, 1, 0, 0, 0),
+            Err(Error::InvalidYear(10_000))
+        ));
+        assert!(UtcDateTime::new(9999, Month::December, 31, 23, 59, 59).is_ok());
         assert!(matches!(
             UtcDateTime::new(2024, Month::January, 0, 0, 0, 0),
             Err(Error::InvalidDay(0))
@@ -1080,6 +1093,38 @@ mod tests {
         let leap_day =
             UtcDateTime::new(2024, Month::February, 29, 0, 0, 0).expect("2024 is a leap year");
         assert_eq!(leap_day.ymd(), (2024, Month::February, 29));
+    }
+
+    /// `from_utc` cast the u64 timestamp to i64: a value above i64::MAX wrapped to a
+    /// small negative number, and a positive offset then brought it back to a
+    /// non-negative but wrong instant, bypassing Error::Overflow.
+    #[test]
+    fn from_utc_rejects_timestamps_that_do_not_fit_i64() {
+        // 2^64 - 3600 casts to -3600; with +01:00 the old code produced 1970-01-01 01:00.
+        let wrapped = UtcDateTime::from_timestamp(u64::MAX - 3600 + 1);
+        let plus_one: Offset = "+01:00".parse().unwrap();
+        assert!(matches!(
+            OffsetDateTime::from_utc(wrapped, plus_one),
+            Err(Error::Overflow)
+        ));
+        assert!(matches!(
+            OffsetDateTime::from_utc(UtcDateTime::from_timestamp(i64::MAX as u64 + 1), plus_one),
+            Err(Error::Overflow)
+        ));
+    }
+
+    /// The same cast in `utc()`: a local timestamp above i64::MAX wrapped to a small
+    /// negative number and subtracting a negative offset produced a wrong early instant.
+    #[test]
+    fn utc_rejects_a_local_timestamp_that_does_not_fit_i64() {
+        let at_epoch_minus_one =
+            OffsetDateTime::from_utc(UtcDateTime::from_timestamp(3600), "-01:00".parse().unwrap())
+                .unwrap();
+        let huge = at_epoch_minus_one
+            .add_seconds(u64::MAX - 3600 + 1)
+            .expect("the timestamp still fits the u64 range");
+
+        assert!(matches!(huge.utc(), Err(Error::Overflow)));
     }
 
     #[test]

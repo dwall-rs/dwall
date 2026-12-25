@@ -210,15 +210,23 @@ pub(crate) fn next_event_within<C: ColorSchemeProvider>(
 
 #[cfg(test)]
 mod tests {
-    use time::{Month, Offset};
+    use time::Month;
 
     use super::*;
 
     /// The instant the searches below start from. The offset only has to be
     /// consistent: the search works on differences.
     fn start() -> OffsetDateTime {
-        OffsetDateTime::new(2026, Month::March, 20, 8, 0, 0, Offset::local_offset())
-            .expect("a valid local time")
+        OffsetDateTime::new(
+            2026,
+            Month::March,
+            20,
+            8,
+            0,
+            0,
+            "+08:00".parse().expect("a fixed offset"),
+        )
+        .expect("a valid local time")
     }
 
     /// A decision that switches on at a fixed offset from the start of the search.
