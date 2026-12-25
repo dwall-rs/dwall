@@ -323,9 +323,9 @@ recorded round.
   review by a **new** subagent. Reusing the previous reviewer's context is not an isolated
   review.
 - **Answer, do not ignore.** Every `blocking` finding is fixed, or rebutted on the pull
-  request with the code that shows it does not apply and confirmed by the reviewer in a
-  later round. Every `nit` is fixed or answered. A round is clean only when the reviewer's
-  verdict is clean, and the record lists each finding's disposition.
+  request with the code and reason that show why it should not be made, confirmed by the
+  reviewer in a later round. Every `nit` is fixed or answered. A round is clean only when
+  the reviewer's verdict is clean, and the record lists each finding's disposition.
 - **Findings are input, not orders.** Assess each finding against the code before acting:
   does it describe a real defect or a real risk, and is the change worth its cost and
   risk? Fix it when the answer is yes. If you disagree, or judge the change unnecessary,
