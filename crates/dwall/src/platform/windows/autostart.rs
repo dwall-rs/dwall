@@ -52,25 +52,24 @@ pub fn registered_autostart_command() -> DwallResult<Option<String>> {
     let registry_key = RegistryKey::open(KEY_PATH, KEY_QUERY_VALUE)?;
 
     let mut data_size = 0;
-    match registry_key.query(APP_NAME, None, None, Some(&mut data_size)) {
-        Ok(()) => {}
-        Err(crate::RegistryError::Query(error)) if error == ERROR_FILE_NOT_FOUND => {
-            return Ok(None);
-        }
-        Err(error) => return Err(error.into()),
+    if registry_key
+        .query_optional(APP_NAME, None, None, Some(&mut data_size))?
+        .is_none()
+    {
+        return Ok(None);
     }
 
     let mut data: Vec<u16> = vec![0; data_size as usize];
     let mut data_type = REG_SZ;
-    match registry_key.query(
+    match registry_key.query_optional(
         APP_NAME,
         Some(std::ptr::addr_of_mut!(data_type)),
         Some(data.as_mut_ptr() as *mut u8),
         Some(&mut data_size),
-    ) {
-        Ok(()) => Ok(Some(data.to_string())),
-        Err(crate::RegistryError::Query(error)) if error == ERROR_FILE_NOT_FOUND => Ok(None),
-        Err(error) => Err(error.into()),
+    )? {
+        Some(()) => Ok(Some(data.to_string())),
+        // The value disappeared between the size probe and the read.
+        None => Ok(None),
     }
 }
 
