@@ -520,6 +520,23 @@ const isConfigDirty = (s: SettingsState): boolean =>
   JSON.stringify(s.config) !== JSON.stringify(s.saved);
 
 /**
+ * The Ctrl+S save: flush what the current event queued, commit the focused field (its
+ * blur fires a synchronous change that patches the draft), flush that patch too, and
+ * only then ask whether the draft is dirty and save it.
+ *
+ * Without the flushes the shortcut read the pre-blur saving flag and dirty memo: it
+ * either skipped the save or wrote the value from before the edit.
+ */
+const saveFromShortcut = (commitFocusedField: () => void) => {
+  flush();
+  if (settingsStore.saving) return;
+  commitFocusedField();
+  flush();
+  if (!isConfigDirty(settingsStore)) return;
+  void save();
+};
+
+/**
  * Mirrors "stop engine" in the draft.
  *
  * The command writes a cleared `wallpaper_mode` to config.toml — that is what keeps
@@ -563,5 +580,6 @@ export {
   applyWallpaperMode,
   discard,
   isConfigDirty,
+  saveFromShortcut,
   changeThemesDirectory,
 };

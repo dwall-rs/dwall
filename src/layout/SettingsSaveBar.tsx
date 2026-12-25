@@ -1,13 +1,13 @@
 // Responsibility: keeps unsaved settings visible from anywhere on the settings page and
 // gives the page the standard Ctrl+S shortcut. Rendered by the shell so it does not
 // scroll away with the section that was edited.
-import { createEffect, createMemo, flush, Show } from "solid-js";
+import { createEffect, createMemo, Show } from "solid-js";
 import { Button } from "@neut/ui/components/button";
 import { t } from "@/i18n";
 import {
   discard,
   isConfigDirty,
-  save,
+  saveFromShortcut,
   settingsStore,
 } from "@/store/settings.store";
 import { uiStore } from "@/store/ui.store";
@@ -23,23 +23,14 @@ export function SettingsSaveBar() {
   );
 
   const saveNow = () => {
-    // Store writes land on the next reactive flush. Read `saving` and `dirty` only after
-    // applying whatever the current event already queued.
-    flush();
-    if (settingsStore.saving) return;
-
     // Number fields commit on blur/Enter. Ctrl+S can arrive while one is focused;
     // blur first so the shortcut saves what the user sees, not the previous value.
-    // The blur synchronously queues the field's patch, so flush again before asking
-    // whether the draft is dirty (otherwise the shortcut can decide there is nothing
-    // to save and silently do nothing).
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    flush();
-
-    if (!dirty()) return;
-    void save();
+    // `saveFromShortcut` flushes around the blur and only then reads dirty/saving.
+    saveFromShortcut(() => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    });
   };
 
   createEffect(

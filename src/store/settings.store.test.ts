@@ -338,6 +338,39 @@ describe("settings store: writing", () => {
     expect(store.isConfigDirty(store.settingsStore)).toBe(false);
   });
 
+  test("the Ctrl+S path saves the patch a field's blur queues", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    mocks.writeConfigFile.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.load();
+
+    store.saveFromShortcut(() => {
+      // A focused number field commits its change handler synchronously on blur.
+      store.patch({ interval: 45 });
+    });
+
+    await vi.waitFor(() =>
+      expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1),
+    );
+    flush();
+    expect(mocks.writeConfigFile.mock.calls[0][0].interval).toBe(45);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(false);
+  });
+
+  test("the Ctrl+S path does nothing when the flushed draft is not dirty", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    mocks.writeConfigFile.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.load();
+
+    store.saveFromShortcut(() => {});
+    await Promise.resolve();
+
+    expect(mocks.writeConfigFile).not.toHaveBeenCalled();
+  });
+
   test("a same-tick position-source switch is saved with the new variant", async () => {
     mocks.readConfigFile.mockResolvedValue(config());
     mocks.writeConfigFile.mockResolvedValue(undefined);

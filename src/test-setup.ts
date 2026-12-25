@@ -8,6 +8,7 @@ if (typeof globalThis.document === "undefined") {
     configurable: true,
     value: {
       documentElement: { lang: "", setAttribute: () => {} },
+      getElementById: () => null,
     },
   });
 }

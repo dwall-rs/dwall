@@ -9,7 +9,8 @@ const pathSrc = path.resolve(import.meta.dirname, "src");
 // The `browser` condition matters: vitest resolves Solid's packages through the SSR
 // resolver even for `environment: "node"`, and Vite 8 only reads `ssr.resolve.conditions`
 // there (the top-level `resolve.conditions` alone still handed back
-// `solid-js/store/dist/server.js` — a store that applies updates but is not reactive —
+// `solid-js/dist/server.dev.js` (or `server.js`) — a store that applies updates but is
+// not reactive —
 // and emitted SERVER_WRITE warnings). `src/store/reactivity.test.ts` fails if the client
 // build ever stops being used again.
 export default defineConfig({
