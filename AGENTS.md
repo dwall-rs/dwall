@@ -322,11 +322,10 @@ recorded round.
   follow-up, or a rebase, even one that leaves the diff unchanged — means another isolated
   review by a **new** subagent. Reusing the previous reviewer's context is not an isolated
   review.
-- **Answer, do not ignore.** Every `blocking` finding is fixed, or rebutted in that
-  comment's own thread with the code and reason that show why it should not be made,
-  confirmed by the reviewer in a later round. Every `nit` is fixed or answered. A round is
-  clean only when the reviewer's verdict is clean, and the record lists each finding's
-  disposition.
+- **Answer, do not ignore.** Every `blocking` finding is fixed, or rebutted on the pull
+  request with the code and reason that show why it should not be made, confirmed by the
+  reviewer in a later round. Every `nit` is fixed or answered. A round is clean only when
+  the reviewer's verdict is clean, and the record lists each finding's disposition.
 - **Findings are input, not orders.** Assess each finding against the code before acting:
   does it describe a real defect or a real risk, and is the change worth its cost and
   risk? Fix it when the answer is yes. If you disagree, or judge the change unnecessary,
@@ -340,10 +339,10 @@ recorded round.
   is assessed comment by comment against the code and on its merits, not waved through
   because it has been reviewed, and not changed merely because someone else raised it. A
   correct comment whose change is worth making is fixed; a `nit` is fixed or answered with
-  the reason; a comment you judge unnecessary or incorrect is declined in that comment's
-  own thread with the reason and the code that shows why — for a `blocking` finding that is
-  a rebuttal and still needs the reviewer's confirmation in a later round. "The bot is
-  noisy" is not a disposition.
+  the reason; a comment you judge unnecessary or incorrect is declined on the pull request
+  with the reason and the code that shows why — for a `blocking` finding that is a rebuttal
+  and still needs the reviewer's confirmation in a later round. "The bot is noisy" is not a
+  disposition.
 - **Reply in the comment's own thread before resolving it.** A disposition belongs where the
   comment is: reply to that review comment (GitHub's reply on its thread) with the reason,
   the code, or the commit it rests on. A general PR comment does not answer an inline
