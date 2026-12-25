@@ -230,9 +230,10 @@ mod tests {
 
     use super::*;
 
-    /// Only HKCU\Software is touched: it always exists for the user running the
-    /// test, and neither test writes a value (opening a key for write is not a write,
-    /// and deleting a name that does not exist is a no-op).
+    /// Only HKCU\Software is touched: it always exists for the user running the test.
+    /// The tests write only uniquely named scratch values directly under it and delete
+    /// each one after the assertion; no real setting (the Personalize values, the Run
+    /// entry) is read, written or deleted. Deleting a name that does not exist is a no-op.
     const SAFE_KEY: &str = "Software";
 
     fn unique_name(prefix: &str) -> String {

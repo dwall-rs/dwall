@@ -87,10 +87,12 @@ impl ColorSchemeScheduler {
     ///
     /// `None` means missing or malformed. A missing value is a state the write path can
     /// repair — a profile that never opened Personalization, a policy-managed image — and
-    /// the old code filled it in as Dark, which matched a Dark target and let the
-    /// equality fast path skip the write that would have repaired it. Any other read
-    /// failure is a failed observation: reporting it as Dark would look like a manual
-    /// switch to `someone_else_changed` and start a pause on nothing.
+    /// the old code filled it in from a fallback (apps as Dark, system as apps), which
+    /// could match the target and let the equality fast path skip the write. Any other
+    /// failure to read the apps value is a failed observation: reporting it as Dark would
+    /// look like a manual switch to `someone_else_changed` and start a pause on nothing.
+    /// A failure to read the system value is warned and treated as missing, so the write
+    /// path rewrites both values.
     fn current_schemes(&self) -> DwallResult<(Option<ColorScheme>, Option<ColorScheme>)> {
         let registry_key = RegistryKey::open(Self::PERSONALIZE_KEY_PATH, KEY_QUERY_VALUE)?;
         let apps = self.read_scheme(&registry_key, Self::APPS_THEME_VALUE)?;
@@ -129,8 +131,8 @@ fn decode_scheme(data_type: REG_VALUE_TYPE, data_size: u32, data: u32) -> Option
 /// Whether both stored values already show `scheme`.
 ///
 /// `None` (missing or malformed) is never equal: the old code filled a missing value in
-/// as Dark, so a Dark target matched and the write that would have repaired the value
-/// never ran.
+/// from a fallback (apps as Dark, system as apps), so a Dark target could match and the
+/// write that would have repaired the value never ran.
 fn both_schemes_are(
     apps: Option<ColorScheme>,
     system: Option<ColorScheme>,
