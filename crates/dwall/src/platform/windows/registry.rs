@@ -2,7 +2,7 @@
 
 use windows::{
     Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR},
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR},
         System::Registry::{
             HKEY, HKEY_CURRENT_USER, REG_SAM_FLAGS, REG_VALUE_TYPE, RegCloseKey, RegDeleteValueW,
             RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -81,7 +81,13 @@ impl RegistryKey {
         }
     }
 
-    /// Query registry value
+    /// Query registry value.
+    ///
+    /// A missing value is still an error so callers that know it must exist can tell,
+    /// but it is not logged as an error here: absence is an ordinary answer for optional
+    /// settings. Use [`query_optional`](Self::query_optional) when absence is expected.
+    /// A buffer that is too small (`ERROR_MORE_DATA`) is likewise a caller-handled
+    /// probe, logged at debug rather than error.
     pub fn query(
         &self,
         name: &str,
@@ -106,6 +112,14 @@ impl RegistryKey {
                 debug!(pointer = ?data, "Retrieved data from registry");
                 Ok(())
             }
+            ERROR_FILE_NOT_FOUND => Err(RegistryError::Query(result)),
+            ERROR_MORE_DATA => {
+                debug!(
+                    name = name,
+                    "Registry value is larger than the supplied buffer"
+                );
+                Err(RegistryError::Query(result))
+            }
             _ => {
                 error!(
                     name = name,
@@ -114,6 +128,25 @@ impl RegistryKey {
                 );
                 Err(RegistryError::Query(result))
             }
+        }
+    }
+
+    /// Query a registry value where a missing value is a normal answer.
+    ///
+    /// Returns `Ok(None)` when the value does not exist (without an error log),
+    /// `Ok(Some(()))` when it was read into the supplied buffers, and `Err` for any
+    /// real failure (access denied, a buffer that is too small, ...).
+    pub fn query_optional(
+        &self,
+        name: &str,
+        data_type: Option<*mut REG_VALUE_TYPE>,
+        data: Option<*mut u8>,
+        data_size: Option<*mut u32>,
+    ) -> RegistryResult<Option<()>> {
+        match self.query(name, data_type, data, data_size) {
+            Ok(()) => Ok(Some(())),
+            Err(RegistryError::Query(error)) if error == ERROR_FILE_NOT_FOUND => Ok(None),
+            Err(error) => Err(error),
         }
     }
 
@@ -217,6 +250,30 @@ mod tests {
             Ok(()) => {}
             Err(error) => panic!("deleting a missing value must succeed, got {error}"),
         }
+    }
+
+    /// A missing value is a normal answer for `query_optional` (and is not an error
+    /// log), while the strict `query` still reports it as `Query(ERROR_FILE_NOT_FOUND)`.
+    #[test]
+    fn query_optional_returns_none_for_a_missing_value() {
+        let key = RegistryKey::open(SAFE_KEY, KEY_READ).expect("HKCU Software opens");
+        let missing = unique_name("DwallTestOptionalMissing");
+        let mut size = 4u32;
+
+        assert!(
+            matches!(
+                key.query_optional(&missing, None, None, Some(&mut size)),
+                Ok(None)
+            ),
+            "a missing optional value is not an error"
+        );
+        assert!(
+            matches!(
+                key.query(&missing, None, None, Some(&mut size)),
+                Err(RegistryError::Query(error)) if error == ERROR_FILE_NOT_FOUND
+            ),
+            "the strict query still distinguishes a missing value"
+        );
     }
 
     #[test]

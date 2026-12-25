@@ -1,8 +1,8 @@
 //! Windows implementation of [`ColorSchemeProvider`].
 
 use windows::Win32::{
-    Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM},
-    System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD},
+    Foundation::{ERROR_MORE_DATA, LPARAM, WPARAM},
+    System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD, REG_VALUE_TYPE},
     UI::WindowsAndMessaging::{
         HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
     },
@@ -36,72 +36,119 @@ impl Default for ColorSchemeScheduler {
 }
 
 impl ColorSchemeScheduler {
-    /// Reads one of the two `*UseLightTheme` values.
+    /// Reads one of the two `*UseLightTheme` values, `None` when it is missing or not a
+    /// usable DWORD.
     fn read_scheme(
         &self,
         registry_key: &RegistryKey,
         value_name: &str,
-    ) -> Result<ColorScheme, RegistryError> {
+    ) -> Result<Option<ColorScheme>, RegistryError> {
         let mut data: u32 = 0;
         let mut data_size = std::mem::size_of_val(&data) as u32;
         let mut data_type = REG_DWORD;
 
-        registry_key.query(
+        match registry_key.query_optional(
             value_name,
             Some(std::ptr::addr_of_mut!(data_type)),
             Some(std::ptr::addr_of_mut!(data) as *mut u8),
             Some(&mut data_size),
-        )?;
+        ) {
+            Ok(Some(())) => {}
+            Ok(None) => return Ok(None),
+            // The value exists but does not fit a DWORD (for example a REG_SZ with more
+            // than four bytes). It cannot be decoded; treat it as missing so the write
+            // path replaces it instead of failing every cycle on the read.
+            Err(RegistryError::Query(error)) if error == ERROR_MORE_DATA => {
+                warn!(
+                    value_name = value_name,
+                    "Theme registry value is larger than a DWORD; treating it as missing"
+                );
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        }
 
-        debug!(value = data, value_name = value_name, "Read theme value");
-
-        Ok(if data == 1 {
-            ColorScheme::Light
+        let decoded = decode_scheme(data_type, data_size, data);
+        if decoded.is_none() {
+            warn!(
+                value_name = value_name,
+                data_type = data_type.0,
+                data_size = data_size,
+                "Theme registry value is not a 0/1 DWORD; treating it as missing"
+            );
         } else {
-            ColorScheme::Dark
-        })
+            debug!(value = data, value_name = value_name, "Read theme value");
+        }
+
+        Ok(decoded)
     }
 
-    /// Both values the daemon writes: apps and the system/taskbar.
+    /// The two `*UseLightTheme` values the daemon writes: apps and the system/taskbar.
     ///
-    /// A missing system value is treated as equal to the apps value; the write path
-    /// then repairs it instead of failing the whole cycle over one absent value.
-    fn current_schemes(&self) -> DwallResult<(ColorScheme, ColorScheme)> {
+    /// `None` means missing or malformed. A missing value is a state the write path can
+    /// repair — a profile that never opened Personalization, a policy-managed image — and
+    /// the old code filled it in as Dark, which matched a Dark target and let the
+    /// equality fast path skip the write that would have repaired it. Any other read
+    /// failure is a failed observation: reporting it as Dark would look like a manual
+    /// switch to `someone_else_changed` and start a pause on nothing.
+    fn current_schemes(&self) -> DwallResult<(Option<ColorScheme>, Option<ColorScheme>)> {
         let registry_key = RegistryKey::open(Self::PERSONALIZE_KEY_PATH, KEY_QUERY_VALUE)?;
-        // An absent value is a state the write path can repair — a profile that never
-        // opened Personalization, a policy-managed image — and it used to fail every
-        // cycle, so the write that would have repaired it never ran. Any other failure
-        // is a failed observation: reporting that as Dark would look like a manual
-        // switch to `someone_else_changed` and start a pause on nothing.
-        let apps = match self.read_scheme(&registry_key, Self::APPS_THEME_VALUE) {
-            Ok(scheme) => scheme,
-            Err(RegistryError::Query(ERROR_FILE_NOT_FOUND)) => {
-                warn!("The apps theme value is absent; assuming dark until it is written");
-                ColorScheme::Dark
+        let apps = self.read_scheme(&registry_key, Self::APPS_THEME_VALUE)?;
+        if apps.is_none() {
+            warn!("The apps theme value is absent or invalid; assuming dark until it is written");
+        }
+        let system = match self.read_scheme(&registry_key, Self::SYSTEM_THEME_VALUE) {
+            Ok(value) => value,
+            Err(e) => {
+                warn!(error = ?e, "Could not read the system theme value; treating it as missing");
+                None
             }
-            Err(e) => return Err(e.into()),
         };
-        let system = self
-            .read_scheme(&registry_key, Self::SYSTEM_THEME_VALUE)
-            .unwrap_or_else(|e| {
-                warn!(error = ?e, "Could not read the system theme value; assuming it matches apps");
-                apps
-            });
 
         Ok((apps, system))
     }
+}
+
+/// Decode a `*UseLightTheme` value from its registry type, length and DWORD contents.
+///
+/// Only a 4-byte `REG_DWORD` holding 0 (dark) or 1 (light) is a usable answer. A
+/// `REG_SZ` read into the DWORD buffer used to be taken as a random value, any wrong
+/// length used to fail every cycle, and any non-1 DWORD was silently called dark.
+fn decode_scheme(data_type: REG_VALUE_TYPE, data_size: u32, data: u32) -> Option<ColorScheme> {
+    if data_type != REG_DWORD || data_size != std::mem::size_of::<u32>() as u32 {
+        return None;
+    }
+
+    match data {
+        0 => Some(ColorScheme::Dark),
+        1 => Some(ColorScheme::Light),
+        _ => None,
+    }
+}
+
+/// Whether both stored values already show `scheme`.
+///
+/// `None` (missing or malformed) is never equal: the old code filled a missing value in
+/// as Dark, so a Dark target matched and the write that would have repaired the value
+/// never ran.
+fn both_schemes_are(
+    apps: Option<ColorScheme>,
+    system: Option<ColorScheme>,
+    scheme: ColorScheme,
+) -> bool {
+    apps == Some(scheme) && system == Some(scheme)
 }
 
 impl ColorSchemeProvider for ColorSchemeScheduler {
     /// Retrieve the current app color scheme from registry.
     fn get_current_scheme(&self) -> DwallResult<ColorScheme> {
         debug!("Retrieving current system color scheme");
-        Ok(self.current_schemes()?.0)
+        Ok(self.current_schemes()?.0.unwrap_or(ColorScheme::Dark))
     }
 
     fn set_color_scheme(&self, scheme: ColorScheme) -> DwallResult<()> {
         let (apps, system) = self.current_schemes()?;
-        if apps == scheme && system == scheme {
+        if both_schemes_are(apps, system, scheme) {
             // Runs once per cycle, so keep it out of the info stream.
             debug!(scheme = %scheme, "Color scheme is already set");
             return Ok(());
@@ -185,4 +232,51 @@ fn notify_theme_change() -> DwallResult<()> {
     debug!("Notified system about theme change");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::System::Registry::{REG_DWORD, REG_SZ};
+
+    use super::*;
+
+    /// Only a 4-byte `REG_DWORD` holding 0 or 1 is a usable theme value. A short
+    /// `REG_SZ` read into the DWORD buffer used to be taken as a random value, a wrong
+    /// length used to fail the read every cycle, and any non-1 DWORD was called dark.
+    /// A missing (or malformed) value must not match the target, or the equality fast
+    /// path would skip the write that repairs it — the case the old Dark assumption hid.
+    #[test]
+    fn a_missing_theme_value_is_not_already_the_target() {
+        assert!(both_schemes_are(
+            Some(ColorScheme::Light),
+            Some(ColorScheme::Light),
+            ColorScheme::Light
+        ));
+        assert!(!both_schemes_are(
+            None,
+            Some(ColorScheme::Dark),
+            ColorScheme::Dark
+        ));
+        assert!(!both_schemes_are(
+            Some(ColorScheme::Dark),
+            None,
+            ColorScheme::Dark
+        ));
+        assert!(!both_schemes_are(
+            Some(ColorScheme::Light),
+            Some(ColorScheme::Dark),
+            ColorScheme::Light
+        ));
+    }
+
+    #[test]
+    fn a_theme_value_is_only_a_zero_or_one_dword() {
+        assert_eq!(decode_scheme(REG_DWORD, 4, 0), Some(ColorScheme::Dark));
+        assert_eq!(decode_scheme(REG_DWORD, 4, 1), Some(ColorScheme::Light));
+        assert_eq!(decode_scheme(REG_DWORD, 4, 2), None);
+        assert_eq!(decode_scheme(REG_DWORD, 4, u32::MAX), None);
+        assert_eq!(decode_scheme(REG_SZ, 4, 1), None, "a string is not a DWORD");
+        assert_eq!(decode_scheme(REG_DWORD, 2, 1), None, "short data");
+        assert_eq!(decode_scheme(REG_DWORD, 8, 1), None, "long data");
+    }
 }
