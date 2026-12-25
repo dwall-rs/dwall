@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use crate::DwallResult;
 use crate::color_scheme::{ColorScheme, ColorSchemeApplier, ColorSchemeProvider};
 use crate::config::Config;
-use crate::monitor::{MonitorProvider, monitor_targets};
+use crate::monitor::{MonitorProvider, MonitorSnapshot, monitor_targets};
 use crate::solar::{Position, PositionProvider, SolarPosition};
 use crate::theme::{
     ThemeData, ThemeError, get_theme_directory_path, load_cached_theme_data, wallpaper_image_path,
@@ -205,6 +205,7 @@ where
             .apply_battery_scheme(self.config, &now_local)?;
 
         let monitors = self.monitor_provider.get_monitors()?;
+        self.retain_present_monitors(&monitors);
         let mut failures = Vec::new();
 
         for monitor_id in monitors.keys() {
@@ -232,10 +233,13 @@ where
 
         if self.config.lock_screen_wallpaper_enabled() {
             let image = AppliedImage::Battery(path.to_path_buf());
-            let force = self.reapply_lock_screen.replace(false)
+            let force = self.reapply_lock_screen.get()
                 || self.needs_force(&ApplyTarget::LockScreen, &image);
             match self.wallpaper_setter.set_lock_screen_image(path, force) {
-                Ok(()) => self.remember_applied(ApplyTarget::LockScreen, image),
+                Ok(()) => {
+                    self.reapply_lock_screen.set(false);
+                    self.remember_applied(ApplyTarget::LockScreen, image);
+                }
                 Err(e) => failures.push(WallpaperFailure::for_target(
                     "lock screen",
                     &format_args!("{e} (battery wallpaper {})", path.display()),
@@ -305,6 +309,7 @@ where
         let now = now_local.assume_utc();
         let solar_position = SolarPosition::new(position, &now);
         let available_monitors = self.monitor_provider.get_monitors()?;
+        self.retain_present_monitors(&available_monitors);
 
         // Recorded before anything can fail: the schedule only needs to know which
         // position the daemon is reasoning about, and a failed wallpaper write does not
@@ -459,6 +464,20 @@ where
         self.applied_images.borrow_mut().insert(target, image);
     }
 
+    /// Drops remembered state for monitors that are no longer attached.
+    ///
+    /// The map is keyed by device path; without this, every display ever attached would
+    /// keep its entry (and a strong reference to a theme's parsed data) for the life of
+    /// the daemon. A monitor that comes back is a fresh target and forces a set again.
+    fn retain_present_monitors(&self, monitors: &MonitorSnapshot) {
+        self.applied_images
+            .borrow_mut()
+            .retain(|target, _| match target {
+                ApplyTarget::Monitor(monitor_id) => monitors.contains_key(monitor_id),
+                ApplyTarget::LockScreen => true,
+            });
+    }
+
     /// The failure set the last reported cycle went through, for the tests.
     #[cfg(test)]
     fn reported_failure_signature(&self) -> Option<String> {
@@ -492,16 +511,19 @@ where
         )?;
 
         let image = AppliedImage::Theme(theme_data);
-        // The resume flag is consumed here so one resume produces one forced set, not one
-        // per cycle; a first application or a reloaded theme data also forces one set.
-        let force = self.reapply_lock_screen.replace(false)
-            || self.needs_force(&ApplyTarget::LockScreen, &image);
+        // The resume flag stays set until a set succeeds. Clearing it before the call
+        // lost the request when that call failed: the data is unchanged, so the identity
+        // check cannot ask for it again and the next cycle would trust the stale path.
+        // A first application or reloaded theme data also forces one set.
+        let force =
+            self.reapply_lock_screen.get() || self.needs_force(&ApplyTarget::LockScreen, &image);
         self.wallpaper_setter
             .set_lock_screen_image(&image_path, force)
             .map_err(|e| ThemeError::WallpaperApplyFailed {
                 path: image_path.display().to_string(),
                 source: Box::new(e),
             })?;
+        self.reapply_lock_screen.set(false);
         self.remember_applied(ApplyTarget::LockScreen, image);
 
         Ok(())
@@ -863,7 +885,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::{HashMap, HashSet};
     use std::fs;
 
@@ -964,7 +986,7 @@ mod tests {
         lock_screen: RefCell<Vec<String>>,
         lock_screen_forced: RefCell<Vec<bool>>,
         failing_monitors: HashSet<String>,
-        lock_screen_fails: bool,
+        lock_screen_fails: Cell<bool>,
     }
 
     #[derive(Clone, Default)]
@@ -985,10 +1007,15 @@ mod tests {
         fn failing_lock_screen() -> Self {
             Self {
                 calls: Rc::new(WallpaperCalls {
-                    lock_screen_fails: true,
+                    lock_screen_fails: Cell::new(true),
                     ..Default::default()
                 }),
             }
+        }
+
+        /// Lets the lock screen succeed again after a failing cycle.
+        fn set_lock_screen_fails(&self, fails: bool) {
+            self.calls.lock_screen_fails.set(fails);
         }
 
         /// The image file names applied to `monitor_id`, in order.
@@ -1069,7 +1096,7 @@ mod tests {
         }
 
         fn set_lock_screen_image(&self, image_path: &Path, force: bool) -> DwallResult<()> {
-            if self.calls.lock_screen_fails {
+            if self.calls.lock_screen_fails.get() {
                 return Err(ThemeError::WallpaperImageMissing {
                     path: image_path.display().to_string(),
                 }
@@ -1719,7 +1746,8 @@ azimuth = 0.0
             individual(&[("MON-A", "Big Sur")]),
             &[("Big Sur", &[1])],
             ONE_FRAME,
-        );
+        )
+        .with_lock_screen();
         let engine = fixture.engine();
         let now = summer_noon();
 
@@ -1754,9 +1782,137 @@ azimuth = 0.0
             vec![true, false, true, false],
             "the reload forces one more set, then the comparison is trusted again"
         );
+        assert_eq!(
+            fixture.wallpapers.lock_screen_forces(),
+            vec![true, false, true, false],
+            "the lock screen follows the same reload force"
+        );
 
         fixture.cleanup();
     }
+
+    /// A failed set must not be remembered as applied: the next cycle still forces even
+    /// though the selected path is unchanged.
+    #[test]
+    fn a_failed_set_is_not_remembered_and_the_next_cycle_forces_again() {
+        let fixture = Fixture::new(
+            "failed_set_retries_forced",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        )
+        .fail_for(&["MON-A"]);
+        let engine = fixture.engine();
+        let now = summer_noon();
+
+        assert!(
+            engine
+                .process_theme_cycle_at(&fixture.position, &now)
+                .is_err()
+        );
+        assert!(
+            engine
+                .process_theme_cycle_at(&fixture.position, &now)
+                .is_err()
+        );
+
+        assert_eq!(
+            fixture.wallpapers.monitor_forces("MON-A"),
+            vec![true, true],
+            "the failed set was not recorded, so the second cycle still forces"
+        );
+        fixture.cleanup();
+    }
+
+    /// A resume request is kept until a set succeeds: the cycle that fails must not
+    /// consume it, or the next cycle would trust the unchanged path while the lock
+    /// screen still shows the stale (or black) image.
+    #[test]
+    fn a_failed_lock_screen_set_keeps_the_resume_request_for_the_next_cycle() {
+        let fixture = Fixture::new(
+            "resume_lock_retry",
+            &["MON-A"],
+            individual(&[("MON-A", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        )
+        .with_lock_screen();
+        let engine = fixture.engine();
+        let now = summer_noon();
+
+        // The first cycle applies and remembers the theme.
+        engine
+            .process_theme_cycle_at(&fixture.position, &now)
+            .unwrap();
+        assert_eq!(fixture.wallpapers.lock_screen_forces(), vec![true]);
+
+        // A resume arrives, but the set fails (the screen is still black).
+        fixture.wallpapers.set_lock_screen_fails(true);
+        engine.reapply_lock_screen_on_next_cycle();
+        engine
+            .process_theme_cycle_at(&fixture.position, &now)
+            .unwrap();
+        assert_eq!(
+            fixture.wallpapers.lock_screen_forces(),
+            vec![true],
+            "a failed set is not recorded"
+        );
+
+        // The next cycle has to retry the forced set even though the theme data is
+        // unchanged; once it succeeds the comparison is trusted again.
+        fixture.wallpapers.set_lock_screen_fails(false);
+        engine
+            .process_theme_cycle_at(&fixture.position, &now)
+            .unwrap();
+        engine
+            .process_theme_cycle_at(&fixture.position, &now)
+            .unwrap();
+        assert_eq!(
+            fixture.wallpapers.lock_screen_forces(),
+            vec![true, true, false],
+            "the resume request survived the failure and forced the retry"
+        );
+
+        fixture.cleanup();
+    }
+
+    /// Remembered state for a display that was disconnected is dropped, so the map is
+    /// bounded by the monitors that are present; a monitor that comes back is a fresh
+    /// target and forces a set again.
+    #[test]
+    fn remembered_monitors_are_pruned_when_a_display_disappears() {
+        let fixture = Fixture::new(
+            "prune_remembered_monitors",
+            &["MON-A", "MON-B"],
+            individual(&[("MON-A", "Big Sur"), ("MON-B", "Big Sur")]),
+            &[("Big Sur", &[1, 2])],
+        );
+        let engine = fixture.engine();
+        let now = summer_noon();
+        engine
+            .process_theme_cycle_at(&fixture.position, &now)
+            .unwrap();
+        assert_eq!(engine.applied_images.borrow().len(), 2);
+
+        let only_a = MonitorSnapshot::new(HashMap::from([(
+            "MON-A".to_string(),
+            DisplayMonitor::new_test("MON-A".to_string(), "Display 1".to_string(), Some(0)),
+        )]));
+        engine.retain_present_monitors(&only_a);
+
+        assert_eq!(
+            engine.applied_images.borrow().len(),
+            1,
+            "the disconnected monitor's entry is dropped"
+        );
+        assert!(
+            engine
+                .applied_images
+                .borrow()
+                .contains_key(&ApplyTarget::Monitor("MON-A".to_string()))
+        );
+        fixture.cleanup();
+    }
+
     #[test]
     fn lock_screen_theme_is_deterministic_for_a_multi_monitor_map() {
         // Two monitors with different themes and the lock screen enabled: the lock
