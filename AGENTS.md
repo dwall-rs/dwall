@@ -329,20 +329,27 @@ recorded round.
 - **Findings are input, not orders.** Assess each finding against the code before acting:
   does it describe a real defect or a real risk, and is the change worth its cost and
   risk? Fix it when the answer is yes. If you disagree, or judge the change unnecessary,
-  do not change code just to satisfy the comment: reply with the reason — what the code
-  does, the actual impact (likelihood, severity, who is affected), and why that does not
-  justify the change now. For a `nit` that reply is a complete disposition; for a
-  `blocking` finding it is a rebuttal, which still needs the reviewer's confirmation in a
-  later round before the finding is closed.
+  do not change code just to satisfy the comment: reply — in that comment's own thread —
+  with the reason: what the code does, the actual impact (likelihood, severity, who is
+  affected), and why that does not justify the change now. For a `nit` that reply is a
+  complete disposition; for a `blocking` finding it is a rebuttal, which still needs the
+  reviewer's confirmation in a later round before the finding is closed.
 - **Existing review comments are part of the gate.** A pull request that already carries
   comments — a maintainer's, a bot's (CodeRabbit, a security scanner) or an earlier round's —
   is assessed comment by comment against the code and on its merits, not waved through
   because it has been reviewed, and not changed merely because someone else raised it. A
   correct comment whose change is worth making is fixed; a `nit` is fixed or answered with
-  the reason; a comment you judge unnecessary or incorrect is declined on the pull request
-  with the reason and the code that shows why — for a `blocking` finding that is a rebuttal
-  and still needs the reviewer's confirmation in a later round. "The bot is noisy" is not a
-  disposition.
+  the reason; a comment you judge unnecessary or incorrect is declined in that comment's
+  own thread with the reason and the code that shows why — for a `blocking` finding that is
+  a rebuttal and still needs the reviewer's confirmation in a later round. "The bot is
+  noisy" is not a disposition.
+- **Reply in the comment's own thread before resolving it.** A disposition belongs where the
+  comment is: reply to that review comment (GitHub's reply on its thread) with the reason,
+  the code, or the commit it rests on. A general PR comment does not answer an inline
+  comment, and marking a thread resolved is not an answer. Do not resolve someone else's
+  review comment until the reply is posted; for a decline that reply must carry the full
+  reasoning (what the code does, the actual impact, why it does not justify a change).
+  When a finding is fixed, reply with the commit or the evidence, then resolve.
 - **Record the round on the pull request.** Post the reviewer's report verbatim — its
   `verdict:` line, findings and what it verified — as a comment in English, then add your
   own notes in a separate paragraph: the reviewed head SHA, the reviewer agent, and each
