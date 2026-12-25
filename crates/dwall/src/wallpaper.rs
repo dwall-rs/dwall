@@ -8,8 +8,18 @@ use crate::{DwallResult, SolarAngle};
 ///
 /// Implemented by the platform wallpaper backend (Windows IDesktopWallpaper).
 pub trait WallpaperProvider {
-    /// Sets the wallpaper for a specific monitor
-    fn set_monitor_wallpaper(&self, monitor_id: &str, image_path: &Path) -> DwallResult<()>;
+    /// Sets the wallpaper for a specific monitor.
+    ///
+    /// `force` skips the "already set" path comparison. Windows returns only the path
+    /// of the current wallpaper, and an in-place theme update keeps every path the same
+    /// while the image bytes change; the engine forces one set when its theme data was
+    /// reloaded (or this monitor has not been applied since the engine started).
+    fn set_monitor_wallpaper(
+        &self,
+        monitor_id: &str,
+        image_path: &Path,
+        force: bool,
+    ) -> DwallResult<()>;
 
     /// Sets the lock screen image.
     ///
