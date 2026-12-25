@@ -85,6 +85,7 @@ fn main() -> DwallSettingsResult<()> {
             commands::monitor::resolve_monitor_themes_cmd,
             commands::system::open_privacy_location_settings,
             commands::update::check_for_updates_cmd,
+            commands::update::update_changelog_url,
             commands::theme::get_customized_themes_cmd,
             commands::solar::get_solar_position,
             commands::solar::get_solar_path,

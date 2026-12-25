@@ -51,6 +51,23 @@ pub enum UpdateSource {
     Gitcode,
 }
 
+/// Release notes for the GitHub releases.
+const GITHUB_RELEASES_URL: &str = "https://github.com/dwall-rs/dwall/releases";
+
+/// Release notes for the GitCode release mirror the installer comes from in `Asia/Shanghai`.
+const GITCODE_RELEASES_URL: &str = "https://gitcode.com/dwall-rs/dwall-release/releases";
+
+/// The release-notes page for `source`.
+///
+/// Derived from the very same [`update_source`] choice as the download host, so the link
+/// the About section opens and the host the installer comes from cannot disagree.
+pub fn changelog_url(source: UpdateSource) -> &'static str {
+    match source {
+        UpdateSource::Github => GITHUB_RELEASES_URL,
+        UpdateSource::Gitcode => GITCODE_RELEASES_URL,
+    }
+}
+
 /// Which host a machine downloads from, given its time zone and network settings.
 ///
 /// A SOCKS5 proxy and a mirror template are both configured to reach GitHub, so
@@ -675,6 +692,42 @@ mod tests {
         for timezone in [None, Some("Europe/Berlin"), Some("UTC"), Some("Asia/Tokyo")] {
             assert_eq!(update_source(timezone, None), UpdateSource::Github);
         }
+    }
+
+    /// The release-notes link uses the same host choice as the download: a Shanghai
+    /// machine with no working route to GitHub reads GitCode's releases, and anything
+    /// that configures a proxy or a non-empty mirror template reads GitHub's.
+    #[test]
+    fn the_changelog_link_follows_the_download_host() {
+        // Literal URLs: a constant that drifted to another host would otherwise pass
+        // by comparing itself.
+        const GITHUB: &str = "https://github.com/dwall-rs/dwall/releases";
+        const GITCODE: &str = "https://gitcode.com/dwall-rs/dwall-release/releases";
+
+        assert_eq!(
+            changelog_url(update_source(Some(GITCODE_TIMEZONE), None)),
+            GITCODE
+        );
+        let blank = dwall::config::Network::GitHubMirrorTemplate(String::new());
+        assert_eq!(
+            changelog_url(update_source(Some(GITCODE_TIMEZONE), Some(&blank))),
+            GITCODE,
+            "an empty mirror template is not a route to GitHub"
+        );
+        let spaces = dwall::config::Network::GitHubMirrorTemplate("   ".to_string());
+        assert_eq!(
+            changelog_url(update_source(Some(GITCODE_TIMEZONE), Some(&spaces))),
+            GITCODE
+        );
+        assert_eq!(
+            changelog_url(update_source(Some(GITCODE_TIMEZONE), Some(&socks5()))),
+            GITHUB
+        );
+        assert_eq!(
+            changelog_url(update_source(Some(GITCODE_TIMEZONE), Some(&mirror()))),
+            GITHUB
+        );
+        assert_eq!(changelog_url(update_source(None, None)), GITHUB);
     }
 
     /// The release repository publishes each release under its tag, so no release list

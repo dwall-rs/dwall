@@ -3,9 +3,8 @@
 import { ChevronRight, Code, FileText, ScrollText } from "@lucide/solid";
 import type { JSX } from "@solidjs/web";
 import { createMemo, Loading } from "solid-js";
-import { getAppInfo, openLogDir, openUrl } from "@/ipc";
+import { getAppInfo, getUpdateChangelogUrl, openLogDir, openUrl } from "@/ipc";
 import { runExternalAction } from "@/lib/external-action";
-import { currentTimeZone, usesGitcodeSource } from "@/lib/timezone";
 import { t } from "@/i18n";
 import { settingsStore } from "@/store/settings.store";
 import Logo from "@/assets/dwall.svg";
@@ -13,8 +12,6 @@ import { SettingsGroup } from "./SettingsGroup";
 import { UpdateCheck } from "./UpdateCheck";
 
 const SOURCE_URL = "https://github.com/dwall-rs/dwall";
-const GITHUB_CHANGELOG_URL = `${SOURCE_URL}/releases`;
-const GITCODE_CHANGELOG_URL = "https://gitcode.com/dwall-rs/dwall/releases";
 
 export function AboutSection() {
   // `createResource` is gone in 2.0: an async memo is the replacement. The `catch`
@@ -27,12 +24,16 @@ export function AboutSection() {
    * The changelog has to name the host the update downloads from: a build that
    * installs from GitCode would otherwise send the user to a GitHub release page it
    * cannot reach, and one that installs from GitHub would show the mirror's copies.
-   * The rule is the backend's, so this asks the same question with the same inputs.
+   * The backend owns that host rule (time zone, proxy, non-empty mirror template), so
+   * it answers the URL directly rather than this section repeating the comparison.
    */
-  const changelogUrl = () =>
-    usesGitcodeSource(currentTimeZone(), settingsStore.config?.network != null)
-      ? GITCODE_CHANGELOG_URL
-      : GITHUB_CHANGELOG_URL;
+  const openChangelog = () =>
+    runExternalAction("open the changelog", async () => {
+      const url = await getUpdateChangelogUrl(
+        settingsStore.config?.network ?? undefined,
+      );
+      await openUrl(url);
+    });
 
   return (
     <SettingsGroup
@@ -63,11 +64,7 @@ export function AboutSection() {
             icon={<ScrollText class="size-4" />}
             title={t("settings.about.changelog")}
             sub={t("settings.about.changelogSub")}
-            onClick={() =>
-              void runExternalAction("open the changelog", () =>
-                openUrl(changelogUrl()),
-              )
-            }
+            onClick={() => void openChangelog()}
           />
           <LinkRow
             icon={<Code class="size-4" />}
