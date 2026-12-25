@@ -7,9 +7,24 @@
 //! notices the theme changed without it.
 
 use std::fs;
+#[cfg(windows)]
+use std::io::Read;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use windows::Win32::{
+    Foundation::{GENERIC_READ, HANDLE},
+    Storage::FileSystem::{
+        DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FileDispositionInfo, FileDispositionInfoEx, SetFileInformationByHandle,
+    },
+};
 
 use crate::DwallResult;
 use crate::lazy::DWALL_CONFIG_DIR;
@@ -131,8 +146,102 @@ pub fn clear_from(directory: &Path) -> DwallResult<()> {
 ///
 /// The settings window can write a new pause while a daemon cycle is deciding that an
 /// old one has expired or is from a backward clock jump. An unconditional delete would
-/// throw that new request away, so this reads the file again and removes it only when
-/// it still holds `expected`. Returns whether a matching pause was removed.
+/// throw that new request away. This opens the file, reads `expected` from that same
+/// handle, and marks that file object for deletion through the handle: a pause written
+/// to the path after the read is a different object and survives. Returns whether the
+/// pause read was deleted.
+#[cfg(windows)]
+pub fn clear_if_unchanged(directory: &Path, expected: &ColorSchemePause) -> DwallResult<bool> {
+    clear_if_unchanged_handle(directory, expected, || {})
+}
+
+/// The handle-based conditional delete, with a test-only step between the read and the
+/// delete to place a new pause at the path in that window.
+#[cfg(windows)]
+fn clear_if_unchanged_handle(
+    directory: &Path,
+    expected: &ColorSchemePause,
+    after_read: impl FnOnce(),
+) -> DwallResult<bool> {
+    let path = path_in(directory);
+    let mut file = match fs::OpenOptions::new()
+        .read(true)
+        .access_mode(GENERIC_READ.0 | DELETE.0)
+        .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+
+    let mut content = Vec::new();
+    file.read_to_end(&mut content)?;
+
+    // A different pause, or something unreadable, means the caller's judgement no longer
+    // applies: leave whatever is at the path alone.
+    if serde_json::from_slice::<ColorSchemePause>(&content)
+        .ok()
+        .as_ref()
+        != Some(expected)
+    {
+        return Ok(false);
+    }
+
+    after_read();
+
+    // Unlink the file object this handle refers to. A writer that replaced the path
+    // after the read replaced the name, not this object, so its new pause stays. The
+    // POSIX-semantics flag removes the old object immediately even though our handle is
+    // still open; closing it below is then just a close.
+    let info = FILE_DISPOSITION_INFO_EX {
+        Flags: windows::Win32::Storage::FileSystem::FILE_DISPOSITION_INFO_EX_FLAGS(
+            FILE_DISPOSITION_FLAG_DELETE.0 | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0,
+        ),
+    };
+    let result = unsafe {
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()),
+            FileDispositionInfoEx,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    };
+
+    if let Err(error) = result {
+        // A writer that replaced the name after our read can leave this old object
+        // already unlinked; Windows then refuses a second disposition on it
+        // (ERROR_ACCESS_DENIED). That is the "changed" outcome, not a failed clear: tell
+        // the caller to re-read the path (it now holds the new pause). Only report the
+        // error when the path still holds the pause we judged.
+        let still_expected = read_from(directory)
+            .ok()
+            .flatten()
+            .is_some_and(|current| current == *expected);
+        if !still_expected {
+            return Ok(false);
+        }
+
+        // The file system may not support POSIX delete semantics. Fall back to the
+        // classic delete-on-close disposition on the same handle; the path still holds
+        // the pause we judged, and the handle still names only that object.
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        unsafe {
+            SetFileInformationByHandle(
+                HANDLE(file.as_raw_handle()),
+                FileDispositionInfo,
+                &info as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+            .map_err(|_| error)?;
+        }
+    }
+
+    drop(file);
+    Ok(true)
+}
+
+#[cfg(not(windows))]
 pub fn clear_if_unchanged(directory: &Path, expected: &ColorSchemePause) -> DwallResult<bool> {
     if read_from(directory)?.as_ref() != Some(expected) {
         return Ok(false);
@@ -253,6 +362,33 @@ mod tests {
             read_from(&dir).unwrap(),
             Some(new),
             "the new pause survives"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A pause written after the read must survive the delete: deleting goes through
+    /// the handle the old content came from, not through the path.
+    #[cfg(windows)]
+    #[test]
+    fn a_pause_written_after_the_clear_read_survives() {
+        let dir = scratch("clear_after_read");
+        let old = ColorSchemePause::for_seconds(1_000, 60, PauseCause::Manual);
+        let new = ColorSchemePause::for_seconds(2_000, 60, PauseCause::Manual);
+
+        write_to(&dir, &old).unwrap();
+        // Windows may refuse a second disposition on the replaced (unlinked) object, in
+        // which case the clear reports "changed" and the caller re-reads the new pause;
+        // either way the outcome that matters is the same.
+        clear_if_unchanged_handle(&dir, &old, || {
+            write_to(&dir, &new).unwrap();
+        })
+        .unwrap();
+
+        assert_eq!(
+            read_from(&dir).unwrap(),
+            Some(new),
+            "a pause written after the read survives"
         );
 
         let _ = fs::remove_dir_all(&dir);

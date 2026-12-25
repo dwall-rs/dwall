@@ -44,6 +44,7 @@ windows = { workspace = true, features = [
     "Devices_Geolocation",
     "System_UserProfile",
     "Storage_Streams",
+    "Win32_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Console",

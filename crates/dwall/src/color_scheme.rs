@@ -398,6 +398,19 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
     fn pin_now(&self, now: u64) {
         self.now_override.set(Some(now));
     }
+
+    /// Notes a failed pause write at `now` and says whether it is due for a WARN.
+    ///
+    /// The timestamp advances only when a report is actually due: moving it on a
+    /// suppressed attempt would keep sliding the five-minute window forward, so a
+    /// continuous streak would warn once and then stay at DEBUG forever.
+    fn record_pause_write_failure(&self, now: u64) -> bool {
+        let due = pause_write_failure_is_due(self.pause_write_failure_reported_at.get(), now);
+        if due {
+            self.pause_write_failure_reported_at.set(Some(now));
+        }
+        due
+    }
 }
 
 // ── Cached derivations ──────────────────────────────────────────────────────
@@ -649,6 +662,10 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
                         error = %e,
                         "Failed to read the colour-scheme pause; automatic switching goes on"
                     );
+                    if replaced {
+                        self.last_applied.set(None);
+                        info!("Colour-scheme pause expired; automatic switching resumes");
+                    }
                     return false;
                 }
             };
@@ -694,13 +711,11 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
             }
 
             match color_scheme_pause::clear_if_unchanged(&self.state_dir, &pause) {
-                Ok(true) => {
-                    self.last_applied.set(None);
-                    info!("Colour-scheme pause expired; automatic switching resumes");
-                    return false;
-                }
-                Ok(false) => {
-                    debug!("Colour-scheme pause changed while expiring; re-reading it");
+                // The pause was removed, or the file changed before the conditional
+                // delete. Re-read either way: a pause written after the delete's read
+                // survives at the path and must be judged, not skipped for a cycle.
+                Ok(_) => {
+                    debug!("Colour-scheme pause cleared or changed while expiring; re-reading it");
                     replaced = true;
                     continue;
                 }
@@ -748,10 +763,7 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
                 // change", failed to record it again and never applied the sun's
                 // scheme: an unrecorded pause silently disabled automatic switching
                 // for good. Apply the scheme instead and let the baseline advance.
-                let now = self.wall_clock_seconds();
-                let report =
-                    pause_write_failure_is_due(self.pause_write_failure_reported_at.get(), now);
-                self.pause_write_failure_reported_at.set(Some(now));
+                let report = self.record_pause_write_failure(self.wall_clock_seconds());
 
                 if report {
                     warn!(
@@ -2149,6 +2161,23 @@ mod pause_tests {
         assert!(pause_write_failure_is_due(Some(1_000), 1_300));
         // A clock that jumped backwards must not turn the warning into a flood.
         assert!(!pause_write_failure_is_due(Some(2_000), 1_000));
+    }
+
+    /// A continuous failure streak must warn again every five minutes: the timestamp may
+    /// only advance on an actual report, not on the 15 s attempts that were suppressed.
+    #[test]
+    fn a_failing_pause_write_is_reported_again_after_the_interval() {
+        let dir = scratch("pause_write_interval");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+
+        assert!(applier.record_pause_write_failure(1_000));
+        assert!(!applier.record_pause_write_failure(1_015));
+        assert!(!applier.record_pause_write_failure(1_299));
+        assert!(applier.record_pause_write_failure(1_300));
+        assert!(!applier.record_pause_write_failure(1_315));
+        assert!(applier.record_pause_write_failure(1_600));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn replace_with_a_fresh_pause(dir: &std::path::Path) {
