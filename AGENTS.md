@@ -322,10 +322,11 @@ recorded round.
   follow-up, or a rebase, even one that leaves the diff unchanged — means another isolated
   review by a **new** subagent. Reusing the previous reviewer's context is not an isolated
   review.
-- **Answer, do not ignore.** Every `blocking` finding is fixed, or rebutted on the pull
-  request with the code and reason that show why it should not be made, confirmed by the
-  reviewer in a later round. Every `nit` is fixed or answered. A round is clean only when
-  the reviewer's verdict is clean, and the record lists each finding's disposition.
+- **Answer, do not ignore.** Every `blocking` finding is fixed, or rebutted in that
+  comment's own thread with the code and reason that show why it should not be made,
+  confirmed by the reviewer in a later round. Every `nit` is fixed or answered. A round is
+  clean only when the reviewer's verdict is clean, and the record lists each finding's
+  disposition.
 - **Findings are input, not orders.** Assess each finding against the code before acting:
   does it describe a real defect or a real risk, and is the change worth its cost and
   risk? Fix it when the answer is yes. If you disagree, or judge the change unnecessary,
@@ -348,8 +349,8 @@ recorded round.
   the code, or the commit it rests on. A general PR comment does not answer an inline
   comment, and marking a thread resolved is not an answer. Do not resolve someone else's
   review comment until the reply is posted; for a decline that reply must carry the full
-  reasoning (what the code does, the actual impact, why it does not justify a change).
-  When a finding is fixed, reply with the commit or the evidence, then resolve.
+  reasoning described under "Findings are input, not orders" above. When a finding is
+  fixed, reply with the commit or the evidence, then resolve.
 - **Record the round on the pull request.** Post the reviewer's report verbatim — its
   `verdict:` line, findings and what it verified — as a comment in English, then add your
   own notes in a separate paragraph: the reviewed head SHA, the reviewer agent, and each
