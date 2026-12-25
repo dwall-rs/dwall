@@ -44,7 +44,7 @@ mockall::mock! {
     pub WallpaperSetter {}
 
     impl dwall::wallpaper::WallpaperProvider for WallpaperSetter {
-        fn set_monitor_wallpaper(&self, monitor_id: &str, image_path: &Path) -> dwall::error::DwallResult<()>;
+        fn set_monitor_wallpaper(&self, monitor_id: &str, image_path: &Path, force: bool) -> dwall::error::DwallResult<()>;
         fn set_lock_screen_image(&self, image_path: &Path, force: bool) -> dwall::error::DwallResult<()>;
     }
 }
@@ -222,14 +222,16 @@ fn the_monitor_and_wallpaper_traits_can_be_driven_through_their_mocks() {
     let mut wallpapers = MockWallpaperSetter::new();
     wallpapers
         .expect_set_monitor_wallpaper()
-        .withf(|monitor_id, image_path| monitor_id == "MON-A" && image_path.ends_with("1.jpg"))
+        .withf(|monitor_id, image_path, force| {
+            monitor_id == "MON-A" && image_path.ends_with("1.jpg") && !force
+        })
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(|_, _, _| Ok(()));
 
     let available = monitors.get_monitors().unwrap();
     assert!(available.contains_key("MON-A"));
 
     let applied: DwallResult<()> =
-        wallpapers.set_monitor_wallpaper("MON-A", Path::new(r"C:\themes\Big Sur\jpg\1.jpg"));
+        wallpapers.set_monitor_wallpaper("MON-A", Path::new(r"C:\themes\Big Sur\jpg\1.jpg"), false);
     assert!(applied.is_ok());
 }

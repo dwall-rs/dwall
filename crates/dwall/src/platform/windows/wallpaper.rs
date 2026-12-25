@@ -136,6 +136,7 @@ impl WallpaperSetter {
         &self,
         monitor_id: &str,
         image_path: &Path,
+        force: bool,
     ) -> DwallResult<()> {
         if !image_path.exists() {
             // The path is part of the error so the one report the engine writes names
@@ -168,10 +169,10 @@ impl WallpaperSetter {
             .get(monitor_id)
             .ok_or_else(|| WallpaperError::MonitorNotFound(monitor_id.to_string()))?;
 
-        if let Err(error) = self.set_wallpaper(monitor, image_path) {
+        if let Err(error) = self.set_wallpaper(monitor, image_path, force) {
             match error {
                 WallpaperError::SetWallpaper(_) => {
-                    self.retry_set_wallpaper(monitor_id, image_path)?
+                    self.retry_set_wallpaper(monitor_id, image_path, force)?
                 }
                 _ => return Err(error.into()),
             }
@@ -238,7 +239,12 @@ impl WallpaperSetter {
         Ok(())
     }
 
-    fn retry_set_wallpaper(&self, monitor_id: &str, wallpaper_path: &Path) -> DwallResult<()> {
+    fn retry_set_wallpaper(
+        &self,
+        monitor_id: &str,
+        wallpaper_path: &Path,
+        force: bool,
+    ) -> DwallResult<()> {
         // One refresh per failed monitor is normal after a hot-plug; the failure that
         // survives the retry is reported once by the engine.
         debug!(
@@ -252,7 +258,7 @@ impl WallpaperSetter {
             .get(monitor_id)
             .ok_or_else(|| WallpaperError::MonitorNotFound(monitor_id.to_string()))?;
 
-        self.set_wallpaper(monitor, wallpaper_path)?;
+        self.set_wallpaper(monitor, wallpaper_path, force)?;
 
         Ok(())
     }
@@ -313,11 +319,16 @@ impl WallpaperSetter {
         &self,
         monitor: &DisplayMonitor,
         wallpaper_path: &Path,
+        force: bool,
     ) -> WallpaperResult<()> {
         let wallpaper_path = HSTRING::from(wallpaper_path);
         let device_path = HSTRING::from(monitor.device_path());
 
-        if self.has_wallpaper(&device_path, &wallpaper_path)? {
+        // The path comparison cannot see an in-place theme update (same names, new
+        // bytes), and after a daemon restart the engine cannot tell what was applied
+        // before it started. `force` is how the engine says it knows the image may
+        // differ; the other cycles keep the cheap comparison.
+        if !force && self.has_wallpaper(&device_path, &wallpaper_path)? {
             debug!(
                 monitor_id = monitor.device_path(),
                 wallpaper_path = %wallpaper_path,
@@ -356,8 +367,13 @@ impl WallpaperSetter {
 }
 
 impl WallpaperProvider for WallpaperSetter {
-    fn set_monitor_wallpaper(&self, monitor_id: &str, image_path: &Path) -> DwallResult<()> {
-        self.set_monitor_wallpaper_internal(monitor_id, image_path)
+    fn set_monitor_wallpaper(
+        &self,
+        monitor_id: &str,
+        image_path: &Path,
+        force: bool,
+    ) -> DwallResult<()> {
+        self.set_monitor_wallpaper_internal(monitor_id, image_path, force)
     }
 
     fn set_lock_screen_image(&self, image_path: &Path, force: bool) -> DwallResult<()> {
