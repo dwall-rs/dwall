@@ -226,7 +226,7 @@ impl Drop for RegistryKey {
 #[cfg(test)]
 mod tests {
     use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
-    use windows::Win32::System::Registry::{KEY_READ, KEY_WRITE};
+    use windows::Win32::System::Registry::{KEY_READ, KEY_WRITE, REG_DWORD, REG_SZ};
 
     use super::*;
 
@@ -274,6 +274,41 @@ mod tests {
             ),
             "the strict query still distinguishes a missing value"
         );
+    }
+
+    /// A present value is read through `query_optional`; a buffer that is too small is
+    /// still a real error (`ERROR_MORE_DATA`), not a missing value.
+    #[test]
+    fn query_optional_reads_a_present_value_and_keeps_more_data_an_error() {
+        let key = RegistryKey::open(SAFE_KEY, KEY_READ | KEY_WRITE).expect("HKCU Software opens");
+        let name = unique_name("DwallTestOptionalPresent");
+        key.set(&name, REG_DWORD, &7u32.to_le_bytes())
+            .expect("scratch value is written");
+
+        let mut data = 0u32;
+        let mut size = std::mem::size_of_val(&data) as u32;
+        let mut data_type = REG_SZ;
+        let read = key.query_optional(
+            &name,
+            Some(std::ptr::addr_of_mut!(data_type)),
+            Some(std::ptr::addr_of_mut!(data) as *mut u8),
+            Some(&mut size),
+        );
+        assert!(matches!(read, Ok(Some(()))), "a present value is Some");
+        assert_eq!(data, 7);
+        assert_eq!(data_type, REG_DWORD);
+        assert_eq!(size, 4);
+
+        let mut tiny = [0u8; 2];
+        let mut tiny_size = tiny.len() as u32;
+        let too_small =
+            key.query_optional(&name, None, Some(tiny.as_mut_ptr()), Some(&mut tiny_size));
+        assert!(
+            matches!(too_small, Err(RegistryError::Query(error)) if error == ERROR_MORE_DATA),
+            "a too-small buffer is a real error, not a missing value"
+        );
+
+        key.delete(&name).expect("scratch value is removed");
     }
 
     #[test]

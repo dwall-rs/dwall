@@ -240,9 +240,6 @@ mod tests {
 
     use super::*;
 
-    /// Only a 4-byte `REG_DWORD` holding 0 or 1 is a usable theme value. A short
-    /// `REG_SZ` read into the DWORD buffer used to be taken as a random value, a wrong
-    /// length used to fail the read every cycle, and any non-1 DWORD was called dark.
     /// A missing (or malformed) value must not match the target, or the equality fast
     /// path would skip the write that repairs it — the case the old Dark assumption hid.
     #[test]
@@ -269,6 +266,9 @@ mod tests {
         ));
     }
 
+    /// Only a 4-byte `REG_DWORD` holding 0 or 1 is a usable theme value. A short
+    /// `REG_SZ` read into the DWORD buffer used to be taken as a random value, a wrong
+    /// length used to fail the read every cycle, and any non-1 DWORD was called dark.
     #[test]
     fn a_theme_value_is_only_a_zero_or_one_dword() {
         assert_eq!(decode_scheme(REG_DWORD, 4, 0), Some(ColorScheme::Dark));
@@ -278,5 +278,62 @@ mod tests {
         assert_eq!(decode_scheme(REG_SZ, 4, 1), None, "a string is not a DWORD");
         assert_eq!(decode_scheme(REG_DWORD, 2, 1), None, "short data");
         assert_eq!(decode_scheme(REG_DWORD, 8, 1), None, "long data");
+    }
+
+    fn wide(text: &str) -> Vec<u8> {
+        text.encode_utf16()
+            .flat_map(|unit| unit.to_le_bytes())
+            .collect()
+    }
+
+    /// The whole read path against scratch HKCU\Software values: a valid 0/1 DWORD is
+    /// decoded; a non-0/1 DWORD, a short `REG_SZ`, an oversized `REG_SZ`
+    /// (`ERROR_MORE_DATA`) and a missing value all become `None` so the write path can
+    /// repair them.
+    #[test]
+    fn read_scheme_accepts_only_a_four_byte_zero_or_one_dword() {
+        use windows::Win32::System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE, REG_VALUE_TYPE};
+
+        let key = RegistryKey::open("Software", KEY_QUERY_VALUE | KEY_SET_VALUE)
+            .expect("HKCU Software opens");
+        let scheduler = ColorSchemeScheduler::new();
+        let prefix = format!("DwallTestThemeRead_{}", std::process::id());
+
+        let cases: [(&str, REG_VALUE_TYPE, Vec<u8>, Option<ColorScheme>); 5] = [
+            (
+                "zero",
+                REG_DWORD,
+                0u32.to_le_bytes().to_vec(),
+                Some(ColorScheme::Dark),
+            ),
+            (
+                "one",
+                REG_DWORD,
+                1u32.to_le_bytes().to_vec(),
+                Some(ColorScheme::Light),
+            ),
+            ("two", REG_DWORD, 2u32.to_le_bytes().to_vec(), None),
+            ("short_string", REG_SZ, wide("1\0"), None),
+            ("long_string", REG_SZ, wide("0123456789\0"), None),
+        ];
+
+        for (label, value_type, bytes, expected) in cases {
+            let name = format!("{prefix}_{label}");
+            key.set(&name, value_type, &bytes)
+                .expect("scratch value is written");
+            let read = scheduler
+                .read_scheme(&key, &name)
+                .expect("a scratch read must not fail");
+            assert_eq!(read, expected, "{label}");
+            key.delete(&name).expect("scratch value is removed");
+        }
+
+        let missing = format!("{prefix}_missing");
+        assert_eq!(
+            scheduler
+                .read_scheme(&key, &missing)
+                .expect("a missing value is not an error"),
+            None
+        );
     }
 }
