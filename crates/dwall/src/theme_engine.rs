@@ -18,14 +18,8 @@ use crate::theme::{
 };
 use crate::wallpaper::WallpaperProvider;
 
-/// One place a wallpaper image is applied to.
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-enum ApplyTarget {
-    Monitor(String),
-    LockScreen,
-}
-
-/// What the engine last applied to a target, beyond the path Windows reports.
+/// What the engine last applied to a monitor or the lock screen, beyond the path
+/// Windows reports.
 ///
 /// `GetWallpaper` and the lock-screen URI comparison only answer with a path. An in-place
 /// theme update keeps the folder name and every frame filename, so the path matches
@@ -38,11 +32,19 @@ enum AppliedImage {
     Battery(PathBuf),
 }
 
+/// A borrowed view of the image a cycle is about to apply, so an unchanged cycle can
+/// compare without allocating a stored record (the map holds the owned form above).
+#[derive(Clone, Copy)]
+enum ImageRef<'a> {
+    Theme(&'a Rc<ThemeData>),
+    Battery(&'a Path),
+}
+
 impl AppliedImage {
-    fn matches(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Theme(applied), Self::Theme(current)) => Rc::ptr_eq(applied, current),
-            (Self::Battery(applied), Self::Battery(current)) => applied == current,
+    fn matches(&self, current: ImageRef<'_>) -> bool {
+        match (self, current) {
+            (Self::Theme(applied), ImageRef::Theme(current)) => Rc::ptr_eq(applied, current),
+            (Self::Battery(applied), ImageRef::Battery(current)) => applied == current,
             _ => false,
         }
     }
@@ -92,13 +94,16 @@ where
     /// clears that, and the comparison would otherwise skip it until the theme's frame
     /// changes — hours later.
     reapply_lock_screen: Cell<bool>,
-    /// What this engine last applied to each monitor and the lock screen.
+    /// What this engine last applied to each monitor, keyed by device path.
     ///
     /// The platform comparison only knows the path; this is how the engine tells a
     /// still-valid path from a theme whose data was reloaded or a target it has not
     /// applied since starting. A successful set records it; a failure does not, so the
-    /// next cycle still forces.
-    applied_images: RefCell<HashMap<ApplyTarget, AppliedImage>>,
+    /// next cycle still forces. An unchanged cycle compares by reference and allocates
+    /// nothing.
+    applied_monitors: RefCell<HashMap<String, AppliedImage>>,
+    /// What this engine last applied to the lock screen, if anything.
+    applied_lock_screen: RefCell<Option<AppliedImage>>,
     /// Reports the solar and lock-screen failures of a cycle once per distinct set.
     ///
     /// A theme that cannot be applied fails on every cycle (a deleted frame, a
@@ -148,7 +153,8 @@ where
             power_status,
             empty_cycle_reported: Cell::new(false),
             reapply_lock_screen: Cell::new(false),
-            applied_images: RefCell::new(HashMap::new()),
+            applied_monitors: RefCell::new(HashMap::new()),
+            applied_lock_screen: RefCell::new(None),
             failures: FailureReporter::default(),
             battery_failures: FailureReporter::default(),
         }
@@ -209,9 +215,7 @@ where
         let mut failures = Vec::new();
 
         for monitor_id in monitors.keys() {
-            let target = ApplyTarget::Monitor(monitor_id.clone());
-            let image = AppliedImage::Battery(path.to_path_buf());
-            let force = self.needs_force(&target, &image);
+            let force = self.monitor_needs_force(monitor_id, ImageRef::Battery(path));
 
             if let Err(e) = self
                 .wallpaper_setter
@@ -222,8 +226,11 @@ where
                     None,
                     &format_args!("{e} (battery wallpaper {})", path.display()),
                 ));
-            } else {
-                self.remember_applied(target, image);
+            } else if force {
+                self.remember_monitor_applied(
+                    monitor_id,
+                    AppliedImage::Battery(path.to_path_buf()),
+                );
             }
         }
 
@@ -232,13 +239,16 @@ where
         let failed = failures.len();
 
         if self.config.lock_screen_wallpaper_enabled() {
-            let image = AppliedImage::Battery(path.to_path_buf());
             let force = self.reapply_lock_screen.get()
-                || self.needs_force(&ApplyTarget::LockScreen, &image);
+                || self.lock_screen_needs_force(ImageRef::Battery(path));
             match self.wallpaper_setter.set_lock_screen_image(path, force) {
                 Ok(()) => {
                     self.reapply_lock_screen.set(false);
-                    self.remember_applied(ApplyTarget::LockScreen, image);
+                    if force {
+                        self.remember_lock_screen_applied(AppliedImage::Battery(
+                            path.to_path_buf(),
+                        ));
+                    }
                 }
                 Err(e) => failures.push(WallpaperFailure::for_target(
                     "lock screen",
@@ -419,9 +429,7 @@ where
         let (image_path, theme_data) =
             self.select_wallpaper_path(&theme_dir, solar_position, is_customized, theme_id)?;
 
-        let target = ApplyTarget::Monitor(monitor_id.to_string());
-        let image = AppliedImage::Theme(theme_data);
-        let force = self.needs_force(&target, &image);
+        let force = self.monitor_needs_force(monitor_id, ImageRef::Theme(&theme_data));
 
         self.wallpaper_setter
             .set_monitor_wallpaper(monitor_id, &image_path, force)
@@ -429,7 +437,9 @@ where
                 path: image_path.display().to_string(),
                 source: Box::new(e),
             })?;
-        self.remember_applied(target, image);
+        if force {
+            self.remember_monitor_applied(monitor_id, AppliedImage::Theme(theme_data));
+        }
 
         debug!(
             monitor_id = monitor_id,
@@ -442,26 +452,42 @@ where
 
     /// Re-applies the lock screen on the next cycle, comparison or not.
     ///
-    /// Called once after the machine resumes; the flag is consumed by that cycle.
+    /// Called once after the machine resumes; the flag is cleared only after a
+    /// lock-screen set succeeds, so a failed cycle retries it.
     pub(crate) fn reapply_lock_screen_on_next_cycle(&self) {
         self.reapply_lock_screen.set(true);
     }
 
-    /// Whether a target has to be written even when its current path already matches.
+    /// Whether a monitor has to be written even when its current path already matches.
     ///
-    /// True before this engine has applied the target once (a daemon restart cannot
+    /// True before this engine has applied the monitor once (a daemon restart cannot
     /// know what the previous one set), and whenever the theme data was reloaded or the
     /// battery image path changed since the last successful application.
-    fn needs_force(&self, target: &ApplyTarget, image: &AppliedImage) -> bool {
-        self.applied_images
+    fn monitor_needs_force(&self, monitor_id: &str, image: ImageRef<'_>) -> bool {
+        self.applied_monitors
             .borrow()
-            .get(target)
+            .get(monitor_id)
             .is_none_or(|applied| !applied.matches(image))
     }
 
-    /// Records a successful application so later cycles can trust the path comparison.
-    fn remember_applied(&self, target: ApplyTarget, image: AppliedImage) {
-        self.applied_images.borrow_mut().insert(target, image);
+    /// Whether the lock screen has to be written even when its current path matches.
+    fn lock_screen_needs_force(&self, image: ImageRef<'_>) -> bool {
+        self.applied_lock_screen
+            .borrow()
+            .as_ref()
+            .is_none_or(|applied| !applied.matches(image))
+    }
+
+    /// Records a successful monitor application that changed the monitor's image.
+    fn remember_monitor_applied(&self, monitor_id: &str, image: AppliedImage) {
+        self.applied_monitors
+            .borrow_mut()
+            .insert(monitor_id.to_string(), image);
+    }
+
+    /// Records the lock-screen image that was just applied successfully.
+    fn remember_lock_screen_applied(&self, image: AppliedImage) {
+        *self.applied_lock_screen.borrow_mut() = Some(image);
     }
 
     /// Drops remembered state for monitors that are no longer attached.
@@ -470,12 +496,9 @@ where
     /// keep its entry (and a strong reference to a theme's parsed data) for the life of
     /// the daemon. A monitor that comes back is a fresh target and forces a set again.
     fn retain_present_monitors(&self, monitors: &MonitorSnapshot) {
-        self.applied_images
+        self.applied_monitors
             .borrow_mut()
-            .retain(|target, _| match target {
-                ApplyTarget::Monitor(monitor_id) => monitors.contains_key(monitor_id),
-                ApplyTarget::LockScreen => true,
-            });
+            .retain(|monitor_id, _| monitors.contains_key(monitor_id));
     }
 
     /// The failure set the last reported cycle went through, for the tests.
@@ -510,13 +533,12 @@ where
             lock_screen_theme_id,
         )?;
 
-        let image = AppliedImage::Theme(theme_data);
         // The resume flag stays set until a set succeeds. Clearing it before the call
         // lost the request when that call failed: the data is unchanged, so the identity
         // check cannot ask for it again and the next cycle would trust the stale path.
         // A first application or reloaded theme data also forces one set.
-        let force =
-            self.reapply_lock_screen.get() || self.needs_force(&ApplyTarget::LockScreen, &image);
+        let force = self.reapply_lock_screen.get()
+            || self.lock_screen_needs_force(ImageRef::Theme(&theme_data));
         self.wallpaper_setter
             .set_lock_screen_image(&image_path, force)
             .map_err(|e| ThemeError::WallpaperApplyFailed {
@@ -524,7 +546,9 @@ where
                 source: Box::new(e),
             })?;
         self.reapply_lock_screen.set(false);
-        self.remember_applied(ApplyTarget::LockScreen, image);
+        if force {
+            self.remember_lock_screen_applied(AppliedImage::Theme(theme_data));
+        }
 
         Ok(())
     }
@@ -1891,7 +1915,7 @@ azimuth = 0.0
         engine
             .process_theme_cycle_at(&fixture.position, &now)
             .unwrap();
-        assert_eq!(engine.applied_images.borrow().len(), 2);
+        assert_eq!(engine.applied_monitors.borrow().len(), 2);
 
         let only_a = MonitorSnapshot::new(HashMap::from([(
             "MON-A".to_string(),
@@ -1900,16 +1924,11 @@ azimuth = 0.0
         engine.retain_present_monitors(&only_a);
 
         assert_eq!(
-            engine.applied_images.borrow().len(),
+            engine.applied_monitors.borrow().len(),
             1,
             "the disconnected monitor's entry is dropped"
         );
-        assert!(
-            engine
-                .applied_images
-                .borrow()
-                .contains_key(&ApplyTarget::Monitor("MON-A".to_string()))
-        );
+        assert!(engine.applied_monitors.borrow().contains_key("MON-A"));
         fixture.cleanup();
     }
 
