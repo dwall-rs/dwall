@@ -7,7 +7,7 @@ import { t } from "@/i18n";
 import {
   discard,
   isConfigDirty,
-  save,
+  saveFromShortcut,
   settingsStore,
 } from "@/store/settings.store";
 import { uiStore } from "@/store/ui.store";
@@ -23,16 +23,14 @@ export function SettingsSaveBar() {
   );
 
   const saveNow = () => {
-    if (settingsStore.saving) return;
-
     // Number fields commit on blur/Enter. Ctrl+S can arrive while one is focused;
     // blur first so the shortcut saves what the user sees, not the previous value.
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-
-    if (!dirty()) return;
-    void save();
+    // `saveFromShortcut` flushes around the blur and only then reads dirty/saving.
+    saveFromShortcut(() => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    });
   };
 
   createEffect(

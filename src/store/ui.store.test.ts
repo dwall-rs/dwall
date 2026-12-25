@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 /**
@@ -61,11 +62,13 @@ describe("ui store: the title bar separator", () => {
     const store = await freshStore(storage);
 
     store.setTitlebarBorder(true);
+    flush();
 
     expect(store.uiStore.titlebarBorder).toBe(true);
     expect(storage.items.get("dwall.ui.titlebar-border")).toBe("true");
 
     store.setTitlebarBorder(false);
+    flush();
 
     expect(store.uiStore.titlebarBorder).toBe(false);
     expect(storage.items.get("dwall.ui.titlebar-border")).toBe("false");
@@ -78,6 +81,7 @@ describe("ui store: the title bar separator", () => {
     expect(store.uiStore.titlebarBorder).toBe(false);
 
     store.setTitlebarBorder(true);
+    flush();
 
     expect(store.uiStore.titlebarBorder).toBe(true);
   });
@@ -97,6 +101,7 @@ describe("ui store: the title bar separator", () => {
     expect(store.uiStore.titlebarBorder).toBe(false);
 
     store.setTitlebarBorder(true);
+    flush();
 
     expect(store.uiStore.titlebarBorder).toBe(true);
   });
@@ -113,11 +118,14 @@ describe("ui store: view switching", () => {
     const store = await freshStore(fakeStorage());
 
     store.setView("themes");
+    flush();
     store.toggleView();
+    flush();
 
     expect(store.uiStore.view).toBe("settings");
 
     store.toggleView();
+    flush();
 
     expect(store.uiStore.view).toBe("themes");
   });
@@ -126,8 +134,11 @@ describe("ui store: view switching", () => {
     const store = await freshStore(fakeStorage());
 
     store.setView("displays");
+    flush();
     store.setView("settings");
+    flush();
     store.toggleView();
+    flush();
 
     expect(store.uiStore.view).toBe("displays");
   });

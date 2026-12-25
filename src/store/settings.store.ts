@@ -2,7 +2,7 @@
 //       language. Inline fields carry their own saved snapshot.
 //       Note: "auto follow system" does not live here — it belongs to the theme domain (see theme.store).
 
-import { createStore } from "solid-js";
+import { createStore, flush } from "solid-js";
 import type {
   Config,
   PositionSource,
@@ -311,6 +311,14 @@ const patchSocks5 = (p: Partial<Socks5>) => {
 };
 
 const saveNow = async (): Promise<boolean> => {
+  // Solid's client store applies a write when the reactive queue flushes (the next
+  // microtask). A handler that patches a field and immediately calls save()/ok() in the
+  // same tick (a Switch toggle, a section's save button, Ctrl+S after blur) would
+  // otherwise snapshot the pre-patch draft and write the old value while reporting
+  // success. Flush the queued write first so the snapshot is what the user see
+  // changed. Do this before reading `saving` too: a queued flag has the same lag.
+  flush();
+
   if (!settingsStore.config || settingsStore.saving) return false;
 
   setSettingsStore((state) => {
@@ -512,6 +520,23 @@ const isConfigDirty = (s: SettingsState): boolean =>
   JSON.stringify(s.config) !== JSON.stringify(s.saved);
 
 /**
+ * The Ctrl+S save: flush what the current event queued, commit the focused field (its
+ * blur fires a synchronous change that patches the draft), flush that patch too, and
+ * only then ask whether the draft is dirty and save it.
+ *
+ * Without the flushes the shortcut read the pre-blur saving flag and dirty memo: it
+ * either skipped the save or wrote the value from before the edit.
+ */
+const saveFromShortcut = (commitFocusedField: () => void) => {
+  flush();
+  if (settingsStore.saving) return;
+  commitFocusedField();
+  flush();
+  if (!isConfigDirty(settingsStore)) return;
+  void save();
+};
+
+/**
  * Mirrors "stop engine" in the draft.
  *
  * The command writes a cleared `wallpaper_mode` to config.toml — that is what keeps
@@ -555,5 +580,6 @@ export {
   applyWallpaperMode,
   discard,
   isConfigDirty,
+  saveFromShortcut,
   changeThemesDirectory,
 };

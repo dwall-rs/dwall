@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -108,9 +109,11 @@ describe("download store: the progress listener", () => {
     await Promise.resolve();
 
     handler?.({ taskId: "Catalina", downloadedBytes: 5, totalBytes: 10 });
+    flush();
     expect(store.downloadStore.percent).toBeNull();
 
     handler?.({ taskId: "Big Sur", downloadedBytes: 5, totalBytes: 10 });
+    flush();
     expect(store.downloadStore.percent).toBe(50);
   });
 });
