@@ -329,6 +329,15 @@ pub(crate) fn determine_color_scheme_with_hysteresis(
 
 // ── Applier ─────────────────────────────────────────────────────────────────
 
+/// How often a failed pause write is logged at WARN; repeats inside the window are DEBUG.
+const PAUSE_WRITE_FAILURE_WARN_INTERVAL_SECONDS: u64 = 5 * 60;
+
+/// Whether a failed pause write at `now` is due for a WARN, given the last one reported.
+fn pause_write_failure_is_due(last_report: Option<u64>, now: u64) -> bool {
+    last_report
+        .is_none_or(|last| now.saturating_sub(last) >= PAUSE_WRITE_FAILURE_WARN_INTERVAL_SECONDS)
+}
+
 /// Applies the system color scheme based on solar position.
 pub(crate) struct ColorSchemeApplier<T: ColorSchemeProvider> {
     color_scheme_provider: T,
@@ -347,6 +356,12 @@ pub(crate) struct ColorSchemeApplier<T: ColorSchemeProvider> {
     /// panics cannot leak the pin into another.
     #[cfg(test)]
     now_override: Cell<Option<u64>>,
+    /// Wall-clock second of the last WARN for a failed pause write, for rate limiting.
+    pause_write_failure_reported_at: Cell<Option<u64>>,
+    /// A test-only step run between reading a pause to expire it and the conditional
+    /// clear, to simulate the settings window writing a new pause in that window.
+    #[cfg(test)]
+    before_pause_clear: Cell<Option<fn(&Path)>>,
 }
 
 impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
@@ -357,6 +372,9 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
             last_applied: Cell::new(None),
             #[cfg(test)]
             now_override: Cell::new(None),
+            pause_write_failure_reported_at: Cell::new(None),
+            #[cfg(test)]
+            before_pause_clear: Cell::new(None),
         }
     }
 
@@ -612,58 +630,88 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
     /// than the pause — and judging the pause by it made a fresh request look like one
     /// written before a backward clock jump, which the cycle then deleted.
     fn pause_in_force(&self) -> bool {
-        let pause = match color_scheme_pause::read_from(&self.state_dir) {
-            Ok(pause) => pause,
-            Err(e) => {
+        // Set once a pause we judged has been replaced by a different file, so a
+        // following "no file" is still the end of the paused period (drop the baseline).
+        let mut replaced = false;
+
+        loop {
+            let pause = match color_scheme_pause::read_from(&self.state_dir) {
+                Ok(Some(pause)) => pause,
+                Ok(None) => {
+                    if replaced {
+                        self.last_applied.set(None);
+                        info!("Colour-scheme pause expired; automatic switching resumes");
+                    }
+                    return false;
+                }
+                Err(e) => {
+                    warn!(
+                        error = %e,
+                        "Failed to read the colour-scheme pause; automatic switching goes on"
+                    );
+                    return false;
+                }
+            };
+
+            let read_at = self.wall_clock_seconds();
+
+            if pause.is_active(read_at) {
+                let remaining = pause.remaining(read_at);
+
+                // A pause can last an hour at most, so a remainder beyond that means the
+                // file was written before the clock moved backwards — a dead CMOS battery,
+                // or a state file copied between profiles. Honouring it switched automatic
+                // light/dark off for the whole offset, days or years, with no log line and
+                // no way for the window to say why.
+                if remaining <= color_scheme_pause::PAUSE_SECONDS {
+                    debug!(
+                        remaining_seconds = remaining,
+                        cause = ?pause.cause,
+                        "Automatic colour switching is paused"
+                    );
+                    return true;
+                }
+
                 warn!(
-                    error = %e,
-                    "Failed to read the colour-scheme pause; automatic switching goes on"
-                );
-                return false;
-            }
-        };
-
-        let Some(pause) = pause else {
-            return false;
-        };
-
-        let read_at = self.wall_clock_seconds();
-
-        if pause.is_active(read_at) {
-            let remaining = pause.remaining(read_at);
-
-            // A pause can last an hour at most, so a remainder beyond that means the
-            // file was written before the clock moved backwards — a dead CMOS battery,
-            // or a state file copied between profiles. Honouring it switched automatic
-            // light/dark off for the whole offset, days or years, with no log line and
-            // no way for the window to say why.
-            if remaining <= color_scheme_pause::PAUSE_SECONDS {
-                debug!(
                     remaining_seconds = remaining,
-                    cause = ?pause.cause,
-                    "Automatic colour switching is paused"
+                    "Ignoring a colour-scheme pause further in the future than a pause can last"
                 );
-                return true;
             }
 
-            warn!(
-                remaining_seconds = remaining,
-                "Ignoring a colour-scheme pause further in the future than a pause can last"
-            );
-        }
+            // The truce is over, and forgetting it matters twice over: an uncleared pause
+            // would be read as a fresh manual change and start another hour, and the theme
+            // the user picked *during* the pause differs from the last scheme this applier
+            // set, so the baseline has to be dropped or that choice would be mistaken for
+            // yet another change and extend the pause indefinitely.
+            //
+            // Remove only the pause just judged: the settings window can write a new
+            // pause while this cycle is running, and that request must not be deleted
+            // with the old one. If the file changed, judge the new pause instead of
+            // switching while it is in force.
+            #[cfg(test)]
+            if let Some(hook) = self.before_pause_clear.take() {
+                hook(&self.state_dir);
+            }
 
-        // The truce is over, and forgetting it matters twice over: an uncleared pause
-        // would be read as a fresh manual change and start another hour, and the theme
-        // the user picked *during* the pause differs from the last scheme this applier
-        // set, so the baseline has to be dropped or that choice would be mistaken for
-        // yet another change and extend the pause indefinitely.
-        if let Err(e) = color_scheme_pause::clear_from(&self.state_dir) {
-            warn!(error = %e, "Failed to clear the expired colour-scheme pause");
+            match color_scheme_pause::clear_if_unchanged(&self.state_dir, &pause) {
+                Ok(true) => {
+                    self.last_applied.set(None);
+                    info!("Colour-scheme pause expired; automatic switching resumes");
+                    return false;
+                }
+                Ok(false) => {
+                    debug!("Colour-scheme pause changed while expiring; re-reading it");
+                    replaced = true;
+                    continue;
+                }
+                Err(e) => {
+                    warn!(error = %e, "Failed to clear the expired colour-scheme pause");
+                    self.last_applied.set(None);
+                    info!("Colour-scheme pause expired; automatic switching resumes");
+                    return false;
+                }
+            }
         }
-        self.last_applied.set(None);
-        info!("Colour-scheme pause expired; automatic switching resumes");
-
-        false
     }
 
     /// Records a pause when the scheme changed without this applier changing it.
@@ -686,14 +734,40 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         );
 
         match color_scheme_pause::write_to(&self.state_dir, &pause) {
-            Ok(()) => info!(
-                pause_seconds = color_scheme_pause::PAUSE_SECONDS,
-                "The colour scheme was changed outside the daemon; leaving it alone for now"
-            ),
-            Err(e) => warn!(error = %e, "Failed to record the colour-scheme pause"),
-        }
+            Ok(()) => {
+                self.pause_write_failure_reported_at.set(None);
+                info!(
+                    pause_seconds = color_scheme_pause::PAUSE_SECONDS,
+                    "The colour scheme was changed outside the daemon; leaving it alone for now"
+                );
+                true
+            }
+            Err(e) => {
+                // Without the file there is no pause to honour. Returning true anyway
+                // left last_applied stale, so every later cycle saw the same "manual
+                // change", failed to record it again and never applied the sun's
+                // scheme: an unrecorded pause silently disabled automatic switching
+                // for good. Apply the scheme instead and let the baseline advance.
+                let now = self.wall_clock_seconds();
+                let report =
+                    pause_write_failure_is_due(self.pause_write_failure_reported_at.get(), now);
+                self.pause_write_failure_reported_at.set(Some(now));
 
-        true
+                if report {
+                    warn!(
+                        error = %e,
+                        "Failed to record the colour-scheme pause; applying the scheme instead"
+                    );
+                } else {
+                    debug!(
+                        error = %e,
+                        "Still could not record the colour-scheme pause; applying the scheme instead"
+                    );
+                }
+
+                false
+            }
+        }
     }
 
     /// Writes the scheme, remembering it as the baseline for the next comparison.
@@ -2026,6 +2100,96 @@ mod pause_tests {
         applier.apply_battery_scheme(&config(), &night()).unwrap();
 
         assert!(applier.color_scheme_provider.applied().is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A failed pause write used to return "paused" anyway, leaving the baseline stale;
+    /// the next cycle saw the same manual change, failed to write again and never
+    /// applied the sun's scheme. The failure must instead let the normal cycle run.
+    #[test]
+    fn a_pause_that_cannot_be_written_does_not_disable_switching() {
+        let dir = scratch("pause_write_failure");
+        let state = dir.join("state_is_a_file");
+        fs::write(&state, b"x").unwrap();
+        let applier =
+            ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &state);
+
+        run(&applier, &night());
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark]
+        );
+
+        applier
+            .color_scheme_provider
+            .switched_by_hand_to(ColorScheme::Light);
+        run(&applier, &night());
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark, ColorScheme::Dark],
+            "an unrecorded manual change must not disable automatic switching"
+        );
+
+        run(&applier, &night());
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark, ColorScheme::Dark],
+            "with the baseline advanced the next cycle applies normally"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pause_write_failure_warnings_are_rate_limited() {
+        assert!(pause_write_failure_is_due(None, 1_000));
+        assert!(!pause_write_failure_is_due(Some(1_000), 1_000));
+        assert!(!pause_write_failure_is_due(Some(1_000), 1_299));
+        assert!(pause_write_failure_is_due(Some(1_000), 1_300));
+        // A clock that jumped backwards must not turn the warning into a flood.
+        assert!(!pause_write_failure_is_due(Some(2_000), 1_000));
+    }
+
+    fn replace_with_a_fresh_pause(dir: &std::path::Path) {
+        color_scheme_pause::write_to(
+            dir,
+            &ColorSchemePause::for_seconds(
+                night().timestamp(),
+                color_scheme_pause::PAUSE_SECONDS,
+                PauseCause::Manual,
+            ),
+        )
+        .unwrap();
+    }
+
+    /// Between reading a pause to expire it and clearing it, the settings window can
+    /// write a new pause. The conditional clear must leave it alone, and the cycle must
+    /// judge the new pause rather than switch the scheme while it is in force.
+    #[test]
+    fn a_new_pause_written_while_the_old_one_expires_is_kept() {
+        let dir = scratch("pause_clear_race");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+        applier.pin_now(night().timestamp());
+        color_scheme_pause::write_to(
+            &dir,
+            &ColorSchemePause::for_seconds(night().timestamp() - 60, 60, PauseCause::External),
+        )
+        .unwrap();
+        applier
+            .before_pause_clear
+            .set(Some(replace_with_a_fresh_pause));
+
+        run(&applier, &night());
+        assert!(
+            applier.color_scheme_provider.applied().is_empty(),
+            "the pause written during expiry must keep the cycle from switching"
+        );
+        let pause = color_scheme_pause::read_from(&dir)
+            .unwrap()
+            .expect("the fresh pause must not be deleted");
+        assert_eq!(pause.cause, PauseCause::Manual);
+        assert!(pause.is_active(night().timestamp()));
 
         let _ = fs::remove_dir_all(&dir);
     }

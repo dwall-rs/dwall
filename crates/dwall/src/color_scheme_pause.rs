@@ -86,7 +86,13 @@ pub fn read_from(directory: &Path) -> DwallResult<Option<ColorSchemePause>> {
         return Ok(None);
     }
 
-    let content = fs::read_to_string(&path)?;
+    let content = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        // The settings window can resume (delete the file) between the check above and
+        // this read. That is "no pause", not a read failure to warn about every cycle.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
     match serde_json::from_str(&content) {
         Ok(pause) => Ok(Some(pause)),
         Err(e) => {
@@ -119,6 +125,21 @@ pub fn clear_from(directory: &Path) -> DwallResult<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
     }
+}
+
+/// Removes the pause in `directory` only if it is still the one the caller judged.
+///
+/// The settings window can write a new pause while a daemon cycle is deciding that an
+/// old one has expired or is from a backward clock jump. An unconditional delete would
+/// throw that new request away, so this reads the file again and removes it only when
+/// it still holds `expected`. Returns whether a matching pause was removed.
+pub fn clear_if_unchanged(directory: &Path, expected: &ColorSchemePause) -> DwallResult<bool> {
+    if read_from(directory)?.as_ref() != Some(expected) {
+        return Ok(false);
+    }
+
+    clear_from(directory)?;
+    Ok(true)
 }
 
 /// Persists a pause in `directory`, creating it when needed.
@@ -200,6 +221,39 @@ mod tests {
         assert!(read_from(&dir).unwrap().is_none());
         // Clearing twice is what a resumed cycle and a settings click can do.
         clear_from(&dir).unwrap();
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A pause written while a cycle is expiring the previous one must survive.
+    #[test]
+    fn clearing_an_old_pause_keeps_a_newer_one() {
+        let dir = scratch("clear_if_unchanged");
+        let old = ColorSchemePause::for_seconds(1_000, 60, PauseCause::Manual);
+        let new = ColorSchemePause::for_seconds(2_000, 60, PauseCause::Manual);
+
+        write_to(&dir, &old).unwrap();
+        assert!(clear_if_unchanged(&dir, &old).unwrap());
+        assert!(
+            read_from(&dir).unwrap().is_none(),
+            "the matching pause is removed"
+        );
+        assert!(
+            !clear_if_unchanged(&dir, &old).unwrap(),
+            "nothing to remove"
+        );
+
+        write_to(&dir, &old).unwrap();
+        write_to(&dir, &new).unwrap();
+        assert!(
+            !clear_if_unchanged(&dir, &old).unwrap(),
+            "a different pause is not removed"
+        );
+        assert_eq!(
+            read_from(&dir).unwrap(),
+            Some(new),
+            "the new pause survives"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
