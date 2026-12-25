@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
-use time::{Date, Offset, OffsetDateTime};
+use time::{Date, Offset, OffsetDateTime, UtcDateTime};
 
 use crate::color_scheme_pause::{self, ColorSchemePause, PauseCause};
 use crate::config::Config;
@@ -215,15 +215,12 @@ pub enum DaylightState {
 
 impl DaylightState {
     /// Detect the extreme state by sampling solar altitudes at 24 whole hours.
-    pub fn detect(position: &Position, date: Date, config: &ThresholdConfig) -> Self {
-        Self::detect_at(position, date, config, Offset::local_offset())
-    }
-
-    /// [`detect`](Self::detect) with the time zone supplied.
     ///
-    /// The 24 samples are taken on the local clock, so the machine's zone moves
-    /// them; pinning the offset is what makes the result reproducible in a test.
-    fn detect_at(
+    /// The 24 samples are taken on the local clock, so the caller passes the offset of
+    /// the local time it is asking about (the same offset as `now`). Reading the system
+    /// zone here would sample a different clock whenever that offset failed to load,
+    /// and a failed query used to be indistinguishable from UTC.
+    pub fn detect(
         position: &Position,
         date: Date,
         config: &ThresholdConfig,
@@ -365,15 +362,17 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
 
     /// The wall clock in unix seconds, for validating a stored pause.
     ///
-    /// `None` when the clock cannot be read; the caller then falls back to the cycle's
-    /// timestamp, which is no worse than the previous behaviour.
-    fn wall_clock_seconds(&self) -> Option<u64> {
+    /// Reads UTC directly: a pause is a UTC timestamp, and deriving it from the local
+    /// time made pause validation depend on the time-zone lookup. A failed offset then
+    /// fell back to the cycle's older timestamp, which could make a freshly written
+    /// pause look like one from a future clock jump and clear it.
+    fn wall_clock_seconds(&self) -> u64 {
         #[cfg(test)]
         if let Some(now) = self.now_override.get() {
-            return Some(now);
+            return now;
         }
 
-        OffsetDateTime::now_local().ok().map(|now| now.timestamp())
+        UtcDateTime::now().timestamp()
     }
 
     /// Pins the wall clock this applier reads, for a test.
@@ -404,6 +403,7 @@ pub(crate) struct CachedThreshold {
 pub(crate) struct CachedDaylightState {
     pub(crate) position: Position,
     pub(crate) date: Date,
+    pub(crate) offset: Offset,
     pub(crate) state: DaylightState,
 }
 
@@ -459,10 +459,12 @@ fn cached_threshold(position: &Position) -> ThresholdConfig {
     config
 }
 
-/// The daylight state for `position` on `date`, recomputed when either changes.
+/// The daylight state for `position` on `date` at `offset`, recomputed when any of
+/// those inputs changes.
 fn cached_daylight_state(
     position: &Position,
     date: Date,
+    offset: Offset,
     threshold: &ThresholdConfig,
 ) -> DaylightState {
     let cache = get_cache();
@@ -470,15 +472,17 @@ fn cached_daylight_state(
     if let Some(cached) = cache.get::<CachedDaylightState>()
         && cached.position == *position
         && cached.date == date
+        && cached.offset == offset
     {
         return cached.state;
     }
 
-    let state = DaylightState::detect(position, date, threshold);
+    let state = DaylightState::detect(position, date, threshold, offset);
     cache.set(
         CachedDaylightState {
             position: *position,
             date,
+            offset,
             state,
         },
         DERIVED_TTL,
@@ -505,8 +509,12 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         current_scheme: ColorScheme,
     ) -> ColorScheme {
         let threshold_config = cached_threshold(geographic_position);
-        let daylight_state =
-            cached_daylight_state(geographic_position, now.date(), &threshold_config);
+        let daylight_state = cached_daylight_state(
+            geographic_position,
+            now.date(),
+            now.offset(),
+            &threshold_config,
+        );
 
         determine_color_scheme_with_hysteresis(
             solar_position,
@@ -542,7 +550,7 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         }
 
         let now_seconds = now.timestamp();
-        if self.pause_in_force(now_seconds) {
+        if self.pause_in_force() {
             return Ok(());
         }
 
@@ -598,12 +606,12 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
 
     /// Whether a pause is in force, clearing one that has run out.
     ///
-    /// `now_seconds` is only the fallback: the pause is judged by a clock sampled after
-    /// the file was read. The settings window can write a pause while this cycle is
-    /// doing its monitor work, so the cycle's own timestamp can be older than the pause
-    /// — and judging the pause by it made a fresh request look like one written before
-    /// a backward clock jump, which the cycle then deleted.
-    fn pause_in_force(&self, now_seconds: u64) -> bool {
+    /// The pause is judged by a wall clock sampled after the file was read, from UTC
+    /// rather than from the local offset: the settings window can write a pause while
+    /// this cycle is doing its monitor work, so the cycle's own timestamp can be older
+    /// than the pause — and judging the pause by it made a fresh request look like one
+    /// written before a backward clock jump, which the cycle then deleted.
+    fn pause_in_force(&self) -> bool {
         let pause = match color_scheme_pause::read_from(&self.state_dir) {
             Ok(pause) => pause,
             Err(e) => {
@@ -619,7 +627,7 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
             return false;
         };
 
-        let read_at = self.wall_clock_seconds().unwrap_or(now_seconds);
+        let read_at = self.wall_clock_seconds();
 
         if pause.is_active(read_at) {
             let remaining = pause.remaining(read_at);
@@ -714,7 +722,7 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         }
 
         let now_seconds = now.timestamp();
-        if self.pause_in_force(now_seconds) {
+        if self.pause_in_force() {
             return Ok(());
         }
 
@@ -828,8 +836,8 @@ mod tests {
         let today = date(2026, Month::June, 21);
         let before = counters::read(&counters::DAYLIGHT_STATES);
 
-        let first = cached_daylight_state(&position, today, &threshold);
-        let second = cached_daylight_state(&position, today, &threshold);
+        let first = cached_daylight_state(&position, today, utc(), &threshold);
+        let second = cached_daylight_state(&position, today, utc(), &threshold);
 
         assert_eq!(first, second);
         assert_eq!(
@@ -848,8 +856,8 @@ mod tests {
         let threshold = cached_threshold(&position);
         let before = counters::read(&counters::DAYLIGHT_STATES);
 
-        cached_daylight_state(&position, date(2026, Month::June, 21), &threshold);
-        cached_daylight_state(&position, date(2026, Month::June, 22), &threshold);
+        cached_daylight_state(&position, date(2026, Month::June, 21), utc(), &threshold);
+        cached_daylight_state(&position, date(2026, Month::June, 22), utc(), &threshold);
 
         assert_eq!(
             counters::read(&counters::DAYLIGHT_STATES) - before,
@@ -870,13 +878,32 @@ mod tests {
         let today = date(2026, Month::June, 21);
         let before = counters::read(&counters::DAYLIGHT_STATES);
 
-        cached_daylight_state(&mock_position(35.0), today, &threshold);
-        cached_daylight_state(&mock_position(78.0), today, &threshold);
+        cached_daylight_state(&mock_position(35.0), today, utc(), &threshold);
+        cached_daylight_state(&mock_position(78.0), today, utc(), &threshold);
 
         assert_eq!(
             counters::read(&counters::DAYLIGHT_STATES) - before,
             2,
             "another latitude is another day's sun path"
+        );
+    }
+
+    /// The zone is part of the cache key: the same day at another offset samples a
+    /// different local clock, so the state must not be reused across a zone change.
+    #[test]
+    fn the_daylight_state_is_recomputed_when_the_offset_changes() {
+        let position = mock_position(66.0);
+        let threshold = cached_threshold(&position);
+        let today = date(2026, Month::June, 21);
+        let before = counters::read(&counters::DAYLIGHT_STATES);
+
+        cached_daylight_state(&position, today, utc(), &threshold);
+        cached_daylight_state(&position, today, "+08:00".parse().unwrap(), &threshold);
+
+        assert_eq!(
+            counters::read(&counters::DAYLIGHT_STATES) - before,
+            2,
+            "another offset is another local clock"
         );
     }
 
@@ -955,7 +982,7 @@ mod tests {
         let threshold = ThresholdConfig::from_position(&position);
         let day = date(2026, Month::June, 21);
 
-        let state = DaylightState::detect_at(&position, day, &threshold, utc());
+        let state = DaylightState::detect(&position, day, &threshold, utc());
 
         assert_eq!(state, DaylightState::MidnightSun);
     }
@@ -967,7 +994,7 @@ mod tests {
         let threshold = ThresholdConfig::from_position(&position);
         let day = date(2026, Month::December, 21);
 
-        let state = DaylightState::detect_at(&position, day, &threshold, utc());
+        let state = DaylightState::detect(&position, day, &threshold, utc());
 
         assert_eq!(state, DaylightState::PolarNight);
     }
@@ -1025,7 +1052,7 @@ mod tests {
             (Month::December, 21),
         ] {
             assert_eq!(
-                DaylightState::detect_at(&position, date(2026, month, day), &threshold, utc()),
+                DaylightState::detect(&position, date(2026, month, day), &threshold, utc()),
                 DaylightState::Normal,
                 "{month:?} {day}"
             );
@@ -1318,7 +1345,8 @@ mod tests {
             .unwrap();
             let position = Position::from_raw_position(lat, lon, 0.);
             let sun = solar_position(&position, time);
-            let daylight_state = DaylightState::detect(&position, time.date(), &config);
+            let daylight_state =
+                DaylightState::detect(&position, time.date(), &config, time.offset());
             let actual = determine_color_scheme_with_hysteresis(
                 &sun,
                 &ColorScheme::Dark,
@@ -1816,7 +1844,7 @@ mod pause_tests {
         .unwrap();
 
         assert!(
-            applier.pause_in_force(cycle_start),
+            applier.pause_in_force(),
             "a pause written after the cycle started is still in force"
         );
         assert!(
@@ -1847,7 +1875,7 @@ mod pause_tests {
         )
         .unwrap();
 
-        assert!(!applier.pause_in_force(written_at));
+        assert!(!applier.pause_in_force());
         assert!(color_scheme_pause::read_from(&dir).unwrap().is_none());
 
         let _ = fs::remove_dir_all(&dir);

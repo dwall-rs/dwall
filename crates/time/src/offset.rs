@@ -30,10 +30,12 @@ pub struct Offset {
 }
 
 impl Offset {
-    pub fn local_offset() -> Self {
-        Self {
-            seconds: cached_system_utc_offset_secs(),
-        }
+    /// The system's current UTC offset, or `None` when it cannot be read.
+    ///
+    /// This used to answer UTC+0 on a failed time-zone query, which looked like a
+    /// valid answer and silently moved every local-clock decision an hour or more.
+    pub fn local_offset() -> Option<Self> {
+        cached_system_utc_offset_secs().map(|seconds| Self { seconds })
     }
 
     pub const fn seconds(&self) -> i32 {
@@ -42,7 +44,10 @@ impl Offset {
 }
 
 /// The system offset, re-read at most once per [`OFFSET_CACHE_TTL`].
-fn cached_system_utc_offset_secs() -> i32 {
+///
+/// A failed read is not cached: the next call asks the system again instead of
+/// remembering a failure for a minute.
+fn cached_system_utc_offset_secs() -> Option<i32> {
     static CACHE: OnceLock<RwLock<CachedOffset>> = OnceLock::new();
 
     let cache = CACHE.get_or_init(|| RwLock::new(CachedOffset::default()));
@@ -64,22 +69,22 @@ struct CachedOffset {
 
 impl CachedOffset {
     /// Returns the cached value, asking `read` for a new one once it expires.
-    fn get(&mut self, read: impl FnOnce() -> i32) -> i32 {
+    fn get(&mut self, read: impl FnOnce() -> Option<i32>) -> Option<i32> {
         self.get_at(Instant::now(), read)
     }
 
     /// [`get`](Self::get) with the clock supplied, so the expiry is testable.
-    fn get_at(&mut self, now: Instant, read: impl FnOnce() -> i32) -> i32 {
+    fn get_at(&mut self, now: Instant, read: impl FnOnce() -> Option<i32>) -> Option<i32> {
         if let Some((seconds, read_at)) = self.value
             && now.duration_since(read_at) < OFFSET_CACHE_TTL
         {
-            return seconds;
+            return Some(seconds);
         }
 
-        let seconds = read();
+        let seconds = read()?;
         self.value = Some((seconds, now));
 
-        seconds
+        Some(seconds)
     }
 }
 
@@ -615,11 +620,14 @@ mod tests {
 
         let read = || {
             reads.set(reads.get() + 1);
-            3600
+            Some(3600)
         };
 
-        assert_eq!(cache.get_at(start, read), 3600);
-        assert_eq!(cache.get_at(start + Duration::from_secs(1), read), 3600);
+        assert_eq!(cache.get_at(start, read), Some(3600));
+        assert_eq!(
+            cache.get_at(start + Duration::from_secs(1), read),
+            Some(3600)
+        );
         assert_eq!(
             reads.get(),
             1,
@@ -635,7 +643,7 @@ mod tests {
         let offset = Cell::new(3600);
         let start = Instant::now();
 
-        assert_eq!(cache.get_at(start, || offset.get()), 3600);
+        assert_eq!(cache.get_at(start, || Some(offset.get())), Some(3600));
 
         offset.set(7200);
 
@@ -643,15 +651,34 @@ mod tests {
         // change is not picked up yet.
         assert_eq!(
             cache.get_at(start + OFFSET_CACHE_TTL - Duration::from_millis(1), || {
-                offset.get()
+                Some(offset.get())
             }),
-            3600
+            Some(3600)
         );
 
         // At the boundary the system is asked again.
         assert_eq!(
-            cache.get_at(start + OFFSET_CACHE_TTL, || offset.get()),
-            7200
+            cache.get_at(start + OFFSET_CACHE_TTL, || Some(offset.get())),
+            Some(7200)
+        );
+    }
+
+    /// A failed read must not be remembered as a one-minute answer: the next call asks
+    /// the system again, and the first success is cached normally.
+    #[test]
+    fn a_failed_offset_read_is_not_cached() {
+        let mut cache = CachedOffset::default();
+        let start = Instant::now();
+
+        assert_eq!(cache.get_at(start, || None), None);
+        assert_eq!(
+            cache.get_at(start + Duration::from_secs(1), || Some(28800)),
+            Some(28800),
+            "the failed answer was not kept for the TTL"
+        );
+        assert_eq!(
+            cache.get_at(start + Duration::from_secs(2), || panic!("cached")),
+            Some(28800)
         );
     }
 
