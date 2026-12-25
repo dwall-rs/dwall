@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -31,6 +32,7 @@ async function storeWithPool(pool: string[]) {
     { wallpaper_mode: { mode: "random", pool } } as never,
     pool,
   );
+  flush();
   return store;
 }
 
@@ -54,14 +56,17 @@ describe("random store: saving the pool", () => {
 
     const store = await storeWithPool(["Alpha", "Beta", "Gamma"]);
     store.toggle("Gamma");
+    flush();
     expect(store.isDirty(store.randomStore)).toBe(true);
 
     const saving = store.save();
     // Sent: Alpha, Beta. The user keeps working while the daemon restarts.
     store.toggle("Beta");
+    flush();
 
     release();
     await saving;
+    flush();
 
     expect(store.randomStore.saved).toEqual(["Alpha", "Beta"]);
     expect(store.randomStore.selected).toEqual(["Alpha"]);
@@ -76,8 +81,10 @@ describe("random store: saving the pool", () => {
 
     const store = await storeWithPool(["Alpha", "Beta"]);
     store.toggle("Beta");
+    flush();
 
     await store.save();
+    flush();
 
     expect(mocks.applyWallpaperMode).toHaveBeenCalledWith({
       mode: "random",
@@ -95,8 +102,10 @@ describe("random store: saving the pool", () => {
 
     const store = await storeWithPool(["Alpha", "Beta"]);
     store.toggle("Beta");
+    flush();
 
     await store.save();
+    flush();
 
     expect(store.randomStore.saving).toBe(false);
     expect(store.isDirty(store.randomStore)).toBe(true);
@@ -118,6 +127,7 @@ describe("random store: keeping the pool across fixed mode", () => {
       } as never,
       ["Alpha", "Beta", "Gamma"],
     );
+    flush();
 
     expect(store.randomStore.selected).toEqual(["Alpha", "Beta"]);
     expect(store.randomStore.applied).toBe(false);
@@ -132,6 +142,7 @@ describe("random store: keeping the pool across fixed mode", () => {
       { wallpaper_mode: { mode: "random", pool: null } } as never,
       ["Alpha", "Beta"],
     );
+    flush();
 
     expect(store.randomStore.selected).toEqual(["Alpha", "Beta"]);
     expect(storage.get("random-pool")).toBeUndefined();
@@ -145,6 +156,7 @@ describe("random store: keeping the pool across fixed mode", () => {
       { wallpaper_mode: { mode: "random", pool: null } } as never,
       ["Alpha", "Beta"],
     );
+    flush();
 
     expect(store.randomStore.selected).toEqual(["Alpha", "Beta"]);
   });
@@ -154,7 +166,9 @@ describe("random store: keeping the pool across fixed mode", () => {
 
     const store = await storeWithPool(["Alpha", "Beta"]);
     store.toggle("Beta");
+    flush();
     await store.save();
+    flush();
 
     expect(JSON.parse(storage.get("random-pool") ?? "null")).toEqual(["Alpha"]);
   });

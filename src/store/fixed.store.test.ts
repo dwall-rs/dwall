@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { Config } from "@/models/config";
@@ -77,6 +78,7 @@ describe("fixed store: a stopped engine", () => {
     // notification after mirroring that into its snapshot.
     const { syncStoppedSettings } = await import("./settings-refresh");
     syncStoppedSettings();
+    flush();
 
     expect(store.fixedStore.configThemes).toEqual({});
     expect(store.fixedStore.monitorThemes).toEqual({});

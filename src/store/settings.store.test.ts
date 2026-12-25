@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Config } from "@/models/config";
 
@@ -174,6 +175,7 @@ describe("settings store: the draft", () => {
     const store = await loadedStore();
 
     store.patch({ interval: 30 });
+    flush();
 
     expect(store.settingsStore.config?.interval).toBe(30);
     expect(store.settingsStore.config?.image_format).toBe("jpeg");
@@ -192,6 +194,7 @@ describe("settings store: the draft", () => {
     );
 
     store.patchPosition({ latitude: 45.5 });
+    flush();
 
     expect(store.settingsStore.config?.position_source).toEqual({
       type: "MANUAL",
@@ -205,6 +208,7 @@ describe("settings store: the draft", () => {
     const store = await loadedStore();
 
     store.setPositionType("MANUAL");
+    flush();
     expect(store.settingsStore.config?.position_source).toEqual({
       type: "MANUAL",
       latitude: 0,
@@ -213,6 +217,7 @@ describe("settings store: the draft", () => {
     });
 
     store.setPositionType("AUTOMATIC");
+    flush();
     expect(store.settingsStore.config?.position_source).toEqual({
       type: "AUTOMATIC",
       // The configured window is kept: only a machine that had never been on
@@ -234,7 +239,9 @@ describe("settings store: the draft", () => {
     );
 
     store.setPositionType("AUTOMATIC");
+    flush();
     store.setPositionType("MANUAL");
+    flush();
 
     // Regression: rebuilding the MANUAL variant seeded 0/0/875, and the next
     // whole-draft save committed the placeholder over the user's coordinates.
@@ -261,10 +268,12 @@ describe("settings store: the draft", () => {
     const store = await freshStore();
     await store.load();
     store.setPositionType("AUTOMATIC");
+    flush();
 
     mocks.readConfigFile.mockResolvedValue(config());
     await store.load();
     store.setPositionType("MANUAL");
+    flush();
 
     expect(store.settingsStore.config?.position_source).toEqual({
       type: "MANUAL",
@@ -279,9 +288,11 @@ describe("settings store: the draft", () => {
     expect(store.isConfigDirty(store.settingsStore)).toBe(false);
 
     store.patch({ interval: 30 });
+    flush();
     expect(store.isConfigDirty(store.settingsStore)).toBe(true);
 
     store.discard();
+    flush();
     expect(store.isConfigDirty(store.settingsStore)).toBe(false);
     expect(store.settingsStore.config?.interval).toBe(15);
   });
@@ -295,7 +306,9 @@ describe("settings store: writing", () => {
     const store = await freshStore();
     await store.load();
     store.patch({ interval: 30 });
+    flush();
     await store.save();
+    flush();
 
     expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1);
     expect(mocks.writeConfigFile.mock.calls[0][0].interval).toBe(30);
@@ -338,12 +351,15 @@ describe("settings store: writing", () => {
     const store = await freshStore();
     await store.load();
     store.patch({ interval: 30 });
+    flush();
 
     const saving = store.save();
     // The write is still pending; this edit is not in the payload that was sent.
     store.patch({ interval: 60 });
+    flush();
     finishWrite();
     await saving;
+    flush();
 
     expect(store.settingsStore.saved?.interval).toBe(30);
     expect(store.isConfigDirty(store.settingsStore)).toBe(true);
@@ -498,9 +514,11 @@ describe("settings store: writing", () => {
     await store.load();
 
     store.patch({ interval: 30 });
+    flush();
     expect(store.isConfigDirty(store.settingsStore)).toBe(true);
 
     await store.applyWallpaperMode({ mode: "random", pool: ["Big Sur"] });
+    flush();
 
     const applied = mocks.applyTheme.mock.calls[0][0] as Config;
     expect(applied.interval).toBe(15);
@@ -528,6 +546,7 @@ describe("settings store: a stopped engine", () => {
     const { syncStoppedSettings } = await import("./settings-refresh");
 
     syncStoppedSettings();
+    flush();
 
     expect(store.settingsStore.config?.wallpaper_mode).toEqual({
       mode: "fixed",
@@ -627,6 +646,7 @@ describe("settings store: moving the themes directory", () => {
     await store.load();
 
     const first = store.changeThemesDirectory("D:\\themes");
+    flush();
     expect(store.settingsStore.movingDirectory).toBe(true);
 
     await store.changeThemesDirectory("E:\\themes");
@@ -634,6 +654,7 @@ describe("settings store: moving the themes directory", () => {
 
     release?.();
     await first;
+    flush();
 
     expect(mocks.moveDirectory).toHaveBeenCalledTimes(1);
     expect(mocks.moveDirectory).toHaveBeenCalledWith(
