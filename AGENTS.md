@@ -330,11 +330,11 @@ recorded round.
 - **Findings are input, not orders.** Assess each finding against the code before acting:
   does it describe a real defect or a real risk, and is the change worth its cost and
   risk? Fix it when the answer is yes. If you disagree, or judge the change unnecessary,
-  do not change code just to satisfy the comment: reply — in that comment's own thread —
-  with the reason: what the code does, the actual impact (likelihood, severity, who is
-  affected), and why that does not justify the change now. For a `nit` that reply is a
-  complete disposition; for a `blocking` finding it is a rebuttal, which still needs the
-  reviewer's confirmation in a later round before the finding is closed.
+  do not change code just to satisfy the comment: reply with the reason: what the code
+  does, the actual impact (likelihood, severity, who is affected), and why that does not
+  justify the change now. For a `nit` that reply is a complete disposition; for a
+  `blocking` finding it is a rebuttal, which still needs the reviewer's confirmation in a
+  later round before the finding is closed.
 - **Existing review comments are part of the gate.** A pull request that already carries
   comments — a maintainer's, a bot's (CodeRabbit, a security scanner) or an earlier round's —
   is assessed comment by comment against the code and on its merits, not waved through
@@ -350,7 +350,11 @@ recorded round.
   comment, and marking a thread resolved is not an answer. Do not resolve someone else's
   review comment until the reply is posted; for a decline that reply must carry the full
   reasoning described under "Findings are input, not orders" above. When a finding is
-  fixed, reply with the commit or the evidence, then resolve.
+  fixed, reply with the commit or the evidence, then resolve. This applies to comments that
+  have a thread — a bot's or a maintainer's inline comment, an earlier round's inline
+  comment. The isolated reviewer's report is posted as the round record comment and has no
+  thread by construction: its dispositions go in the author's notes in that same comment,
+  and a `blocking` rebuttal there still needs the reviewer's confirmation in a later round.
 - **Record the round on the pull request.** Post the reviewer's report verbatim — its
   `verdict:` line, findings and what it verified — as a comment in English, then add your
   own notes in a separate paragraph: the reviewed head SHA, the reviewer agent, and each
