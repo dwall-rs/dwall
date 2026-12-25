@@ -114,8 +114,9 @@ impl ColorSchemeScheduler {
 /// Decode a `*UseLightTheme` value from its registry type, length and DWORD contents.
 ///
 /// Only a 4-byte `REG_DWORD` holding 0 (dark) or 1 (light) is a usable answer. A
-/// `REG_SZ` read into the DWORD buffer used to be taken as a random value, any wrong
-/// length used to fail every cycle, and any non-1 DWORD was silently called dark.
+/// `REG_SZ` read into the DWORD buffer used to be taken as a random value, a shorter
+/// value was read as partial data, an oversized value failed every cycle, and any
+/// non-1 DWORD was silently called dark.
 fn decode_scheme(data_type: REG_VALUE_TYPE, data_size: u32, data: u32) -> Option<ColorScheme> {
     if data_type != REG_DWORD || data_size != std::mem::size_of::<u32>() as u32 {
         return None;
@@ -289,9 +290,10 @@ mod tests {
     }
 
     /// The whole read path against scratch HKCU\Software values: a valid 0/1 DWORD is
-    /// decoded; a non-0/1 DWORD, a short `REG_SZ`, an oversized `REG_SZ`
-    /// (`ERROR_MORE_DATA`) and a missing value all become `None` so the write path can
-    /// repair them.
+    /// decoded; a non-0/1 DWORD, a short or oversized `REG_SZ`, a 2-byte DWORD holding
+    /// 1, a `REG_SZ` whose bytes look like 1, and a missing value all become `None` so
+    /// the write path can repair them. The last two make the type and length check (not
+    /// the 0/1 value check) the deciding factor.
     #[test]
     fn read_scheme_accepts_only_a_four_byte_zero_or_one_dword() {
         use windows::Win32::System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE, REG_VALUE_TYPE};
@@ -301,7 +303,7 @@ mod tests {
         let scheduler = ColorSchemeScheduler::new();
         let prefix = format!("DwallTestThemeRead_{}", std::process::id());
 
-        let cases: [(&str, REG_VALUE_TYPE, Vec<u8>, Option<ColorScheme>); 5] = [
+        let cases: [(&str, REG_VALUE_TYPE, Vec<u8>, Option<ColorScheme>); 7] = [
             (
                 "zero",
                 REG_DWORD,
@@ -317,6 +319,15 @@ mod tests {
             ("two", REG_DWORD, 2u32.to_le_bytes().to_vec(), None),
             ("short_string", REG_SZ, wide("1\0"), None),
             ("long_string", REG_SZ, wide("0123456789\0"), None),
+            // The bytes are a 1 DWORD, but the type is REG_SZ: only the type check rejects it.
+            ("string_one_bytes", REG_SZ, vec![1, 0, 0, 0], None),
+            // The value is 1 but only two bytes long: only the length check rejects it.
+            (
+                "short_dword_one",
+                REG_DWORD,
+                1u16.to_le_bytes().to_vec(),
+                None,
+            ),
         ];
 
         for (label, value_type, bytes, expected) in cases {
