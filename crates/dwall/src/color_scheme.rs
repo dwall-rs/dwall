@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
-use time::{Date, Offset, OffsetDateTime};
+use time::{Date, Offset, OffsetDateTime, UtcDateTime};
 
 use crate::color_scheme_pause::{self, ColorSchemePause, PauseCause};
 use crate::config::Config;
@@ -362,15 +362,17 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
 
     /// The wall clock in unix seconds, for validating a stored pause.
     ///
-    /// `None` when the clock cannot be read; the caller then falls back to the cycle's
-    /// timestamp, which is no worse than the previous behaviour.
-    fn wall_clock_seconds(&self) -> Option<u64> {
+    /// Reads UTC directly: a pause is a UTC timestamp, and deriving it from the local
+    /// time made pause validation depend on the time-zone lookup. A failed offset then
+    /// fell back to the cycle's older timestamp, which could make a freshly written
+    /// pause look like one from a future clock jump and clear it.
+    fn wall_clock_seconds(&self) -> u64 {
         #[cfg(test)]
         if let Some(now) = self.now_override.get() {
-            return Some(now);
+            return now;
         }
 
-        OffsetDateTime::now_local().ok().map(|now| now.timestamp())
+        UtcDateTime::now().timestamp()
     }
 
     /// Pins the wall clock this applier reads, for a test.
@@ -457,7 +459,8 @@ fn cached_threshold(position: &Position) -> ThresholdConfig {
     config
 }
 
-/// The daylight state for `position` on `date`, recomputed when either changes.
+/// The daylight state for `position` on `date` at `offset`, recomputed when any of
+/// those inputs changes.
 fn cached_daylight_state(
     position: &Position,
     date: Date,
@@ -547,7 +550,7 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         }
 
         let now_seconds = now.timestamp();
-        if self.pause_in_force(now_seconds) {
+        if self.pause_in_force() {
             return Ok(());
         }
 
@@ -603,12 +606,12 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
 
     /// Whether a pause is in force, clearing one that has run out.
     ///
-    /// `now_seconds` is only the fallback: the pause is judged by a clock sampled after
-    /// the file was read. The settings window can write a pause while this cycle is
-    /// doing its monitor work, so the cycle's own timestamp can be older than the pause
-    /// — and judging the pause by it made a fresh request look like one written before
-    /// a backward clock jump, which the cycle then deleted.
-    fn pause_in_force(&self, now_seconds: u64) -> bool {
+    /// The pause is judged by a wall clock sampled after the file was read, from UTC
+    /// rather than from the local offset: the settings window can write a pause while
+    /// this cycle is doing its monitor work, so the cycle's own timestamp can be older
+    /// than the pause — and judging the pause by it made a fresh request look like one
+    /// written before a backward clock jump, which the cycle then deleted.
+    fn pause_in_force(&self) -> bool {
         let pause = match color_scheme_pause::read_from(&self.state_dir) {
             Ok(pause) => pause,
             Err(e) => {
@@ -624,7 +627,7 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
             return false;
         };
 
-        let read_at = self.wall_clock_seconds().unwrap_or(now_seconds);
+        let read_at = self.wall_clock_seconds();
 
         if pause.is_active(read_at) {
             let remaining = pause.remaining(read_at);
@@ -719,7 +722,7 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         }
 
         let now_seconds = now.timestamp();
-        if self.pause_in_force(now_seconds) {
+        if self.pause_in_force() {
             return Ok(());
         }
 
@@ -1841,7 +1844,7 @@ mod pause_tests {
         .unwrap();
 
         assert!(
-            applier.pause_in_force(cycle_start),
+            applier.pause_in_force(),
             "a pause written after the cycle started is still in force"
         );
         assert!(
@@ -1872,7 +1875,7 @@ mod pause_tests {
         )
         .unwrap();
 
-        assert!(!applier.pause_in_force(written_at));
+        assert!(!applier.pause_in_force());
         assert!(color_scheme_pause::read_from(&dir).unwrap().is_none());
 
         let _ = fs::remove_dir_all(&dir);

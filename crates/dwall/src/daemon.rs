@@ -178,6 +178,23 @@ fn local_date() -> Option<(u16, Month, u8)> {
     OffsetDateTime::now_local().ok().map(|now| now.ymd())
 }
 
+/// The local date random-mode bookkeeping runs on, or `None` when the system time zone
+/// cannot be read.
+///
+/// A failed zone lookup is a transient system condition: callers keep their current
+/// selection and let the cycle's retry policy/timer run again instead of terminating the
+/// daemon (the old UTC+0 answer let them proceed silently). The engine cycle reports the
+/// failure through its own reporter, so this is only a debug line.
+fn local_today() -> Option<Date> {
+    match OffsetDateTime::now_local() {
+        Ok(now) => Some(now.date()),
+        Err(e) => {
+            debug!(error = %e, "Local date is unavailable; keeping the current random state");
+            None
+        }
+    }
+}
+
 /// The slice loop, with the clock injectable so the date rollover is testable.
 fn wait_for_changes_with(
     config_watcher: &ConfigWatcher,
@@ -709,7 +726,7 @@ impl DaemonApplication {
     /// Handle Random wallpaper mode: select today's theme and always carry it in
     /// the (in-memory) config so the engine can apply it.
     fn handle_random_mode(&mut self, config: &mut Config) -> DwallResult<()> {
-        let today = OffsetDateTime::now_local()?.date();
+        let today = local_today();
 
         if self.random_state.is_none() {
             self.random_state = Some(RandomModeState::default());
@@ -725,19 +742,22 @@ impl DaemonApplication {
 
         // A new day resets the themes abandoned yesterday: they may have been repaired
         // since, and nothing has tried them today.
-        if let Some(state) = self.random_state.as_mut()
+        if let Some(today) = today
+            && let Some(state) = self.random_state.as_mut()
             && state.abandoned_on != Some(today)
         {
             state.abandoned.clear();
             state.abandoned_on = Some(today);
         }
 
-        let needs_switch = self
-            .random_state
-            .as_ref()
-            .is_some_and(|state| state.selector.needs_switch(&today));
+        let needs_switch = today.is_some_and(|today| {
+            self.random_state
+                .as_ref()
+                .is_some_and(|state| state.selector.needs_switch(&today))
+        });
 
-        if needs_switch
+        if let Some(today) = today
+            && needs_switch
             // A restart must not re-roll today's theme, so reuse the persisted draw
             // when it is still valid and fall back to a fresh draw otherwise.
             && !self.restore_persisted_selection(config, &today)?
@@ -883,7 +903,12 @@ impl DaemonApplication {
             return Ok(false);
         };
 
-        let today = OffsetDateTime::now_local()?.date();
+        let Some(today) = local_today() else {
+            // Without a local date the abandoned set cannot be attributed to today; keep
+            // the current theme and let a later cycle retry instead of exiting.
+            return Ok(false);
+        };
+
         let available = self.list_available_themes(config)?;
         let pool = self
             .random_state
@@ -994,7 +1019,12 @@ impl DaemonApplication {
         };
 
         if state.current_theme.is_some() {
-            let today = OffsetDateTime::now_local()?.date();
+            let Some(today) = local_today() else {
+                // The date cannot be read now, so no switch is known to be due; the
+                // cycle's time-zone failure backs off and the next evaluation sees the
+                // new day when the zone clears.
+                return Ok(false);
+            };
             return Ok(state.selector.needs_switch(&today));
         }
 

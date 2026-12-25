@@ -107,10 +107,18 @@ impl UtcDateTime {
         self.inner.as_secs()
     }
 
-    /// Gets the Unix timestamp (milliseconds).
+    /// Gets the Unix timestamp (milliseconds), saturating at `u64::MAX`.
+    ///
+    /// The millisecond value is a `u128`; the old `as u64` truncation wrapped a raw
+    /// timestamp far beyond year 9999 into an unrelated small value.
     #[inline]
     pub const fn timestamp_millis(&self) -> u64 {
-        self.inner.as_millis() as u64
+        let millis = self.inner.as_millis();
+        if millis > u64::MAX as u128 {
+            u64::MAX
+        } else {
+            millis as u64
+        }
     }
 
     /// Returns the year.
@@ -441,13 +449,10 @@ impl OffsetDateTime {
     /// This is the inverse of [`from_utc`](Self::from_utc) and does **not** consult
     /// the system time zone. Local times that fall before the Unix epoch cannot be
     /// represented and saturate to the epoch instead of wrapping around to a
-    /// nonsense timestamp; use [`utc`](Self::utc) when the failure has to be
-    /// observable.
+    /// nonsense timestamp; values above the `u64` second range saturate at its top.
+    /// Use [`utc`](Self::utc) when the failure has to be observable.
     pub const fn assume_utc(&self) -> UtcDateTime {
-        let local_secs = self.inner.timestamp() as i64;
-        let utc_secs = local_secs - self.offset.seconds() as i64;
-
-        UtcDateTime::from_timestamp(if utc_secs < 0 { 0 } else { utc_secs as u64 })
+        UtcDateTime::from_timestamp(self.utc_seconds_saturating())
     }
 
     /// Constructs a local time from local time components and a time zone offset.
@@ -480,12 +485,25 @@ impl OffsetDateTime {
 
     /// Returns the UTC timestamp (seconds).
     ///
-    /// Saturates to 0 for local times before the Unix epoch (see
-    /// [`assume_utc`](Self::assume_utc)).
+    /// Saturates to 0 for local times before the Unix epoch and to `u64::MAX` for an
+    /// inner timestamp above its range (see [`assume_utc`](Self::assume_utc)).
     pub const fn timestamp(&self) -> u64 {
-        let utc_secs = self.inner.timestamp() as i64 - self.offset.seconds() as i64;
+        self.utc_seconds_saturating()
+    }
 
-        if utc_secs < 0 { 0 } else { utc_secs as u64 }
+    /// `inner - offset` in whole seconds, saturating at both ends.
+    ///
+    /// The old signed arithmetic cast `inner.timestamp()` with `as i64`; an inner value
+    /// above `i64::MAX` wrapped negative, so subtracting a negative offset returned a
+    /// small, wrong early instant. Saturating in `u64` has no wrap to avoid.
+    const fn utc_seconds_saturating(&self) -> u64 {
+        let local_secs = self.inner.timestamp();
+        let offset = self.offset.seconds();
+        if offset >= 0 {
+            local_secs.saturating_sub(offset as u64)
+        } else {
+            local_secs.saturating_add(offset.unsigned_abs() as u64)
+        }
     }
 
     /// Returns the time zone offset.
@@ -1125,6 +1143,35 @@ mod tests {
             .expect("the timestamp still fits the u64 range");
 
         assert!(matches!(huge.utc(), Err(Error::Overflow)));
+        // The non-observable conversions must saturate, not wrap to a small instant.
+        assert_eq!(huge.timestamp(), u64::MAX);
+        assert_eq!(huge.assume_utc().timestamp(), u64::MAX);
+        assert_eq!(huge.inner.timestamp_millis(), u64::MAX);
+
+        // The widest negative offset used to turn the wrap into 46800 seconds.
+        let wide = OffsetDateTime::from_utc(
+            UtcDateTime::from_timestamp(50400),
+            "-14:00".parse().unwrap(),
+        )
+        .unwrap()
+        .add_seconds(u64::MAX - 3600 + 1)
+        .unwrap();
+        assert_eq!(wide.timestamp(), u64::MAX);
+        assert_eq!(wide.assume_utc().timestamp(), u64::MAX);
+    }
+
+    /// A raw timestamp's millisecond value is a u128; converting it with `as u64`
+    /// truncated values above the u64 range into an unrelated small number.
+    #[test]
+    fn raw_timestamp_millis_saturates_instead_of_truncating() {
+        assert_eq!(
+            UtcDateTime::from_timestamp(u64::MAX).timestamp_millis(),
+            u64::MAX
+        );
+        assert_eq!(
+            UtcDateTime::from_timestamp_millis(u64::MAX).timestamp_millis(),
+            u64::MAX
+        );
     }
 
     #[test]

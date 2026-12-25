@@ -23,17 +23,17 @@ pub fn system_utc_offset_secs() -> Option<i32> {
 ///
 /// `GetTimeZoneInformation` returns `TIME_ZONE_ID_INVALID` on failure. That used to
 /// fall into the `_` arm and, with a zeroed `TIME_ZONE_INFORMATION`, produced UTC+0 —
-/// indistinguishable from a machine actually in UTC. `TIME_ZONE_ID_UNKNOWN` has no
-/// daylight transition, so neither daylight nor standard bias applies (the standard
-/// bias is documented as ignored when no transition date is supplied); the standard
-/// and daylight ids each add their own bias. The arithmetic is checked and the result
-/// clamped to the range `Offset` accepts, so a malformed bias cannot wrap or break its
-/// contract.
+/// indistinguishable from a machine actually in UTC. `TIME_ZONE_ID_UNKNOWN` means
+/// daylight saving is not in use (no transition dates, or automatic adjustment is
+/// disabled); with transition dates absent the standard bias is zero by construction,
+/// and with adjustment disabled the zone is on standard time, so the standard bias is
+/// the one that applies — as the old code did. Daylights add their own bias. The
+/// arithmetic is checked and the result clamped to the range `Offset` accepts, so a
+/// malformed bias cannot wrap or break its contract.
 fn utc_offset_secs(tz_id: u32, bias: i32, standard_bias: i32, daylight_bias: i32) -> Option<i32> {
     let dst_bias = match tz_id {
-        TIME_ZONE_ID_STANDARD => standard_bias,
+        TIME_ZONE_ID_STANDARD | TIME_ZONE_ID_UNKNOWN => standard_bias,
         TIME_ZONE_ID_DAYLIGHT => daylight_bias,
-        TIME_ZONE_ID_UNKNOWN => 0,
         _ => return None,
     };
 
@@ -61,13 +61,13 @@ mod tests {
         );
     }
 
-    /// Without a daylight transition the standard bias is documented as ignored; the
-    /// answer is the base bias, not the standard bias.
+    /// `TIME_ZONE_ID_UNKNOWN` means daylight saving is not in use: the standard bias
+    /// applies (when no transition dates are set it is zero), never the daylight one.
     #[test]
-    fn the_unknown_id_uses_only_the_base_bias() {
+    fn the_unknown_id_uses_the_standard_bias() {
         assert_eq!(
             utc_offset_secs(TIME_ZONE_ID_UNKNOWN, -300, 17, 42),
-            Some(5 * 3600)
+            Some(4 * 3600 + 43 * 60)
         );
     }
 
