@@ -316,6 +316,47 @@ describe("settings store: writing", () => {
     expect(store.isConfigDirty(store.settingsStore)).toBe(false);
   });
 
+  /**
+   * Solid's client store applies a write on the next reactive flush. A handler that
+   * patches and then calls save()/ok() in the same tick must still write what the user
+   * just changed; saveNow flushes the pending write before snapshotting the draft.
+   */
+  test("a save in the same tick as a patch writes the patched value", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    mocks.writeConfigFile.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.load();
+
+    store.patch({ interval: 30 });
+    // No flush between the two: this is the shape of `patch(...); void ok(...)`.
+    await store.save();
+
+    expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1);
+    expect(mocks.writeConfigFile.mock.calls[0][0].interval).toBe(30);
+    expect(store.settingsStore.config?.interval).toBe(30);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(false);
+  });
+
+  test("a same-tick position-source switch is saved with the new variant", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    mocks.writeConfigFile.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.load();
+
+    store.setPositionType("MANUAL");
+    await store.save();
+
+    expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1);
+    expect(mocks.writeConfigFile.mock.calls[0][0].position_source).toEqual({
+      type: "MANUAL",
+      latitude: 0,
+      longitude: 0,
+      altitude: 875,
+    });
+  });
+
   test("save reports success only when the file was written", async () => {
     mocks.readConfigFile.mockResolvedValue(config());
     mocks.writeConfigFile.mockResolvedValue(undefined);

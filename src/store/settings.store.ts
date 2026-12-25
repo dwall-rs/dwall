@@ -2,7 +2,7 @@
 //       language. Inline fields carry their own saved snapshot.
 //       Note: "auto follow system" does not live here — it belongs to the theme domain (see theme.store).
 
-import { createStore } from "solid-js";
+import { createStore, flush } from "solid-js";
 import type {
   Config,
   PositionSource,
@@ -311,6 +311,14 @@ const patchSocks5 = (p: Partial<Socks5>) => {
 };
 
 const saveNow = async (): Promise<boolean> => {
+  // Solid's client store applies a write when the reactive queue flushes (the next
+  // microtask). A handler that patches a field and immediately calls save()/ok() in the
+  // same tick (a Switch toggle, a section's save button, Ctrl+S after blur) would
+  // otherwise snapshot the pre-patch draft and write the old value while reporting
+  // success. Flush the queued write first so the snapshot is what the user see
+  // changed. Do this before reading `saving` too: a queued flag has the same lag.
+  flush();
+
   if (!settingsStore.config || settingsStore.saving) return false;
 
   setSettingsStore((state) => {
