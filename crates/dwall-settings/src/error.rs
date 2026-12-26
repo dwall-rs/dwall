@@ -27,6 +27,12 @@ pub enum DwallSettingsError {
     NulError(#[from] std::ffi::NulError),
     #[error("Failed to spawn daemon: {0}")]
     Daemon(String),
+    /// The update check did not finish inside its total budget.
+    ///
+    /// This is a bounded wait, not an "up to date" answer: retry when the network
+    /// recovers. The window shows this text.
+    #[error("The update check timed out")]
+    UpdateCheckTimedOut,
     /// The user cancelled the download.
     ///
     /// A variant of its own so the retry loop can tell "the user asked us to stop"

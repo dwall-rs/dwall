@@ -139,6 +139,11 @@ impl MirrorUrlResolver {
                     return github_url.to_owned();
                 }
 
+                if !mirror_template_is_https(template) {
+                    warn_insecure_template(template);
+                    return github_url.to_owned();
+                }
+
                 let Some(GitHubUrl::ReleaseAsset {
                     owner,
                     repo,
@@ -180,6 +185,11 @@ impl MirrorUrlResolver {
         };
 
         if template.is_empty() {
+            return github_url.to_owned();
+        }
+
+        if !mirror_template_is_https(template) {
+            warn_insecure_template(template);
             return github_url.to_owned();
         }
 
@@ -236,6 +246,31 @@ fn warn_unusable_template(template: &str) {
         warn!(
             host = %template_host(template),
             "The mirror template cannot express a release asset; downloads stay on GitHub"
+        );
+    });
+}
+
+/// Whether a mirror template is an https URL.
+///
+/// The resolver sends unverified theme archives and the updater manifest through this
+/// host. Plain http would let anything on the path replace them (the theme archive has
+/// no signature, and release builds already reject a non-https updater endpoint).
+/// `update_source` uses this too: a template the resolver refuses to use is not a route
+/// to GitHub.
+pub(crate) fn mirror_template_is_https(template: &str) -> bool {
+    Url::parse(template).is_ok_and(|url| url.scheme() == "https")
+}
+
+/// Warns once that the configured mirror template is not https and is ignored.
+///
+/// The host alone is logged: a private mirror template can embed a token in the path.
+fn warn_insecure_template(template: &str) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+
+    WARNED.call_once(|| {
+        warn!(
+            host = %template_host(template),
+            "The mirror template is not an https URL; ignoring it"
         );
     });
 }
@@ -573,5 +608,33 @@ mod tests {
             ),
             "https://ghproxy.cc/https://github.com/dwall-rs/dwall-assets"
         );
+    }
+
+    /// A template that is not https is ignored for both release assets (the updater
+    /// manifest/installer and unverified theme archives) and raw files. Sending those
+    /// over plain http would let anyone on the path replace them.
+    #[tokio::test]
+    async fn a_plain_http_template_is_ignored_for_releases_and_raw_files() {
+        let template = "http://ghproxy.cc/<owner>/<repo>/releases/download/<version>/<asset>";
+        let network = mirror(template);
+        let release = "https://github.com/dwall-rs/dwall/releases/download/v0.3.0/latest.json";
+        let raw =
+            "https://github.com/dwall-rs/dwall-assets/raw/refs/heads/main/thumbnails/BigSur/1.avif";
+
+        assert_eq!(
+            MirrorUrlResolver::resolve(network.as_ref(), release).await,
+            release,
+            "a plain-http template must not carry the updater manifest"
+        );
+        assert_eq!(
+            MirrorUrlResolver::resolve_raw(network.as_ref(), raw),
+            raw,
+            "a plain-http template must not carry raw files"
+        );
+        assert!(!mirror_template_is_https(template));
+        assert!(mirror_template_is_https(
+            "https://ghproxy.cc/<owner>/<repo>"
+        ));
+        assert!(!mirror_template_is_https("not a url"));
     }
 }

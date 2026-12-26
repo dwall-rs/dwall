@@ -19,11 +19,13 @@
 //! The mirror is only ever a *host*, never a source of truth: it carries the same
 //! signed installer, and the signature is what decides whether an update is installed.
 
+use std::time::Duration;
+
 use semver::Version;
 use serde::Deserialize;
 
 use crate::error::{DwallSettingsError, DwallSettingsResult};
-use crate::network::HttpClient;
+use crate::network::{HttpClient, mirror_template_is_https};
 
 /// Updater manifest attached to every release; without it a release cannot be
 /// installed by the updater, so it is not a candidate.
@@ -31,6 +33,13 @@ const UPDATER_MANIFEST: &str = "latest.json";
 
 /// Release list used by pre-release builds.
 const RELEASES_API: &str = "https://api.github.com/repos/dwall-rs/dwall/releases?per_page=30";
+
+/// Total budget for the GitHub release-list fetch.
+///
+/// The HTTP client bounds the connect and each idle read, so a server that keeps
+/// trickling bytes could otherwise hold this first stage open for as long as it likes.
+/// This wraps the whole fetch (headers and body) in one deadline.
+const RELEASE_LIST_DEADLINE: Duration = Duration::from_secs(20);
 
 /// The time zone whose machines download from the GitCode mirror.
 pub const GITCODE_TIMEZONE: &str = "Asia/Shanghai";
@@ -83,12 +92,16 @@ pub fn update_source(
 ) -> UpdateSource {
     // Only a route that can actually reach GitHub counts. `GitHubMirrorTemplate("")` is
     // the "mirror selected, nothing typed yet" state the window starts in, and
-    // `MirrorUrlResolver` treats it as no mirror at all; counting it here sent a
-    // Shanghai machine to GitHub — the host the fallback exists to avoid — while the
-    // settings row showed the mirror as selected.
+    // `MirrorUrlResolver` treats it as no mirror at all; neither is a template that is
+    // not an https URL — the resolver ignores it rather than send unverified downloads
+    // over plain http. Counting either here sent a Shanghai machine to GitHub — the host
+    // the fallback exists to avoid — while the settings row showed the mirror as
+    // selected.
     let github_route = match network {
         Some(dwall::config::Network::Socks5 { .. }) => true,
-        Some(dwall::config::Network::GitHubMirrorTemplate(template)) => !template.trim().is_empty(),
+        Some(dwall::config::Network::GitHubMirrorTemplate(template)) => {
+            !template.trim().is_empty() && mirror_template_is_https(template)
+        }
         None => false,
     };
     if github_route {
@@ -277,13 +290,46 @@ pub struct ReleaseSource {
 ///
 /// `Ok(None)` means the build is up to date; an error is reported to the caller rather
 /// than being turned into "up to date", because a rate-limited or unreachable API is
-/// not evidence that no update exists.
+/// not evidence that no update exists. The whole fetch shares a total deadline; an
+/// expiry is `UpdateCheckTimedOut`, never `Ok(None)`.
 pub async fn release_source(
     http_client: &HttpClient,
     current: &Version,
     stable: bool,
 ) -> DwallSettingsResult<Option<ReleaseSource>> {
-    release_source_from(RELEASES_API, http_client, current, stable).await
+    release_source_within(
+        RELEASES_API,
+        http_client,
+        current,
+        stable,
+        RELEASE_LIST_DEADLINE,
+    )
+    .await
+}
+
+/// [`release_source`] against an endpoint with an explicit deadline, for tests too.
+async fn release_source_within(
+    endpoint: &str,
+    http_client: &HttpClient,
+    current: &Version,
+    stable: bool,
+    deadline: Duration,
+) -> DwallSettingsResult<Option<ReleaseSource>> {
+    match tokio::time::timeout(
+        deadline,
+        release_source_from(endpoint, http_client, current, stable),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => {
+            error!(
+                deadline_ms = deadline.as_millis() as u64,
+                "Timed out fetching the release list"
+            );
+            Err(DwallSettingsError::UpdateCheckTimedOut)
+        }
+    }
 }
 
 /// [`release_source`] against an arbitrary releases endpoint.
@@ -390,6 +436,22 @@ pub fn retag_manifest_url(url: &str, tag: &str) -> String {
         "/releases/latest/download/",
         &format!("/releases/download/{tag}/"),
     )
+}
+
+/// Whether an updater manifest's announced version is the release tag the check selected.
+///
+/// The release list chooses the tag; the updater plugin chooses what to offer from the
+/// manifest's own `version` field. `requireSignedVersion` also makes the signature's
+/// trusted comment name that version — but the check must not pair one release's tag
+/// with another release's manifest version while both are current only by convention.
+/// Compare them explicitly and reject a mismatch instead of offering that update.
+pub fn manifest_matches_tag(tag: &str, manifest_version: &str) -> bool {
+    let tagged = tag.strip_prefix('v').unwrap_or(tag);
+    let announced = manifest_version.trim_start_matches('v');
+    match (Version::parse(tagged), Version::parse(announced)) {
+        (Ok(tagged), Ok(manifest)) => tagged == manifest,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -683,6 +745,24 @@ mod tests {
         assert_eq!(
             update_source(Some(GITCODE_TIMEZONE), Some(&empty)),
             UpdateSource::Gitcode
+        );
+    }
+
+    /// A template the resolver refuses to use (not https) is not a route to GitHub; a
+    /// Shanghai machine falls back to GitCode just as it does for an empty template.
+    #[test]
+    fn a_shanghai_machine_with_an_insecure_mirror_uses_gitcode() {
+        let insecure = dwall::config::Network::GitHubMirrorTemplate(
+            "http://ghproxy.example/<owner>/<repo>/releases/download/<version>/<asset>".to_string(),
+        );
+
+        assert_eq!(
+            update_source(Some(GITCODE_TIMEZONE), Some(&insecure)),
+            UpdateSource::Gitcode
+        );
+        assert_eq!(
+            update_source(Some("Europe/Berlin"), Some(&insecure)),
+            UpdateSource::Github
         );
     }
 
@@ -1011,5 +1091,58 @@ mod tests {
             .unwrap()
             .expect("the newest release of either channel");
         assert_eq!(prerelease.tag, "v0.3.0-alpha.2");
+    }
+
+    /// The manifest and the release tag must name the same version: a manifest for one
+    /// release must not be paired with another release's tag.
+    #[test]
+    fn a_manifest_version_must_match_the_selected_tag() {
+        assert!(manifest_matches_tag("v0.3.0-beta.11", "0.3.0-beta.11"));
+        assert!(manifest_matches_tag("0.3.0", "0.3.0"));
+        // The plugin strips a leading `v` from the manifest version too.
+        assert!(manifest_matches_tag("v0.3.0", "v0.3.0"));
+        assert!(!manifest_matches_tag("v0.3.0-beta.11", "0.3.0-beta.10"));
+        assert!(!manifest_matches_tag("v0.3.0", "0.4.0"));
+        assert!(!manifest_matches_tag("nightly", "0.3.0"));
+        assert!(!manifest_matches_tag("v0.3.0", "not a version"));
+    }
+
+    /// A server that accepts the connection and then says nothing must not leave the
+    /// release-list fetch pending forever: the whole stage shares one deadline.
+    #[tokio::test]
+    async fn a_stalled_release_list_is_bounded_by_the_release_deadline() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        use std::time::Instant;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a free local port");
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 1024];
+                let _ = stream.read(&mut buffer);
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        });
+        let http = HttpClient::new(None).unwrap();
+
+        let started = Instant::now();
+        let error = release_source_within(
+            &url,
+            &http,
+            &version("0.3.0-alpha.0"),
+            false,
+            Duration::from_millis(50),
+        )
+        .await
+        .expect_err("a stalled server must hit the deadline");
+        assert!(matches!(
+            error,
+            crate::error::DwallSettingsError::UpdateCheckTimedOut
+        ));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the deadline has to cut the wait short, not wait for the client's read timeout"
+        );
     }
 }
