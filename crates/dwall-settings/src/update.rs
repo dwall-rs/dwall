@@ -82,7 +82,9 @@ pub fn changelog_url(source: UpdateSource) -> &'static str {
 /// A SOCKS5 proxy and a mirror template are both configured to reach GitHub, so
 /// either one keeps the download on GitHub: routing it through GitCode would ignore
 /// the very setting that made GitHub usable. Only a machine with neither, in
-/// `Asia/Shanghai`, is moved.
+/// `Asia/Shanghai`, is moved. A template that is not an `https` URL does not count —
+/// the resolver ignores it and logs a host-only warning — so it is treated like an
+/// empty template.
 ///
 /// The time zone is matched case-insensitively and ignoring surrounding whitespace,
 /// because it arrives as a string from the webview's `Intl` implementation.
