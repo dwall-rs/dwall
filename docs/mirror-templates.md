@@ -16,7 +16,7 @@ connection cannot.
 A template must contain `<owner>` and `<repo>`. Release downloads also need
 `<asset>`; without it the resolver keeps the caller's URL instead of building one
 that is guaranteed to 404 — that URL is GitHub's, except that an updater in
-`Asia/Shanghai` is already addressing GitCode (see below).
+`Asia/Shanghai` with no proxy or usable template is addressing GitCode (see below).
 
 The template must be an `https` URL; a placeholder may also sit in the host
 (`https://<owner>.mirror.example/...`). A plain-http template is ignored — one warning

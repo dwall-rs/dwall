@@ -536,11 +536,16 @@ impl ThemeDownloader {
         // extractor will ever accept, so resuming would only append to the same
         // dead file and fail again. Remove it and let the next attempt start clean.
         let remove = matches!(error, DwallSettingsError::DownloadTooLarge { .. });
+        let keep = !remove
+            && fs::metadata(temp_path)
+                .await
+                .is_ok_and(|metadata| metadata.len() > 0);
 
-        if let Ok(metadata) = fs::metadata(temp_path).await
-            && (remove || metadata.len() == 0)
-        {
+        if !keep {
             let _ = fs::remove_file(temp_path).await;
+            // A discarded partial has no source to resume; do not leave its marker
+            // behind for the age scan.
+            let _ = fs::remove_file(partial_source_path(temp_path)).await;
         }
     }
 }
@@ -571,7 +576,7 @@ async fn prepare_partial_source(temp_path: &Path, url: &str) -> std::io::Result<
             if recorded.as_deref() != Some(url) {
                 fs::remove_file(temp_path).await?;
                 let _ = fs::remove_file(&source_path).await;
-                info!("Discarded a partial theme download because its source URL changed");
+                info!("Discarded a partial theme download from a different or unknown source");
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -3140,6 +3145,11 @@ azimuth = 20.0
         let root = scratch_themes_directory("keep_partial");
         let temp_path = root.join("Demo.zip.tmp");
         fs::write(&temp_path, b"partial").unwrap();
+        fs::write(
+            partial_source_path(&temp_path),
+            b"https://example.test/Demo.zip",
+        )
+        .unwrap();
 
         runtime().block_on(
             downloader().handle_download_error(&temp_path, &DwallSettingsError::Cancelled),
@@ -3150,6 +3160,10 @@ azimuth = 20.0
             b"partial",
             "a non-empty partial is what the next attempt resumes from"
         );
+        assert!(
+            partial_source_path(&temp_path).exists(),
+            "the resume needs its source marker too"
+        );
     }
 
     #[test]
@@ -3157,6 +3171,11 @@ azimuth = 20.0
         let root = scratch_themes_directory("drop_empty");
         let temp_path = root.join("Demo.zip.tmp");
         fs::write(&temp_path, b"").unwrap();
+        fs::write(
+            partial_source_path(&temp_path),
+            b"https://example.test/Demo.zip",
+        )
+        .unwrap();
 
         runtime().block_on(
             downloader().handle_download_error(&temp_path, &DwallSettingsError::Cancelled),
@@ -3166,6 +3185,10 @@ azimuth = 20.0
             !temp_path.exists(),
             "a zero-byte leftover has nothing to resume from"
         );
+        assert!(
+            !partial_source_path(&temp_path).exists(),
+            "the marker of a discarded partial is removed too"
+        );
     }
 
     #[test]
@@ -3173,6 +3196,11 @@ azimuth = 20.0
         let root = scratch_themes_directory("drop_oversized");
         let temp_path = root.join("Demo.zip.tmp");
         fs::write(&temp_path, b"too much").unwrap();
+        fs::write(
+            partial_source_path(&temp_path),
+            b"https://example.test/Demo.zip",
+        )
+        .unwrap();
 
         runtime().block_on(downloader().handle_download_error(
             &temp_path,
@@ -3182,6 +3210,10 @@ azimuth = 20.0
         assert!(
             !temp_path.exists(),
             "resuming an oversized transfer can only fail again"
+        );
+        assert!(
+            !partial_source_path(&temp_path).exists(),
+            "the marker of a discarded partial is removed too"
         );
     }
 

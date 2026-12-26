@@ -112,7 +112,9 @@ async fn check_for_update<R: tauri::Runtime>(
     let tag = release.tag.as_str();
 
     // Only the download moves. The time zone decides its host, and a configured proxy or
-    // mirror outranks it: both exist to make GitHub reachable, so neither is bypassed.
+    // a usable https release-asset template outranks it: both exist to make GitHub
+    // reachable, so neither is bypassed. An unusable template is ignored by the
+    // resolver and does not count as a route.
     let source = update::update_source(timezone.as_deref(), network.as_ref());
     let endpoint = update::manifest_endpoint(source, tag, &release.github_manifest);
 

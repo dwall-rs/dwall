@@ -10,11 +10,12 @@
 //! strictly newer, so a build can never be pushed backwards.
 //!
 //! Which version exists is always answered by GitHub, for every region and every
-//! channel. Only the download follows the machine: a `Asia/Shanghai` build that has
-//! no SOCKS5 proxy and no mirror template fetches the signed manifest and the
-//! installer from the GitCode mirror instead, because GitHub's release assets are
-//! throttled or unreachable there. A configured proxy or mirror is the user's own
-//! answer to the same problem, so it wins over the time zone.
+//! channel. Only the download follows the machine: an `Asia/Shanghai` build with no
+//! SOCKS5 proxy and no usable mirror template (https, with `<owner>`, `<repo>` and
+//! `<asset>`) fetches the signed manifest and the installer from the GitCode mirror
+//! instead, because GitHub's release assets are throttled or unreachable there. A
+//! configured proxy or usable template is the user's own answer to the same problem,
+//! so it wins over the time zone.
 //!
 //! The mirror is only ever a *host*, never a source of truth: it carries the same
 //! signed installer, and the signature is what decides whether an update is installed.
@@ -719,8 +720,8 @@ mod tests {
     }
 
     /// The time zone selects the mirror only when nothing else was configured to reach
-    /// GitHub: a proxy and a mirror template are the user's own answer to the same
-    /// problem, so either one keeps the download on GitHub.
+    /// GitHub: a proxy, or an https template that can express a release asset, is the
+    /// user's own answer to the same problem, so either one keeps the download on GitHub.
     #[test]
     fn a_shanghai_machine_without_a_proxy_or_mirror_downloads_from_gitcode() {
         assert_eq!(
