@@ -81,10 +81,12 @@ pub fn changelog_url(source: UpdateSource) -> &'static str {
 ///
 /// A SOCKS5 proxy and a mirror template are both configured to reach GitHub, so
 /// either one keeps the download on GitHub: routing it through GitCode would ignore
-/// the very setting that made GitHub usable. Only a machine with neither, in
-/// `Asia/Shanghai`, is moved. A template that is not an `https` URL does not count —
-/// the resolver ignores it and logs a host-only warning — so it is treated like an
-/// empty template.
+/// the very setting that made GitHub usable. Only a machine with neither usable
+/// route, in `Asia/Shanghai`, is moved. A template that is not an `https` URL, or
+/// that lacks `<owner>`, `<repo>` or `<asset>`, is not usable for an update: the
+/// resolver ignores an insecure template (host-only warning) and falls back to the
+/// GitHub URL for one that cannot express a release asset. It is treated like an
+/// empty template here.
 ///
 /// The time zone is matched case-insensitively and ignoring surrounding whitespace,
 /// because it arrives as a string from the webview's `Intl` implementation.
@@ -806,7 +808,7 @@ mod tests {
 
     /// The release-notes link uses the same host choice as the download: a Shanghai
     /// machine with no working route to GitHub reads GitCode's releases, and anything
-    /// that configures a proxy or a non-empty mirror template reads GitHub's.
+    /// that configures a proxy or a usable https release-asset template reads GitHub's.
     #[test]
     fn the_changelog_link_follows_the_download_host() {
         // Literal URLs: a constant that drifted to another host would otherwise pass

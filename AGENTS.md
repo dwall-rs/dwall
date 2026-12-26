@@ -402,9 +402,11 @@ automation ignores is not a rule.
   `0.3.1` outranks both. A pre-release of a different base (`0.4.0-alpha.1` seen from
   `0.3.0-beta.6`) is another line of development and is never offered. Only the download
   host is regional (`update::update_source`): a `Asia/Shanghai` webview with no
-  SOCKS5 proxy and no mirror template reads the manifest and the installer from the
-  GitCode mirror at `dwall-rs/dwall-release`, and every other machine — and every
-  machine that configured a proxy or mirror — downloads from GitHub. Every release,
+  SOCKS5 proxy and no usable https release-asset mirror template reads the manifest
+  and the installer from the GitCode mirror at `dwall-rs/dwall-release`, and every
+  other machine — and a machine that configured a proxy or a usable template —
+  downloads from GitHub. Templates must be https (a plain-http one is ignored) and
+  carry `<owner>`, `<repo>` and `<asset>` to serve an update. Every release,
   pre-release included, has to carry a `latest.json` asset, and the GitHub API
   rejects requests without a `User-Agent`, which `HttpClient` always sends.
 - `tauri-action` writes one of two shapes into an updater manifest, and which one is

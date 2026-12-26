@@ -105,8 +105,10 @@ there is no tray icon — a tray process costs more than the daemon it would con
 **Theme downloads fail.** Wallpaper sets are hosted on GitHub, which some networks
 cannot reach. Set a mirror template in the settings page, for example
 `https://ghproxy.cc/https://github.com/<owner>/<repo>/releases/download/<version>/<asset>`
-for a prefixing proxy, or `https://kkgithub.com/<owner>/<repo>/...` for a mirror that
-replaces the host. Thumbnails come from the same host and need the same setting.
+for a prefixing proxy. A host-swap template such as
+`https://kkgithub.com/<owner>/<repo>` only works for thumbnails/raw files (a theme
+archive download needs `<asset>`). Thumbnails come from the same host and need the
+same setting.
 
 **The window used the network when I opened it.** It checks for a new version once per
 start — the release list on `api.github.com`, which names the version — and tells you if

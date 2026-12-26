@@ -29,8 +29,8 @@ export const checkForUpdates = async (network?: Network) => {
 /**
  * The release-notes page for the host this machine's updates come from.
  *
- * The backend owns the host rule (time zone, SOCKS5 proxy, non-empty https mirror
- * template), so this URL can never disagree with the installer's source.
+ * The backend owns the host rule (time zone, SOCKS5 proxy, https release-asset
+ * mirror template), so this URL can never disagree with the installer's source.
  */
 export const getUpdateChangelogUrl = async (network?: Network) =>
   invoke<string>("update_changelog_url", {

@@ -24,7 +24,7 @@ export function AboutSection() {
    * The changelog has to name the host the update downloads from: a build that
    * installs from GitCode would otherwise send the user to a GitHub release page it
    * cannot reach, and one that installs from GitHub would show the mirror's copies.
-   * The backend owns that host rule (time zone, proxy, non-empty https mirror
+   * The backend owns that host rule (time zone, proxy, https release-asset mirror
    * template), so it answers the URL directly rather than this section repeating the
    * comparison.
    */

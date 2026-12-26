@@ -471,6 +471,11 @@ impl ThemeDownloader {
         // still the one the partial file was cut from.
         let mut validator: Option<DownloadValidator> = None;
 
+        // A partial surviving from an earlier run has no validator; resume sends only
+        // its length as a Range offset. Only bytes cut from this same URL may be
+        // continued (see `prepare_partial_source`).
+        prepare_partial_source(temp_path, url).await?;
+
         for attempt in 0..MAX_RETRIES {
             if attempt > 0 {
                 warn!(attempt = attempt, "Retrying download");
@@ -496,7 +501,12 @@ impl ThemeDownloader {
                 )
                 .await
             {
-                Ok(_) => return Ok(()),
+                Ok(_) => {
+                    // The completed transfer no longer needs its source marker; the
+                    // archive itself is renamed away by `stage_archive`.
+                    let _ = fs::remove_file(partial_source_path(temp_path)).await;
+                    return Ok(());
+                }
                 // A cancelled download is the user's decision, not a failure to
                 // retry: the cancellation flag is still set, so the next attempt
                 // would abort on its first chunk and the wait would be pointless.
@@ -533,6 +543,42 @@ impl ThemeDownloader {
             let _ = fs::remove_file(temp_path).await;
         }
     }
+}
+
+/// Where the URL a partial transfer came from is recorded, beside the partial.
+fn partial_source_path(temp_path: &Path) -> PathBuf {
+    let mut name = temp_path.as_os_str().to_os_string();
+    name.push(".source");
+    PathBuf::from(name)
+}
+
+/// Keeps a partial transfer only when it was cut from the same URL, then records that URL.
+///
+/// Retries inside one run carry a `DownloadValidator`, so a 206 can be checked against
+/// the resource the bytes came from. A partial that survived an earlier run has no
+/// validator: the next run resumes it with only a `Range` offset, and a server for a
+/// different URL answers 206 against that offset just the same. Appending the new
+/// source's bytes to an old prefix can still form a valid zip — for example after a
+/// mirror template is switched from plain http to https. The source marker is written
+/// before the transfer starts; a partial without a marker (from an older build) or with
+/// a different URL is discarded instead of resumed.
+async fn prepare_partial_source(temp_path: &Path, url: &str) -> std::io::Result<()> {
+    let source_path = partial_source_path(temp_path);
+
+    match fs::metadata(temp_path).await {
+        Ok(_) => {
+            let recorded = fs::read_to_string(&source_path).await.ok();
+            if recorded.as_deref() != Some(url) {
+                fs::remove_file(temp_path).await?;
+                let _ = fs::remove_file(&source_path).await;
+                info!("Discarded a partial theme download because its source URL changed");
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+
+    fs::write(&source_path, url).await
 }
 
 /// The most the archive on disk may hold.
@@ -3148,6 +3194,8 @@ azimuth = 20.0
         fs::write(&temp_path, b"aaaa").unwrap();
 
         let server = TestServer::new(response("206 Partial Content", b"bbbb"));
+        // The partial is only resumable when it came from this same URL.
+        fs::write(partial_source_path(&temp_path), &server.url).unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
         let no_emitter: Option<&ProgressEmitter<'_, tauri::Wry>> = None;
 
@@ -3202,5 +3250,79 @@ azimuth = 20.0
             2,
             "the failed attempt has to be retried"
         );
+    }
+
+    /// A partial cut from one URL must not be continued from another: the old HTTP
+    /// mirror's prefix could otherwise be spliced onto the new source's bytes and still
+    /// form a zip.
+    #[test]
+    fn download_with_retry_discards_a_partial_from_a_different_source() {
+        let root = scratch_themes_directory("resume_different_source");
+        let temp_path = root.join("Demo.zip.tmp");
+        fs::write(&temp_path, b"old").unwrap();
+        fs::write(
+            partial_source_path(&temp_path),
+            "http://old.insecure.example/Demo.zip",
+        )
+        .unwrap();
+
+        let server = TestServer::new(response("200 OK", b"fresh"));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let no_emitter: Option<&ProgressEmitter<'_, tauri::Wry>> = None;
+
+        runtime()
+            .block_on(downloader().download_with_retry(
+                &server.url,
+                &temp_path,
+                &cancel,
+                no_emitter,
+                "Demo",
+            ))
+            .unwrap();
+
+        assert_eq!(fs::read(&temp_path).unwrap(), b"fresh");
+        assert!(
+            !server.request_head().to_lowercase().contains("range:"),
+            "a partial from another source must not be resumed: {}",
+            server.request_head()
+        );
+        assert!(
+            !partial_source_path(&temp_path).exists(),
+            "the source marker is removed when the transfer completes"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Partials written before the source marker existed cannot be attributed to a URL;
+    /// they are discarded once rather than risk splicing an old insecure prefix.
+    #[test]
+    fn download_with_retry_discards_a_partial_without_a_source_marker() {
+        let root = scratch_themes_directory("resume_legacy_partial");
+        let temp_path = root.join("Demo.zip.tmp");
+        fs::write(&temp_path, b"old").unwrap();
+
+        let server = TestServer::new(response("200 OK", b"fresh"));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let no_emitter: Option<&ProgressEmitter<'_, tauri::Wry>> = None;
+
+        runtime()
+            .block_on(downloader().download_with_retry(
+                &server.url,
+                &temp_path,
+                &cancel,
+                no_emitter,
+                "Demo",
+            ))
+            .unwrap();
+
+        assert_eq!(fs::read(&temp_path).unwrap(), b"fresh");
+        assert!(
+            !server.request_head().to_lowercase().contains("range:"),
+            "a partial with no recorded source must not be resumed: {}",
+            server.request_head()
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
