@@ -139,6 +139,11 @@ impl MirrorUrlResolver {
                     return github_url.to_owned();
                 }
 
+                if !mirror_template_is_https(template) {
+                    warn_insecure_template(template);
+                    return github_url.to_owned();
+                }
+
                 let Some(GitHubUrl::ReleaseAsset {
                     owner,
                     repo,
@@ -183,6 +188,11 @@ impl MirrorUrlResolver {
             return github_url.to_owned();
         }
 
+        if !mirror_template_is_https(template) {
+            warn_insecure_template(template);
+            return github_url.to_owned();
+        }
+
         if !template_has_placeholders(template) {
             return github_url.to_owned();
         }
@@ -222,7 +232,11 @@ fn mirrored_base(template: &str, owner: &str, repo: &str) -> String {
 }
 
 /// Whether a template can build a release-asset URL (owner, repo and asset).
-fn template_serves_release_assets(template: &str) -> bool {
+///
+/// `update_source` shares this: an https template without `<asset>` still serves raw
+/// files, but the resolver cannot use it for a release asset and falls back to the
+/// direct GitHub URL, so it must not count as a route that keeps an update off GitCode.
+pub(crate) fn template_serves_release_assets(template: &str) -> bool {
     template_has_placeholders(template) && template.contains("<asset>")
 }
 
@@ -240,13 +254,51 @@ fn warn_unusable_template(template: &str) {
     });
 }
 
+/// Fills placeholders with syntactically valid stand-ins so a template whose
+/// placeholder is in the host (`https://<owner>.mirror.example/...`) can be parsed.
+///
+/// Only for checks such as the scheme and host; the real URL is built by substitution.
+fn expanded_template_for_probe(template: &str) -> String {
+    template
+        .replace("<owner>", "owner")
+        .replace("<repo>", "repo")
+        .replace("<version>", "version")
+        .replace("<asset>", "asset")
+}
+
+/// Whether a mirror template is an https URL.
+///
+/// The resolver sends unverified theme archives and the updater manifest through this
+/// host. Plain http would let anything on the path replace them (the theme archive has
+/// no signature, and release builds already reject a non-https updater endpoint).
+/// The placeholders are expanded for the check because they may appear in the host.
+/// `update_source` uses this too: a template the resolver refuses to use is not a route
+/// to GitHub.
+pub(crate) fn mirror_template_is_https(template: &str) -> bool {
+    Url::parse(&expanded_template_for_probe(template)).is_ok_and(|url| url.scheme() == "https")
+}
+
+/// Warns once that the configured mirror template is not https and is ignored.
+///
+/// The host alone is logged: a private mirror template can embed a token in the path.
+fn warn_insecure_template(template: &str) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+
+    WARNED.call_once(|| {
+        warn!(
+            host = %template_host(template),
+            "The mirror template is not an https URL; ignoring it"
+        );
+    });
+}
+
 /// The host of a mirror template, without userinfo, port or path.
 ///
 /// Splitting on `/` returned the whole authority, so a template with credentials
 /// (`https://user:pass@mirror.example/…`) wrote them into the log — the opposite of
 /// what this warning is for.
 fn template_host(template: &str) -> String {
-    Url::parse(template)
+    Url::parse(&expanded_template_for_probe(template))
         .ok()
         .and_then(|url| url.host_str().map(str::to_owned))
         .unwrap_or_else(|| "<unparsed>".to_owned())
@@ -572,6 +624,65 @@ mod tests {
                 "https://github.com/dwall-rs/dwall-assets",
             ),
             "https://ghproxy.cc/https://github.com/dwall-rs/dwall-assets"
+        );
+    }
+
+    /// A template that is not https is ignored for both release assets (the updater
+    /// manifest/installer and unverified theme archives) and raw files. Sending those
+    /// over plain http would let anyone on the path replace them.
+    #[tokio::test]
+    async fn a_plain_http_template_is_ignored_for_releases_and_raw_files() {
+        let template = "http://ghproxy.cc/<owner>/<repo>/releases/download/<version>/<asset>";
+        let network = mirror(template);
+        let release = "https://github.com/dwall-rs/dwall/releases/download/v0.3.0/latest.json";
+        let raw =
+            "https://github.com/dwall-rs/dwall-assets/raw/refs/heads/main/thumbnails/BigSur/1.avif";
+
+        assert_eq!(
+            MirrorUrlResolver::resolve(network.as_ref(), release).await,
+            release,
+            "a plain-http template must not carry the updater manifest"
+        );
+        assert_eq!(
+            MirrorUrlResolver::resolve_raw(network.as_ref(), raw),
+            raw,
+            "a plain-http template must not carry raw files"
+        );
+        assert!(!mirror_template_is_https(template));
+        assert!(mirror_template_is_https(
+            "https://ghproxy.cc/<owner>/<repo>"
+        ));
+        assert!(!mirror_template_is_https("not a url"));
+    }
+
+    /// A placeholder may sit in the host (`https://<owner>.mirror.example/...`): the
+    /// raw template is not a URL `Url::parse` accepts, but the expanded one is a valid
+    /// https URL, so the scheme check has to look at the expanded form.
+    #[tokio::test]
+    async fn a_host_placeholder_template_still_uses_the_mirror() {
+        let template = "https://<owner>.mirror.example/<repo>/releases/download/<version>/<asset>";
+        let network = mirror(template);
+
+        assert!(mirror_template_is_https(template));
+        assert_eq!(
+            MirrorUrlResolver::resolve(
+                network.as_ref(),
+                "https://github.com/dwall-rs/dwall/releases/download/v0.3.0/latest.json"
+            )
+            .await,
+            "https://dwall-rs.mirror.example/dwall/releases/download/v0.3.0/latest.json"
+        );
+        assert_eq!(
+            MirrorUrlResolver::resolve_raw(
+                network.as_ref(),
+                "https://github.com/dwall-rs/dwall-assets/raw/refs/heads/main/thumbnails/BigSur/1.avif"
+            ),
+            "https://dwall-rs.mirror.example/dwall-assets/raw/refs/heads/main/thumbnails/BigSur/1.avif"
+        );
+        assert_eq!(
+            template_host("http://<owner>.mirror.example/<repo>"),
+            "owner.mirror.example",
+            "an insecure host-placeholder template still names its host"
         );
     }
 }

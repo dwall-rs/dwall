@@ -10,8 +10,8 @@ export type { Update } from "@tauri-apps/plugin-updater";
  * Checks for a newer release.
  *
  * The time zone travels with the call because the Rust side owns the choice of
- * download host: a mainland-China machine without a proxy or mirror downloads the
- * installer from the GitCode mirror.
+ * download host: a mainland-China machine without a proxy or usable https
+ * release-asset template downloads the installer from the GitCode mirror.
  */
 export const checkForUpdates = async (network?: Network) => {
   const metadata = await invoke<UpdateMetadata | null>(
@@ -29,8 +29,8 @@ export const checkForUpdates = async (network?: Network) => {
 /**
  * The release-notes page for the host this machine's updates come from.
  *
- * The backend owns the host rule (time zone, SOCKS5 proxy, non-empty mirror
- * template), so this URL can never disagree with the installer's source.
+ * The backend owns the host rule (time zone, SOCKS5 proxy, https release-asset
+ * mirror template), so this URL can never disagree with the installer's source.
  */
 export const getUpdateChangelogUrl = async (network?: Network) =>
   invoke<string>("update_changelog_url", {

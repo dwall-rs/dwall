@@ -105,17 +105,23 @@ there is no tray icon — a tray process costs more than the daemon it would con
 **Theme downloads fail.** Wallpaper sets are hosted on GitHub, which some networks
 cannot reach. Set a mirror template in the settings page, for example
 `https://ghproxy.cc/https://github.com/<owner>/<repo>/releases/download/<version>/<asset>`
-for a prefixing proxy, or `https://kkgithub.com/<owner>/<repo>/...` for a mirror that
-replaces the host. Thumbnails come from the same host and need the same setting.
+for a prefixing proxy. A host-swap template such as
+`https://kkgithub.com/<owner>/<repo>` only works for thumbnails/raw files (a theme
+archive download needs `<asset>`). Thumbnails come from the same host and need the
+same setting.
 
 **The window used the network when I opened it.** It checks for a new version once per
 start — the release list on `api.github.com`, which names the version — and tells you if
-there is one. The installer comes from the host your settings choose: a configured mirror
-or SOCKS5 proxy is used as it is, and a machine in the `Asia/Shanghai` time zone without
-either one downloads from the [GitCode mirror](https://gitcode.com/dwall-rs/dwall-release)
-instead of GitHub. A check that cannot reach GitHub stays silent rather than showing a
-failure you did not ask for, and nothing is downloaded or installed until you press the
-button in the About section.
+there is one. The installer comes from the host your settings choose: a configured SOCKS5
+proxy, or an https mirror template that carries `<owner>`, `<repo>` and `<asset>`, is used
+as it is. Mirror templates must be https — a plain-http one is ignored — and a template
+that cannot express a release asset (for example a host-swap template without `<asset>`)
+does not count for updates. A machine in the `Asia/Shanghai` time zone without a usable
+proxy or template downloads from the
+[GitCode mirror](https://gitcode.com/dwall-rs/dwall-release) instead of GitHub. A check
+that cannot reach GitHub stays silent rather than showing a failure you did not ask
+for, and nothing is downloaded or installed until you press the button in the About
+section.
 
 **Can I use my own wallpapers?** Yes — a custom theme is a directory containing a
 `theme.toml` manifest (schema 1) plus its images. See
