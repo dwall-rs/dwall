@@ -17,9 +17,11 @@ A template must contain `<owner>` and `<repo>`. Release downloads also need
 `<asset>`; without it the resolver keeps the original GitHub URL instead of
 building a URL that is guaranteed to 404.
 
-The template must be an `https` URL. A plain-http template is ignored — one warning
-naming its host is logged and the original GitHub URL is used instead, for
-thumbnails, theme archives and the updater manifest alike. Theme archives carry no
+The template must be an `https` URL; a placeholder may also sit in the host
+(`https://<owner>.mirror.example/...`). A plain-http template is ignored — one warning
+naming its host is logged and whatever URL the caller passed is used unchanged
+(thumbnails and theme archives: the original GitHub URL; the updater manifest: the
+host chosen by the time-zone rule below, which may be GitCode). Theme archives carry no
 signature, so sending them over plain http would let anyone on the path replace them;
 release builds also reject a non-https updater endpoint.
 
@@ -38,8 +40,9 @@ https://ghproxy.example/https://github.com/<owner>/<repo>/releases/download/<ver
 ```
 
 A template that only swaps the host (for example `https://kkgithub.com/<owner>/<repo>`)
-works for raw files but cannot express a release asset, so theme downloads and update
-checks fall back to GitHub.
+works for raw files but cannot express a release asset, so theme downloads fall back to
+GitHub, and an update in `Asia/Shanghai` uses GitCode instead (the template is not a
+route for a release asset).
 
 The template applies to file downloads only: thumbnails, theme archives and the
 `latest.json` updater manifest. The release-list request the updater makes to
@@ -54,18 +57,19 @@ The settings window stores this template in `config.toml` as the string value of
 The update check asks GitHub which release exists, for every channel and every
 region. Only the download follows the machine:
 
-| SOCKS5 proxy or https mirror template | Time zone | Downloads from |
+| SOCKS5 proxy or https release-asset template | Time zone | Downloads from |
 | --- | --- | --- |
 | configured | any | GitHub, through that proxy or template |
-| none (or a non-https template) | `Asia/Shanghai` | the [GitCode mirror](https://gitcode.com/dwall-rs/dwall-release) |
-| none (or a non-https template) | anything else | GitHub |
+| none, a non-https template, or one without `<owner>`/`<repo>`/`<asset>` | `Asia/Shanghai` | the [GitCode mirror](https://gitcode.com/dwall-rs/dwall-release) |
+| same | anything else | GitHub |
 
-A configured proxy or https mirror wins over the time zone because it is the user's
-own answer to the question the time zone is used to guess: GitHub is reachable through
-it, and routing the download somewhere else would ignore the setting. A template that
-is not `https` is not a route: the resolver ignores it, so the time zone rule above
-applies as if no template were configured (GitCode in `Asia/Shanghai`, GitHub
-otherwise).
+A configured proxy, or an https template with `<owner>`, `<repo>` and `<asset>`, wins
+over the time zone because it is the user's own answer to the question the time zone is
+used to guess: GitHub is reachable through it, and routing the download somewhere else
+would ignore the setting. A template that is not `https`, or cannot express a release
+asset (no placeholders, or a host-swap template without `<asset>`), is not a route for
+updates: the time zone rule above applies as if no template were configured (GitCode in
+`Asia/Shanghai`, GitHub otherwise).
 
 The GitCode mirror carries the same signed installer as the GitHub release, and the
 updater verifies it against the same key before installing. Its release list API is

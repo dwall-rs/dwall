@@ -25,7 +25,7 @@ use semver::Version;
 use serde::Deserialize;
 
 use crate::error::{DwallSettingsError, DwallSettingsResult};
-use crate::network::{HttpClient, mirror_template_is_https};
+use crate::network::{HttpClient, mirror_template_is_https, template_serves_release_assets};
 
 /// Updater manifest attached to every release; without it a release cannot be
 /// installed by the updater, so it is not a candidate.
@@ -96,13 +96,17 @@ pub fn update_source(
     // the "mirror selected, nothing typed yet" state the window starts in, and
     // `MirrorUrlResolver` treats it as no mirror at all; neither is a template that is
     // not an https URL — the resolver ignores it rather than send unverified downloads
-    // over plain http. Counting either here sent a Shanghai machine to GitHub — the host
+    // over plain http. A template without `<owner>`, `<repo>` and `<asset>` cannot serve
+    // a release asset either: the resolver falls back to the direct GitHub URL for
+    // releases. Counting any of them here sent a Shanghai machine to GitHub — the host
     // the fallback exists to avoid — while the settings row showed the mirror as
     // selected.
     let github_route = match network {
         Some(dwall::config::Network::Socks5 { .. }) => true,
         Some(dwall::config::Network::GitHubMirrorTemplate(template)) => {
-            !template.trim().is_empty() && mirror_template_is_https(template)
+            !template.trim().is_empty()
+                && mirror_template_is_https(template)
+                && template_serves_release_assets(template)
         }
         None => false,
     };
@@ -766,6 +770,30 @@ mod tests {
             update_source(Some("Europe/Berlin"), Some(&insecure)),
             UpdateSource::Github
         );
+    }
+
+    /// An https template that cannot express a release asset (no placeholders, or a
+    /// host-swap template without `<asset>`) is not usable for an update: the resolver
+    /// falls back to the direct GitHub URL, so a Shanghai machine must use GitCode.
+    #[test]
+    fn a_shanghai_machine_with_a_template_that_cannot_serve_releases_uses_gitcode() {
+        for template in [
+            "https://ghproxy.example",
+            "https://kkgithub.com/<owner>/<repo>",
+        ] {
+            let network = dwall::config::Network::GitHubMirrorTemplate(template.to_string());
+
+            assert_eq!(
+                update_source(Some(GITCODE_TIMEZONE), Some(&network)),
+                UpdateSource::Gitcode,
+                "{template}"
+            );
+            assert_eq!(
+                update_source(Some("Europe/Berlin"), Some(&network)),
+                UpdateSource::Github,
+                "{template}"
+            );
+        }
     }
 
     /// Every other machine, and a webview that could not report a zone, keeps GitHub.
