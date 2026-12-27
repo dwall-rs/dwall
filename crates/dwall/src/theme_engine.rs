@@ -9,7 +9,7 @@ use std::time::Duration;
 use time::OffsetDateTime;
 
 use crate::DwallResult;
-use crate::color_scheme::{ColorScheme, ColorSchemeApplier, ColorSchemeProvider};
+use crate::color_scheme::{ColorSchemeApplier, ColorSchemeProvider};
 use crate::config::Config;
 use crate::monitor::{MonitorProvider, MonitorSnapshot, monitor_targets};
 use crate::solar::{Position, PositionProvider, SolarPosition};
@@ -367,7 +367,6 @@ where
         self.color_scheme_applier.update_color_scheme_with_power(
             self.config,
             now_local,
-            position,
             &solar_position,
             (self.power_status)(),
         )?;
@@ -639,14 +638,14 @@ where
         horizon: Duration,
     ) -> Option<Duration> {
         let position = self.last_position.get()?;
-        let current_scheme = self.current_scheme_for_schedule();
+        let scheme_enabled = self.scheme_enabled_for_schedule();
         let targets = self.resolve_probe_targets()?;
 
         crate::schedule::next_event_within(
             now_local,
             horizon,
             &position,
-            current_scheme,
+            scheme_enabled,
             &targets,
             &self.color_scheme_applier,
         )
@@ -662,28 +661,24 @@ where
         &self,
         position: &Position,
         at: &OffsetDateTime,
-        current_scheme: Option<ColorScheme>,
         targets: &[Rc<ThemeData>],
-    ) -> Option<(Vec<u8>, Option<ColorScheme>)> {
+    ) -> Option<(Vec<u8>, Option<crate::color_scheme::ColorScheme>)> {
         crate::schedule::output_at(
             position,
             at,
-            current_scheme,
+            self.scheme_enabled_for_schedule(),
             targets,
             &self.color_scheme_applier,
         )
     }
 
-    /// The scheme the schedule measures changes against: the one the system shows now.
+    /// Whether the schedule should include the light/dark switch.
     ///
-    /// `None` when the light/dark switch is off, or when the current scheme cannot be
-    /// read — the schedule then only watches the wallpapers.
-    fn current_scheme_for_schedule(&self) -> Option<ColorScheme> {
-        if !self.config.auto_detect_color_scheme() {
-            return None;
-        }
-
-        self.color_scheme_applier.current_scheme().ok()
+    /// The decision is a function of the sun's geometric altitude alone, so it no
+    /// longer depends on the scheme Windows is showing. The schedule only needs to
+    /// know whether automatic switching is enabled.
+    fn scheme_enabled_for_schedule(&self) -> bool {
+        self.config.auto_detect_color_scheme()
     }
 
     /// A battery/AC transition does not move the sun, so poll at least once a minute
@@ -2486,14 +2481,13 @@ azimuth = 0.0
         now: &OffsetDateTime,
         horizon: Duration,
     ) -> Option<u64> {
-        let current_scheme = engine.current_scheme_for_schedule();
         let targets = engine.resolve_probe_targets()?;
-        let initial = engine.output_at(position, now, current_scheme, &targets);
+        let initial = engine.output_at(position, now, &targets);
 
         for second in 1..=horizon.as_secs() {
             let at = now.add_seconds(second).unwrap();
 
-            if engine.output_at(position, &at, current_scheme, &targets) != initial {
+            if engine.output_at(position, &at, &targets) != initial {
                 return Some(second);
             }
         }
@@ -2512,7 +2506,7 @@ azimuth = 0.0
         let engine = fixture.engine();
 
         // Twelve hours from midday: the sun crosses this theme's frame boundary at
-        // sunset, well beyond six hours, and the light/dark threshold shortly after.
+        // sunset, well beyond six hours, and the sunrise/sunset threshold shortly after.
         let horizon = Duration::from_secs(12 * 3600);
         let now = summer_noon();
 
@@ -2529,6 +2523,49 @@ azimuth = 0.0
             "the schedule has to agree with a second-by-second scan of the same state"
         );
         assert!(scheduled.is_some(), "something changes within twelve hours");
+
+        fixture.cleanup();
+    }
+
+    /// A one-frame theme has no frame boundary to wake for; the schedule must still
+    /// find the sunrise crossing that changes the scheme. At Beijing on the equinox
+    /// the standard sunrise is 06:18:36 local time, so from 05:30 the wait is
+    /// 48 min 36 s (2916 s).
+    #[test]
+    fn the_schedule_finds_the_sunrise_threshold_crossing() {
+        let fixture = Fixture::new_with_frames(
+            "schedule_sunrise",
+            &["MON-A"],
+            individual(&[("MON-A", "Single")]),
+            &[("Single", &[1])],
+            ONE_FRAME,
+        );
+        let engine = fixture.engine();
+        let now = OffsetDateTime::new(
+            2026,
+            time::Month::March,
+            20,
+            5,
+            30,
+            0,
+            "+08:00".parse().unwrap(),
+        )
+        .unwrap();
+        let horizon = Duration::from_secs(3 * 3600);
+
+        engine
+            .process_theme_cycle_at(&fixture.position, &now)
+            .unwrap();
+
+        let scheduled = engine.next_event_within(&now, horizon);
+        let scanned = first_change_second_by_second(&engine, &fixture.position, &now, horizon);
+
+        assert_eq!(scheduled, scanned.map(Duration::from_secs));
+        assert_eq!(
+            scheduled,
+            Some(Duration::from_secs(2_916)),
+            "the sunrise crossing is 06:18:36 +08:00, 48 min 36 s after now"
+        );
 
         fixture.cleanup();
     }

@@ -27,7 +27,7 @@ pub use error::DwallResult;
 pub use lazy::{DWALL_CACHE_DIR, DWALL_CONFIG_DIR, DWALL_LOG_DIR};
 
 // Re-export domain types
-pub use color_scheme::{ColorScheme, ColorSchemeProvider, DaylightState, ThresholdConfig};
+pub use color_scheme::{ColorScheme, ColorSchemeProvider};
 pub use monitor::MonitorProvider;
 pub use solar::{
     CoordinateError, GeographicPositionProvider, Position, PositionCache, PositionProvider,

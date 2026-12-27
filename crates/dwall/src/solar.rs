@@ -495,6 +495,13 @@ impl SolarCalc {
 pub struct SolarPosition {
     altitude: f64,
     azimuth: f64,
+    /// Geometric altitude: the sun centre's altitude before atmospheric refraction.
+    ///
+    /// The sunrise/sunset decision compares this against the standard −0.833°
+    /// geometric-centre threshold. It is derived from the same calculation as
+    /// `altitude` and is not part of the serialized position the UI receives.
+    #[serde(skip)]
+    geometric_altitude: f64,
 }
 
 impl SolarPosition {
@@ -510,19 +517,20 @@ impl SolarPosition {
     #[inline]
     pub fn new(position: &Position, date_time: &UtcDateTime) -> Self {
         let ctx = SolarContext::new(position, date_time);
+        let geometric_altitude = Self::geometric_altitude_from_context(&ctx);
         Self {
-            altitude: Self::altitude_from_context(&ctx),
+            altitude: geometric_altitude
+                + SolarCalc::atmospheric_refraction(geometric_altitude, ctx.pressure_ratio),
             azimuth: Self::azimuth_from_context(&ctx),
+            geometric_altitude,
         }
     }
 
-    fn altitude_from_context(ctx: &SolarContext) -> f64 {
+    fn geometric_altitude_from_context(ctx: &SolarContext) -> f64 {
         let sin_alt = ctx.latitude_rad.sin() * ctx.declination_rad.sin()
             + ctx.latitude_rad.cos() * ctx.declination_rad.cos() * ctx.hour_angle_rad.cos();
 
-        let true_altitude = SolarPosition::altitude_from_sin(sin_alt);
-
-        true_altitude + SolarCalc::atmospheric_refraction(true_altitude, ctx.pressure_ratio)
+        SolarPosition::altitude_from_sin(sin_alt)
     }
 
     fn azimuth_from_context(ctx: &SolarContext) -> f64 {
@@ -541,6 +549,11 @@ impl SolarPosition {
 
     pub(crate) fn altitude(&self) -> f64 {
         self.altitude
+    }
+
+    /// The sun centre's true (geometric) altitude in degrees, without refraction.
+    pub(crate) fn geometric_altitude(&self) -> f64 {
+        self.geometric_altitude
     }
 
     pub(crate) fn azimuth(&self) -> f64 {
@@ -640,6 +653,34 @@ mod tests {
             "sea level = {}, 3000 m = {}",
             sea_level.altitude(),
             mountain.altitude()
+        );
+        assert_eq!(
+            mountain.geometric_altitude(),
+            sea_level.geometric_altitude(),
+            "the true altitude does not depend on observer elevation; only refraction does"
+        );
+    }
+
+    /// The sunrise/sunset threshold is a *geometric* altitude: it must be compared
+    /// with the true altitude, not with the apparent one that already contains
+    /// this model's refraction. At the equator on the equinox the apparent sun is
+    /// already above the horizon while its centre is still below it.
+    #[test]
+    fn geometric_altitude_is_the_true_altitude_without_refraction() {
+        let date = UtcDateTime::new(2026, Month::March, 20, 6, 6, 0).unwrap();
+        let sun = SolarPosition::new(&Position::new(0.0, 0.0, 0.0).unwrap(), &date);
+
+        assert!(
+            sun.geometric_altitude() < 0.0,
+            "{}",
+            sun.geometric_altitude()
+        );
+        assert!(sun.altitude() > 0.0, "{}", sun.altitude());
+        assert!(
+            (sun.altitude() - sun.geometric_altitude() - 0.575).abs() < 0.01,
+            "apparent = {}, geometric = {}",
+            sun.altitude(),
+            sun.geometric_altitude()
         );
     }
 

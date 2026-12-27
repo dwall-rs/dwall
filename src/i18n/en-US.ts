@@ -213,7 +213,7 @@ export const dict = {
       lockScreenDesc: "Turn off to keep the lock screen unchanged.",
       colorScheme: "Switch the system light/dark scheme",
       colorSchemeDesc:
-        "Follows the sun instead of the clock: light after sunrise, dark after sunset (civil twilight, -6°), with a dead zone around the change.",
+        "Follows the sun instead of the clock: light after sunrise, dark after sunset. Switches at the standard sunrise/sunset definition: the sun's upper limb crosses the horizon (centre at -0.833°).",
       colorSchemePause: "Pause automatic switching",
       colorSchemePauseDesc:
         "Stops Dwall from changing the light/dark theme for an hour. Switching the theme yourself in Windows also pauses it: Dwall notices and steps aside for an hour.",
