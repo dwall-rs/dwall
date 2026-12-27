@@ -214,7 +214,7 @@ export const dict: RawDictionary = {
       lockScreenDesc: "잠금 화면을 바꾸지 않으려면 끄세요.",
       colorScheme: "시스템 밝기 모드 자동 전환",
       colorSchemeDesc:
-        "시각이 아니라 태양 위치를 따릅니다. 일출 후에는 라이트, 일몰 후에는 다크(시민 박명 -6°)이며, 전환 지점에는 여유를 두어 자주 뒤집히지 않습니다.",
+        "시각이 아니라 태양 위치를 따릅니다. 일출 후에는 라이트, 일몰 후에는 다크. 표준 일출·일몰 정의(태양 윗부분이 지평선에 닿는 순간, 중심 고도 −0.833°)에 따라 전환합니다.",
       colorSchemePause: "자동 전환 일시 중지",
       colorSchemePauseDesc:
         "1시간 동안 Dwall이 시스템 밝게/어둡게 테마를 바꾸지 않습니다. Windows에서 직접 테마를 바꿔도 Dwall이 감지해 1시간 물러납니다.",

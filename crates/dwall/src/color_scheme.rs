@@ -1,18 +1,16 @@
-//! Automatic light/dark color scheme switching based on solar position.
+//! Automatic light/dark color scheme switching at sunrise and sunset.
 
 use std::cell::Cell;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::Deserialize;
-use time::{Date, Offset, OffsetDateTime, UtcDateTime};
+use time::{OffsetDateTime, UtcDateTime};
 
 use crate::color_scheme_pause::{self, ColorSchemePause, PauseCause};
 use crate::config::Config;
 use crate::error::DwallResult;
-use crate::solar::{Position, SolarPosition};
-use crate::utils::get_cache;
+use crate::solar::SolarPosition;
 
 // ── Color scheme ────────────────────────────────────────────────────────────
 
@@ -60,267 +58,35 @@ impl fmt::Display for ColorScheme {
     }
 }
 
-// ── Astronomical constants ──────────────────────────────────────────────────
+// ── Sunrise and sunset ──────────────────────────────────────────────────────
 
-/// Civil twilight threshold (degrees). When the center of the sun is 6° below
-/// the horizon the scattered light has largely disappeared; this is the
-/// baseline used by macOS/GNOME for automatic switching.
-const CIVIL_TWILIGHT_DEG: f64 = -6.0;
-
-/// Hysteresis half-bandwidth (degrees): the switching line is
-/// `base_threshold ± HYSTERESIS_BAND`, giving a 1° dead zone (~10 min of sun
-/// travel around sunrise/sunset).
-const HYSTERESIS_BAND: f64 = 0.5;
-
-/// White-night amplitude trigger threshold (degrees).
-const WHITE_NIGHT_AMPLITUDE_MARGIN: f64 = 4.0;
-
-/// Polar-night clock fallback: waking hours start hour (local, inclusive)
-const WAKING_HOUR_START: u8 = 7;
-
-/// Polar-night clock fallback: waking hours end hour (local, exclusive)
-const WAKING_HOUR_END: u8 = 18;
-
-/// Arctic / Antarctic Circle latitude (degrees)
-const ARCTIC_CIRCLE_LAT: f64 = 66.5;
-
-/// High-latitude boundary (degrees)
-const HIGH_LAT_BOUNDARY: f64 = 45.0;
-
-/// Tropic latitude (degrees)
-const TROPIC_LAT: f64 = 23.5;
-
-/// Polar base threshold (degrees): adjusted deeper from this value
-const POLAR_BASE_THRESHOLD: f64 = -8.0;
-
-/// Maximum deepening inside polar circles (degrees)
-const POLAR_MAX_ADJUSTMENT: f64 = 4.0;
-
-/// Maximum deepening at high latitudes (degrees)
-const HIGH_LAT_MAX_ADJUSTMENT: f64 = 3.0;
-
-/// Maximum shallowing in the tropics (degrees)
-const TROPICAL_MAX_ADJUSTMENT: f64 = 1.5;
-
-/// Lower clamp for the threshold (degrees)
-const THRESHOLD_MIN: f64 = -12.0;
-
-/// Upper clamp for the threshold (degrees)
-const THRESHOLD_MAX: f64 = -4.5;
-
-// ── Dynamic threshold ───────────────────────────────────────────────────────
-
-/// Dynamic switching threshold based on geographic location.
+/// Geometric altitude of the sun's centre at sunrise and sunset (degrees).
 ///
-/// Twilight duration varies significantly across latitudes:
-/// - **Tropics** (< 23.5°): the sun crosses the horizon nearly vertically,
-///   twilight is very short. The threshold is raised toward -4.5°.
-/// - **Mid-latitudes** (23.5°–45°): standard civil twilight threshold of -6°.
-/// - **High latitudes** (45°–66.5°): the sun crosses at a shallow angle; the
-///   threshold is deepened toward -9°.
-/// - **Inside the polar circles** (> 66.5°): deepest threshold (-8° to -12°).
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct ThresholdConfig {
-    pub(crate) base_threshold: f64,
-    pub(crate) hysteresis_band: f64,
-}
-
-impl ThresholdConfig {
-    /// Automatically compute the threshold based on geographic location
-    pub fn from_position(position: &Position) -> Self {
-        Self {
-            base_threshold: Self::calculate_threshold(position),
-            hysteresis_band: HYSTERESIS_BAND,
-        }
-    }
-
-    /// Use the default civil twilight threshold (suitable when location is unknown)
-    pub fn default_civil() -> Self {
-        Self {
-            base_threshold: CIVIL_TWILIGHT_DEG,
-            hysteresis_band: HYSTERESIS_BAND,
-        }
-    }
-
-    /// Compute the base threshold by latitude zone.
-    ///
-    /// Uses `cos(lat)` as the latitude factor: 1.0 at the equator, 0.0 at the
-    /// poles, which reflects how the sun's path angle relative to the horizon
-    /// varies with latitude.
-    fn calculate_threshold(position: &Position) -> f64 {
-        let abs_lat = position.latitude().abs();
-        let lat_rad = abs_lat.to_radians();
-        let latitude_factor = lat_rad.cos();
-
-        let threshold = if abs_lat > ARCTIC_CIRCLE_LAT {
-            let extreme_factor = (abs_lat - ARCTIC_CIRCLE_LAT) / TROPIC_LAT;
-            POLAR_BASE_THRESHOLD - extreme_factor * POLAR_MAX_ADJUSTMENT
-        } else if abs_lat > HIGH_LAT_BOUNDARY {
-            let adjustment = (1.0 - latitude_factor) * HIGH_LAT_MAX_ADJUSTMENT;
-            CIVIL_TWILIGHT_DEG - adjustment
-        } else if abs_lat < TROPIC_LAT {
-            let tropical_factor = (TROPIC_LAT - abs_lat) / TROPIC_LAT;
-            CIVIL_TWILIGHT_DEG + tropical_factor * TROPICAL_MAX_ADJUSTMENT
-        } else {
-            CIVIL_TWILIGHT_DEG
-        };
-
-        threshold.clamp(THRESHOLD_MIN, THRESHOLD_MAX)
-    }
-
-    /// Lower altitude bound for switching to Light
-    #[inline]
-    pub(crate) fn light_switch_point(&self) -> f64 {
-        self.base_threshold + self.hysteresis_band
-    }
-
-    /// Upper altitude bound for switching to Dark
-    #[inline]
-    pub(crate) fn dark_switch_point(&self) -> f64 {
-        self.base_threshold - self.hysteresis_band
-    }
-}
-
-// ── Extreme daylight state ──────────────────────────────────────────────────
-
-/// The extreme daylight state for a given day.
+/// This is the NOAA/USNO standard sunrise/sunset definition: the sun's upper limb
+/// is tangent to the horizon when its centre's *geometric* altitude is −50′
+/// (34′ mean atmospheric refraction at the horizon + 16′ mean solar semidiameter).
+/// It is a convention for a sea-level observer under average conditions, not an
+/// exact astronomical instant; real refraction (weather, pressure) and the observer's
+/// horizon can move the visible sunrise by minutes.
 ///
-/// Determined by sampling [`SolarPosition::altitude()`] (which already includes
-/// refraction correction) at 24 whole hours of the day. Should be updated once
-/// a day and cached.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum DaylightState {
-    /// Normal day/night cycle, using standard hysteresis logic
-    Normal,
-
-    /// Midnight sun: the lowest altitude of the day is still above the base
-    /// threshold. Force light mode.
-    MidnightSun,
-
-    /// Polar night: the highest altitude of the day is still below the base
-    /// threshold. Fall back to local clock waking-hour range judgement.
-    PolarNight,
-
-    /// White night: the sun oscillates near the base threshold without fully
-    /// crossing the hysteresis dead zone.
-    WhiteNight {
-        /// Minimum apparent altitude of the day (degrees, including refraction)
-        min_altitude: f64,
-        /// Maximum apparent altitude of the day (degrees, including refraction)
-        max_altitude: f64,
-    },
-}
-
-impl DaylightState {
-    /// Detect the extreme state by sampling solar altitudes at 24 whole hours.
-    ///
-    /// The 24 samples are taken on the local clock, so the caller passes the offset of
-    /// the local time it is asking about (the same offset as `now`). Reading the system
-    /// zone here would sample a different clock whenever that offset failed to load,
-    /// and a failed query used to be indistinguishable from UTC.
-    pub fn detect(
-        position: &Position,
-        date: Date,
-        config: &ThresholdConfig,
-        offset: Offset,
-    ) -> Self {
-        let altitudes: Vec<f64> = (0u8..24)
-            .filter_map(|h| {
-                date.with_hms_offset(h, 0, 0, offset)
-                    .ok()
-                    .map(|dt| SolarPosition::new(position, &dt.assume_utc()).altitude())
-            })
-            .collect();
-
-        if altitudes.is_empty() {
-            return DaylightState::Normal;
-        }
-
-        let min_alt = altitudes.iter().cloned().fold(f64::INFINITY, f64::min);
-        let max_alt = altitudes.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-
-        if min_alt >= config.base_threshold {
-            return DaylightState::MidnightSun;
-        }
-
-        if max_alt < config.base_threshold {
-            return DaylightState::PolarNight;
-        }
-
-        let amplitude = max_alt - min_alt;
-        if amplitude < WHITE_NIGHT_AMPLITUDE_MARGIN
-            && max_alt < config.base_threshold + WHITE_NIGHT_AMPLITUDE_MARGIN
-        {
-            return DaylightState::WhiteNight {
-                min_altitude: min_alt,
-                max_altitude: max_alt,
-            };
-        }
-
-        DaylightState::Normal
-    }
-}
-
-// ── Decision engine ─────────────────────────────────────────────────────────
-
-/// Determine the color scheme to apply based on solar altitude and hysteresis.
+/// `SolarPosition::altitude()` is *apparent* altitude and already includes this
+/// model's atmospheric refraction. The decision therefore compares
+/// `SolarPosition::geometric_altitude()` — the true altitude — against this constant
+/// directly. Refraction is accounted for once: adding it again, or comparing the
+/// apparent altitude with −0.833°, would move the switch by minutes.
 ///
-/// Handles three extreme states (midnight sun, polar night, white night) before
-/// falling back to a Schmitt-trigger hysteresis in the normal case. This
-/// function does not apply any additional refraction correction:
-/// `solar_position.altitude()` already includes it.
-pub(crate) fn determine_color_scheme_with_hysteresis(
-    solar_position: &SolarPosition,
-    current_scheme: &ColorScheme,
-    config: &ThresholdConfig,
-    local_time: &OffsetDateTime,
-    daylight_state: &DaylightState,
-) -> ColorScheme {
-    match daylight_state {
-        DaylightState::MidnightSun => return ColorScheme::Light,
+/// The same line decides the applied scheme and the schedule's search for the next
+/// change. It does not vary with latitude, date or time of day.
+pub(crate) const SUNRISE_SUNSET_ALTITUDE_DEG: f64 = -0.833;
 
-        DaylightState::PolarNight => {
-            let hour = local_time.hour();
-            return if (WAKING_HOUR_START..WAKING_HOUR_END).contains(&hour) {
-                ColorScheme::Light
-            } else {
-                ColorScheme::Dark
-            };
-        }
-
-        DaylightState::WhiteNight {
-            min_altitude,
-            max_altitude,
-        } => {
-            let midpoint = (min_altitude + max_altitude) / 2.0;
-            let half_band = WHITE_NIGHT_AMPLITUDE_MARGIN / 2.0;
-            let altitude = solar_position.altitude();
-
-            return if altitude >= midpoint + half_band {
-                ColorScheme::Light
-            } else if altitude < midpoint - half_band {
-                ColorScheme::Dark
-            } else {
-                *current_scheme
-            };
-        }
-
-        DaylightState::Normal => {}
-    }
-
-    // Schmitt trigger hysteresis:
-    //   Dark  → Light: altitude must exceed base_threshold + HYSTERESIS_BAND
-    //   Light → Dark : altitude must fall below base_threshold - HYSTERESIS_BAND
-    let altitude = solar_position.altitude();
-
-    let switch_point = match current_scheme {
-        ColorScheme::Dark => config.light_switch_point(),
-        ColorScheme::Light => config.dark_switch_point(),
-    };
-
-    if altitude > switch_point {
+/// The scheme the sun calls for at a geometric altitude.
+///
+/// At or above the standard sunrise/sunset altitude the scheme is Light; below it,
+/// Dark. There is no hysteresis, no latitude-dependent threshold and no clock-hour
+/// rule. A day without a crossing (polar day or polar night) stays Light or Dark
+/// for the same reason: the sun's altitude never changes side.
+pub(crate) fn color_scheme_for_geometric_altitude(geometric_altitude: f64) -> ColorScheme {
+    if geometric_altitude >= SUNRISE_SUNSET_ALTITUDE_DEG {
         ColorScheme::Light
     } else {
         ColorScheme::Dark
@@ -413,155 +179,17 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
     }
 }
 
-// ── Cached derivations ──────────────────────────────────────────────────────
-
-/// The threshold configuration together with the position it was computed from.
-///
-/// Both this and [`CachedDaylightState`] exist because the cache in
-/// [`crate::utils`] is keyed by *type* alone. Storing only the value meant a cached
-/// derivation stayed valid for its whole TTL regardless of its inputs: the threshold
-/// survived the user moving (or editing their manual coordinates), and the daylight
-/// state detected for one day was still served on the next one, where the sun's
-/// path — and so the state — has moved on.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CachedThreshold {
-    pub(crate) position: Position,
-    pub(crate) config: ThresholdConfig,
-}
-
-/// The daylight state together with the inputs it was detected from.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CachedDaylightState {
-    pub(crate) position: Position,
-    pub(crate) date: Date,
-    pub(crate) offset: Offset,
-    pub(crate) state: DaylightState,
-}
-
-/// How long a derived value may stay cached before it is recomputed.
-///
-/// The inputs are checked on every read, so this is only a ceiling for a value whose
-/// inputs never change.
-const DERIVED_TTL: Duration = Duration::from_secs(24 * 3600);
-
-/// How many times a value was really recomputed on this thread.
-///
-/// Thread-local, like the cache it measures, so a test observes its own work.
-#[cfg(test)]
-mod counters {
-    use std::cell::Cell;
-
-    thread_local! {
-        pub(super) static THRESHOLDS: Cell<u32> = const { Cell::new(0) };
-        pub(super) static DAYLIGHT_STATES: Cell<u32> = const { Cell::new(0) };
-    }
-
-    pub(super) fn bump(counter: &'static std::thread::LocalKey<Cell<u32>>) {
-        counter.with(|value| value.set(value.get() + 1));
-    }
-
-    pub(super) fn read(counter: &'static std::thread::LocalKey<Cell<u32>>) -> u32 {
-        counter.with(Cell::get)
-    }
-}
-
-/// The threshold for `position`, recomputed when the position changes.
-fn cached_threshold(position: &Position) -> ThresholdConfig {
-    let cache = get_cache();
-
-    if let Some(cached) = cache.get::<CachedThreshold>()
-        && cached.position == *position
-    {
-        return cached.config;
-    }
-
-    let config = ThresholdConfig::from_position(position);
-    cache.set(
-        CachedThreshold {
-            position: *position,
-            config,
-        },
-        DERIVED_TTL,
-    );
-
-    #[cfg(test)]
-    counters::bump(&counters::THRESHOLDS);
-
-    config
-}
-
-/// The daylight state for `position` on `date` at `offset`, recomputed when any of
-/// those inputs changes.
-fn cached_daylight_state(
-    position: &Position,
-    date: Date,
-    offset: Offset,
-    threshold: &ThresholdConfig,
-) -> DaylightState {
-    let cache = get_cache();
-
-    if let Some(cached) = cache.get::<CachedDaylightState>()
-        && cached.position == *position
-        && cached.date == date
-        && cached.offset == offset
-    {
-        return cached.state;
-    }
-
-    let state = DaylightState::detect(position, date, threshold, offset);
-    cache.set(
-        CachedDaylightState {
-            position: *position,
-            date,
-            offset,
-            state,
-        },
-        DERIVED_TTL,
-    );
-
-    #[cfg(test)]
-    counters::bump(&counters::DAYLIGHT_STATES);
-
-    state
-}
-
 impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
-    /// The scheme the applier would choose at `now`, without applying anything.
+    /// The scheme the sun calls for at `solar_position`.
     ///
-    /// Split out of [`update_color_scheme`](Self::update_color_scheme) so the schedule
-    /// can ask the same question about a future instant. A schedule that decided
-    /// differently from the cycle would wake at the wrong times, which is worse than
-    /// having no schedule at all.
-    pub(crate) fn scheme_at(
-        &self,
-        now: &OffsetDateTime,
-        geographic_position: &Position,
-        solar_position: &SolarPosition,
-        current_scheme: ColorScheme,
-    ) -> ColorScheme {
-        let threshold_config = cached_threshold(geographic_position);
-        let daylight_state = cached_daylight_state(
-            geographic_position,
-            now.date(),
-            now.offset(),
-            &threshold_config,
-        );
-
-        determine_color_scheme_with_hysteresis(
-            solar_position,
-            &current_scheme,
-            &threshold_config,
-            now,
-            &daylight_state,
-        )
+    /// Split out of the applied path so the schedule can ask the same question about
+    /// a future instant. Both the cycle and the schedule's look-ahead call this
+    /// function, so they cannot disagree about when the next switch is due.
+    pub(crate) fn scheme_at(&self, solar_position: &SolarPosition) -> ColorScheme {
+        color_scheme_for_geometric_altitude(solar_position.geometric_altitude())
     }
 
-    /// The scheme the system is showing now, as far as this applier can tell.
-    pub(crate) fn current_scheme(&self) -> DwallResult<ColorScheme> {
-        self.color_scheme_provider.get_current_scheme()
-    }
-
-    /// Like update_color_scheme, with battery state.
+    /// Applies the colour scheme for the current solar position, with battery state.
     ///
     /// When the user asked for dark on battery, that decision wins over the sun; the
     /// next cycle after reconnecting AC restores the solar choice.
@@ -572,7 +200,6 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         &self,
         config: &Config,
         now: &OffsetDateTime,
-        geographic_position: &Position,
         solar_position: &SolarPosition,
         on_battery: bool,
     ) -> DwallResult<()> {
@@ -610,22 +237,17 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
 
         let color_scheme = if config.dark_on_battery() && on_battery {
             debug!(
-                sun_altitude = solar_position.altitude(),
+                sun_altitude = solar_position.geometric_altitude(),
                 "Running on battery; forcing the dark color scheme"
             );
             ColorScheme::Dark
         } else {
-            let solar_based_color_scheme = self.scheme_at(
-                now,
-                geographic_position,
-                solar_position,
-                current_color_scheme,
-            );
+            let solar_based_color_scheme = self.scheme_at(solar_position);
 
             debug!(
                 color_scheme = ?solar_based_color_scheme,
-                sun_altitude = solar_position.altitude(),
-                "Automatically updating system color scheme based on solar position"
+                sun_altitude = solar_position.geometric_altitude(),
+                "Automatically updating system color scheme at sunrise or sunset"
             );
             solar_based_color_scheme
         };
@@ -848,301 +470,35 @@ mod tests {
     use time::Month;
 
     use super::*;
+    use crate::solar::Position;
 
-    fn make_config(base: f64) -> ThresholdConfig {
-        ThresholdConfig {
-            base_threshold: base,
-            hysteresis_band: 0.5,
-        }
+    fn position(latitude: f64, longitude: f64) -> Position {
+        Position::from_raw_position(latitude, longitude, 0.0)
     }
 
-    // ── ColorScheme basics ──────────────────────────────────────────────────
-
-    // ── Derived-value caches ────────────────────────────────────────────────
-    //
-    // The cache in `utils` is keyed by type, so these check what the cached
-    // derivation is allowed to be reused for. Each test reads its thread-local
-    // counter before and after, because the cache itself is thread-local.
-
-    fn date(year: u16, month: Month, day: u8) -> Date {
-        Date::new(year, month, day)
+    fn scheme_at_time(latitude: f64, longitude: f64, time: OffsetDateTime) -> ColorScheme {
+        let sun = SolarPosition::new(&position(latitude, longitude), &time.assume_utc());
+        color_scheme_for_geometric_altitude(sun.geometric_altitude())
     }
 
-    /// A fixed zone for the detection tests: the machine's own zone would move
-    /// the 24-sample grid and make the expected state depend on where this runs.
-    fn utc() -> Offset {
-        "+00:00".parse().unwrap()
-    }
-
-    #[test]
-    fn the_threshold_is_reused_while_the_position_is_unchanged() {
-        let position = mock_position(35.0);
-        let before = counters::read(&counters::THRESHOLDS);
-
-        let first = cached_threshold(&position);
-        let second = cached_threshold(&position);
-
-        assert_eq!(first.base_threshold, second.base_threshold);
-        assert_eq!(
-            counters::read(&counters::THRESHOLDS) - before,
-            1,
-            "the second lookup has to come from the cache"
-        );
-    }
-
-    /// The regression test for a moved user: the cached threshold stayed valid for
-    /// its whole 24-hour TTL, so the switching threshold kept describing the old
-    /// latitude.
-    #[test]
-    fn the_threshold_cache_is_dropped_when_the_position_changes() {
-        let before = counters::read(&counters::THRESHOLDS);
-
-        let tropics = cached_threshold(&mock_position(5.0));
-        let polar = cached_threshold(&mock_position(70.0));
-
-        assert_ne!(
-            tropics.base_threshold, polar.base_threshold,
-            "the two latitudes need different thresholds"
-        );
-        assert_eq!(
-            polar.base_threshold,
-            ThresholdConfig::from_position(&mock_position(70.0)).base_threshold
-        );
-        assert_eq!(
-            counters::read(&counters::THRESHOLDS) - before,
-            2,
-            "a new position has to be recomputed"
-        );
-    }
-
-    #[test]
-    fn the_daylight_state_is_reused_for_the_same_day_and_position() {
-        let position = mock_position(35.0);
-        let threshold = cached_threshold(&position);
-        let today = date(2026, Month::June, 21);
-        let before = counters::read(&counters::DAYLIGHT_STATES);
-
-        let first = cached_daylight_state(&position, today, utc(), &threshold);
-        let second = cached_daylight_state(&position, today, utc(), &threshold);
-
-        assert_eq!(first, second);
-        assert_eq!(
-            counters::read(&counters::DAYLIGHT_STATES) - before,
-            1,
-            "the same day must not be detected twice"
-        );
-    }
-
-    /// The regression test for the day rolling over: the state detected yesterday
-    /// stayed cached for up to 24 more hours, although the sun's path — and so the
-    /// extreme state — belongs to the date it was computed for.
-    #[test]
-    fn daylight_state_is_recomputed_on_a_new_day() {
-        let position = mock_position(66.0);
-        let threshold = cached_threshold(&position);
-        let before = counters::read(&counters::DAYLIGHT_STATES);
-
-        cached_daylight_state(&position, date(2026, Month::June, 21), utc(), &threshold);
-        cached_daylight_state(&position, date(2026, Month::June, 22), utc(), &threshold);
-
-        assert_eq!(
-            counters::read(&counters::DAYLIGHT_STATES) - before,
-            2,
-            "a new date has to be detected again"
-        );
-
-        // And the cached entry now describes the new date.
-        assert_eq!(
-            get_cache().get::<CachedDaylightState>().unwrap().date,
-            date(2026, Month::June, 22)
-        );
-    }
-
-    #[test]
-    fn the_daylight_state_is_recomputed_when_the_position_changes() {
-        let threshold = ThresholdConfig::default_civil();
-        let today = date(2026, Month::June, 21);
-        let before = counters::read(&counters::DAYLIGHT_STATES);
-
-        cached_daylight_state(&mock_position(35.0), today, utc(), &threshold);
-        cached_daylight_state(&mock_position(78.0), today, utc(), &threshold);
-
-        assert_eq!(
-            counters::read(&counters::DAYLIGHT_STATES) - before,
-            2,
-            "another latitude is another day's sun path"
-        );
-    }
-
-    /// The zone is part of the cache key: the same day at another offset samples a
-    /// different local clock, so the state must not be reused across a zone change.
-    #[test]
-    fn the_daylight_state_is_recomputed_when_the_offset_changes() {
-        let position = mock_position(66.0);
-        let threshold = cached_threshold(&position);
-        let today = date(2026, Month::June, 21);
-        let before = counters::read(&counters::DAYLIGHT_STATES);
-
-        cached_daylight_state(&position, today, utc(), &threshold);
-        cached_daylight_state(&position, today, "+08:00".parse().unwrap(), &threshold);
-
-        assert_eq!(
-            counters::read(&counters::DAYLIGHT_STATES) - before,
-            2,
-            "another offset is another local clock"
-        );
-    }
-
-    // ── Latitude zone boundaries ────────────────────────────────────────────
-
-    /// The three documented boundaries: 23.5 (tropics end), 45 (high latitudes
-    /// start) and 66.5 (polar circles).
-    #[test]
-    fn threshold_at_the_documented_latitude_boundaries() {
-        // Below the tropics the threshold is raised, at the boundary it is the plain
-        // civil twilight value.
-        assert!(
-            ThresholdConfig::from_position(&mock_position(23.4)).base_threshold
-                > CIVIL_TWILIGHT_DEG
-        );
-        assert_eq!(
-            ThresholdConfig::from_position(&mock_position(TROPIC_LAT)).base_threshold,
-            CIVIL_TWILIGHT_DEG
-        );
-
-        // 45 itself is still mid-latitude; just above it the threshold deepens.
-        assert_eq!(
-            ThresholdConfig::from_position(&mock_position(HIGH_LAT_BOUNDARY)).base_threshold,
-            CIVIL_TWILIGHT_DEG
-        );
-        assert!(
-            ThresholdConfig::from_position(&mock_position(45.1)).base_threshold
-                < CIVIL_TWILIGHT_DEG
-        );
-
-        // 66.5 itself uses the high-latitude branch; just above it the polar branch
-        // takes over and the threshold drops below it.
-        let high = ThresholdConfig::from_position(&mock_position(ARCTIC_CIRCLE_LAT)).base_threshold;
-        let polar = ThresholdConfig::from_position(&mock_position(66.6)).base_threshold;
-        assert!(
-            polar < high,
-            "the polar branch is deeper: {polar} vs {high}"
-        );
-        assert!(polar >= THRESHOLD_MIN);
-        assert!(high >= THRESHOLD_MIN);
-    }
-
-    #[test]
-    fn the_threshold_never_leaves_the_documented_range() {
-        for latitude in [
-            -90.0, -70.0, -45.0, -23.5, 0.0, 23.5, 45.0, 66.5, 70.0, 90.0,
-        ] {
-            let threshold = ThresholdConfig::from_position(&mock_position(latitude)).base_threshold;
-
-            assert!(
-                (THRESHOLD_MIN..=THRESHOLD_MAX).contains(&threshold),
-                "latitude {latitude} produced {threshold}"
-            );
-        }
-    }
-
-    /// The southern hemisphere is judged by the same rules; the sign of the latitude
-    /// must not change the threshold.
-    #[test]
-    fn the_threshold_is_symmetric_about_the_equator() {
-        for latitude in [10.0, 35.0, 50.0, 70.0] {
-            assert_eq!(
-                ThresholdConfig::from_position(&mock_position(latitude)).base_threshold,
-                ThresholdConfig::from_position(&mock_position(-latitude)).base_threshold,
-            );
-        }
-    }
-
-    // ── Extreme daylight states at real locations ───────────────────────────
-
-    /// Svalbard in June: the sun does not set, so the state is midnight sun at any
-    /// hour and the scheme is forced to light.
-    #[test]
-    fn midnight_sun_at_svalbard_in_june() {
-        let position = Position::from_raw_position(78.22, 15.65, 0.0);
-        let threshold = ThresholdConfig::from_position(&position);
-        let day = date(2026, Month::June, 21);
-
-        let state = DaylightState::detect(&position, day, &threshold, utc());
-
-        assert_eq!(state, DaylightState::MidnightSun);
-    }
-
-    /// Alert in December: the sun stays far below the threshold all day.
-    #[test]
-    fn polar_night_at_alert_in_december() {
-        let position = Position::from_raw_position(82.5, -62.35, 0.0);
-        let threshold = ThresholdConfig::from_position(&position);
-        let day = date(2026, Month::December, 21);
-
-        let state = DaylightState::detect(&position, day, &threshold, utc());
-
-        assert_eq!(state, DaylightState::PolarNight);
-    }
-
-    /// The polar-night fallback is a waking-hours judgement: dark before 7, light
-    /// between 7 and 18, dark again after.
-    #[test]
-    fn polar_night_falls_back_to_the_local_clock() {
-        let config = make_config(-9.0);
-        let position = Position::from_raw_position(82.5, -62.35, 0.0);
-
-        for (hour, expected) in [
-            (0, ColorScheme::Dark),
-            (6, ColorScheme::Dark),
-            (7, ColorScheme::Light),
-            (12, ColorScheme::Light),
-            (17, ColorScheme::Light),
-            (18, ColorScheme::Dark),
-            (23, ColorScheme::Dark),
-        ] {
-            let time = OffsetDateTime::new(
-                2026,
-                Month::December,
-                21,
-                hour,
-                0,
-                0,
-                "+00:00".parse().unwrap(),
-            )
-            .unwrap();
-            let sun = solar_position(&position, time);
-
-            let actual = determine_color_scheme_with_hysteresis(
-                &sun,
-                &ColorScheme::Dark,
-                &config,
-                &time,
-                &DaylightState::PolarNight,
-            );
-
-            assert_eq!(actual, expected, "hour {hour}");
-        }
-    }
-
-    /// Mid-latitudes keep the plain day/night cycle: the states are not triggered.
-    #[test]
-    fn a_mid_latitude_day_is_normal() {
-        let position = Position::from_raw_position(39.9, 116.4, 0.0);
-        let threshold = ThresholdConfig::from_position(&position);
-
-        for (month, day) in [
-            (Month::March, 21),
-            (Month::June, 21),
-            (Month::September, 21),
-            (Month::December, 21),
-        ] {
-            assert_eq!(
-                DaylightState::detect(&position, date(2026, month, day), &threshold, utc()),
-                DaylightState::Normal,
-                "{month:?} {day}"
-            );
-        }
+    fn local_time(
+        month: Month,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+        offset: &str,
+    ) -> OffsetDateTime {
+        OffsetDateTime::new(
+            2026,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            offset.parse().expect("a valid UTC offset"),
+        )
+        .expect("a valid local time")
     }
 
     // ── ColorScheme basics ──────────────────────────────────────────────────
@@ -1174,441 +530,555 @@ mod tests {
         assert_ne!(ColorScheme::Light, ColorScheme::Dark);
     }
 
-    // ── ThresholdConfig ─────────────────────────────────────────────────────
-
-    fn mock_position(lat: f64) -> Position {
-        Position::from_raw_position(lat, 0.0, 0.)
-    }
+    // ── The sunrise/sunset threshold ────────────────────────────────────────
 
     #[test]
-    fn threshold_tropical_is_shallower_than_civil() {
-        let t_tropical = ThresholdConfig::from_position(&mock_position(10.0)).base_threshold;
-        let t_midlat = ThresholdConfig::from_position(&mock_position(35.0)).base_threshold;
+    fn the_threshold_is_the_noaa_standard_geometric_centre_altitude() {
+        // 50′ = 34′ mean refraction at the horizon + 16′ mean solar semidiameter.
+        // At or above it the sun's upper limb is visible; below it the upper limb is
+        // down. The boundary belongs to the light side.
+        assert_eq!(SUNRISE_SUNSET_ALTITUDE_DEG, -0.833);
+        assert_eq!(
+            color_scheme_for_geometric_altitude(SUNRISE_SUNSET_ALTITUDE_DEG),
+            ColorScheme::Light
+        );
+        assert_eq!(
+            color_scheme_for_geometric_altitude(SUNRISE_SUNSET_ALTITUDE_DEG - 0.001),
+            ColorScheme::Dark
+        );
+        assert_eq!(
+            color_scheme_for_geometric_altitude(SUNRISE_SUNSET_ALTITUDE_DEG + 0.001),
+            ColorScheme::Light
+        );
+        assert_eq!(
+            color_scheme_for_geometric_altitude(35.0),
+            ColorScheme::Light
+        );
+        assert_eq!(
+            color_scheme_for_geometric_altitude(-35.0),
+            ColorScheme::Dark
+        );
+    }
+
+    /// −0.833° is a *geometric* centre altitude. SolarPosition::altitude() is
+    /// apparent and already includes this model's refraction, so comparing it with
+    /// the same threshold would switch before the actual sunrise.
+    #[test]
+    fn the_decision_compares_true_altitude_not_the_apparent_altitude() {
+        // Beijing, 36 seconds before its standard sunrise on 2026-03-20.
+        let time = local_time(Month::March, 20, 6, 18, 0, "+08:00");
+        let sun = SolarPosition::new(&position(39.9042, 116.4074), &time.assume_utc());
+
         assert!(
-            t_tropical > t_midlat,
-            "Tropical threshold {t_tropical} should be higher than mid-latitude {t_midlat}"
+            sun.geometric_altitude() < SUNRISE_SUNSET_ALTITUDE_DEG,
+            "the true sun is still below the standard sunrise altitude: {}",
+            sun.geometric_altitude()
         );
-    }
-
-    #[test]
-    fn threshold_high_latitude_is_deeper_than_civil() {
-        let t_high = ThresholdConfig::from_position(&mock_position(60.0)).base_threshold;
-        let t_mid = ThresholdConfig::from_position(&mock_position(35.0)).base_threshold;
         assert!(
-            t_high < t_mid,
-            "High-latitude threshold {t_high} should be lower than mid-latitude {t_mid}"
-        );
-    }
-
-    #[test]
-    fn threshold_clamped_within_bounds() {
-        let t = ThresholdConfig::from_position(&mock_position(90.0)).base_threshold;
-        assert!((THRESHOLD_MIN..=THRESHOLD_MAX).contains(&t));
-    }
-
-    #[test]
-    fn default_civil_threshold() {
-        let config = ThresholdConfig::default_civil();
-        assert_eq!(config.base_threshold, CIVIL_TWILIGHT_DEG);
-        assert_eq!(config.hysteresis_band, HYSTERESIS_BAND);
-    }
-
-    #[test]
-    fn switch_points_symmetric_around_base() {
-        let config = make_config(-6.0);
-        assert_eq!(config.light_switch_point(), -5.5);
-        assert_eq!(config.dark_switch_point(), -6.5);
-    }
-
-    // ── DaylightState ───────────────────────────────────────────────────────
-
-    #[test]
-    fn white_night_variant_holds_altitudes() {
-        let state = DaylightState::WhiteNight {
-            min_altitude: -7.0,
-            max_altitude: -5.0,
-        };
-        match state {
-            DaylightState::WhiteNight {
-                min_altitude,
-                max_altitude,
-            } => {
-                assert_eq!(min_altitude, -7.0);
-                assert_eq!(max_altitude, -5.0);
-            }
-            _ => panic!("Expected WhiteNight variant"),
-        }
-    }
-
-    #[test]
-    fn daylight_state_copy_semantics() {
-        let state = DaylightState::Normal;
-        let copied = state;
-        assert_eq!(state, copied);
-    }
-
-    // ── Decision engine: Schmitt trigger ────────────────────────────────────
-
-    #[test]
-    fn schmitt_dark_to_light_requires_crossing_upper_point() {
-        let config = make_config(-6.0);
-        assert_altitude_scheme(-5.6, ColorScheme::Dark, &config, ColorScheme::Dark);
-        assert_altitude_scheme(-5.4, ColorScheme::Dark, &config, ColorScheme::Light);
-    }
-
-    #[test]
-    fn schmitt_light_to_dark_requires_crossing_lower_point() {
-        let config = make_config(-6.0);
-        assert_altitude_scheme(-6.4, ColorScheme::Light, &config, ColorScheme::Light);
-        assert_altitude_scheme(-6.6, ColorScheme::Light, &config, ColorScheme::Dark);
-    }
-
-    #[test]
-    fn hysteresis_band_prevents_oscillation_in_dead_zone() {
-        let config = make_config(-6.0);
-        for &alt in &[-6.4, -6.0, -5.6] {
-            assert_altitude_scheme(alt, ColorScheme::Light, &config, ColorScheme::Light);
-            assert_altitude_scheme(alt, ColorScheme::Dark, &config, ColorScheme::Dark);
-        }
-    }
-
-    // ── Decision engine: extreme states ─────────────────────────────────────
-
-    #[test]
-    fn midnight_sun_always_returns_light() {
-        let config = make_config(-6.0);
-        let state = DaylightState::MidnightSun;
-        for current in [ColorScheme::Light, ColorScheme::Dark] {
-            let result = call_with_state(-5.0, &current, &config, 14, &state);
-            assert_eq!(result, ColorScheme::Light);
-        }
-    }
-
-    #[test]
-    fn polar_night_follows_waking_hours() {
-        let config = make_config(-6.0);
-        let state = DaylightState::PolarNight;
-        assert_eq!(
-            call_with_state(-30.0, &ColorScheme::Dark, &config, 10, &state),
-            ColorScheme::Light
+            sun.altitude() > SUNRISE_SUNSET_ALTITUDE_DEG,
+            "the apparent altitude is already above it: comparing that would switch early"
         );
         assert_eq!(
-            call_with_state(-30.0, &ColorScheme::Light, &config, 23, &state),
+            color_scheme_for_geometric_altitude(sun.geometric_altitude()),
             ColorScheme::Dark
         );
     }
 
+    /// The decision depends on the instant's solar geometry only: the same UTC
+    /// instant written in another timezone offset is the same point in time.
     #[test]
-    fn white_night_uses_midpoint_with_wide_band() {
-        let config = make_config(-6.0);
-        let state = DaylightState::WhiteNight {
-            min_altitude: -7.0,
-            max_altitude: -5.0,
-        };
+    fn the_same_instant_in_two_timezones_gets_the_same_scheme() {
+        let beijing = local_time(Month::March, 20, 6, 18, 0, "+08:00");
+        let utc = local_time(Month::March, 19, 22, 18, 0, "+00:00");
+        assert_eq!(
+            beijing.assume_utc().timestamp(),
+            utc.assume_utc().timestamp()
+        );
+
+        let from_beijing = SolarPosition::new(&position(39.9042, 116.4074), &beijing.assume_utc());
+        let from_utc = SolarPosition::new(&position(39.9042, 116.4074), &utc.assume_utc());
 
         assert_eq!(
-            call_with_state(-3.9, &ColorScheme::Dark, &config, 12, &state),
-            ColorScheme::Light
+            from_beijing.geometric_altitude(),
+            from_utc.geometric_altitude()
         );
         assert_eq!(
-            call_with_state(-8.1, &ColorScheme::Light, &config, 12, &state),
-            ColorScheme::Dark
-        );
-        assert_eq!(
-            call_with_state(-6.0, &ColorScheme::Light, &config, 12, &state),
-            ColorScheme::Light
-        );
-        assert_eq!(
-            call_with_state(-6.0, &ColorScheme::Dark, &config, 12, &state),
-            ColorScheme::Dark
+            color_scheme_for_geometric_altitude(from_beijing.geometric_altitude()),
+            color_scheme_for_geometric_altitude(from_utc.geometric_altitude()),
         );
     }
 
-    // ── Decision helpers ────────────────────────────────────────────────────
+    // ── Regions: crossing the standard sunrise/sunset line ──────────────────
 
-    fn assert_altitude_scheme(
-        altitude: f64,
-        current: ColorScheme,
-        config: &ThresholdConfig,
-        expected: ColorScheme,
-    ) {
-        let result = call_with_state(altitude, &current, config, 12, &DaylightState::Normal);
-        assert_eq!(
-            result, expected,
-            "altitude={altitude}, current={current:?} → expected {expected:?}, got {result:?}"
-        );
-    }
-
-    fn call_with_state(
-        altitude: f64,
-        current: &ColorScheme,
-        config: &ThresholdConfig,
-        hour: u8,
-        state: &DaylightState,
-    ) -> ColorScheme {
-        mock_determine(altitude, current, config, hour, state)
-    }
-
-    /// Same logic as `determine_color_scheme_with_hysteresis`, but taking a raw
-    /// altitude so the decision can be tested without constructing a
-    /// `SolarPosition`.
-    fn mock_determine(
-        altitude: f64,
-        current_scheme: &ColorScheme,
-        config: &ThresholdConfig,
-        hour: u8,
-        daylight_state: &DaylightState,
-    ) -> ColorScheme {
-        match daylight_state {
-            DaylightState::MidnightSun => return ColorScheme::Light,
-            DaylightState::PolarNight => {
-                return if (WAKING_HOUR_START..WAKING_HOUR_END).contains(&hour) {
-                    ColorScheme::Light
-                } else {
-                    ColorScheme::Dark
-                };
-            }
-            DaylightState::WhiteNight {
-                min_altitude,
-                max_altitude,
-            } => {
-                let midpoint = (min_altitude + max_altitude) / 2.0;
-                let half_band = WHITE_NIGHT_AMPLITUDE_MARGIN / 2.0;
-                return if altitude >= midpoint + half_band {
-                    ColorScheme::Light
-                } else if altitude < midpoint - half_band {
-                    ColorScheme::Dark
-                } else {
-                    *current_scheme
-                };
-            }
-            DaylightState::Normal => {}
-        }
-
-        let switch_point = match current_scheme {
-            ColorScheme::Dark => config.light_switch_point(),
-            ColorScheme::Light => config.dark_switch_point(),
-        };
-
-        if altitude > switch_point {
-            ColorScheme::Light
-        } else {
-            ColorScheme::Dark
-        }
-    }
-
-    // ── Geographic integration tests ────────────────────────────────────────
-
-    fn threshold(lat: f64, lon: f64) -> ThresholdConfig {
-        ThresholdConfig::from_position(&Position::from_raw_position(lat, lon, 0.))
-    }
-
-    fn solar_position(position: &Position, local: OffsetDateTime) -> SolarPosition {
-        let utc = local.utc().unwrap();
-        SolarPosition::new(position, &utc)
-    }
-
-    fn test_location(
-        lat: f64,
-        lon: f64,
-        year: u16,
+    struct Region {
+        name: &'static str,
+        latitude: f64,
+        longitude: f64,
+        offset: &'static str,
         month: Month,
         day: u8,
-        offset: &str,
-        cases: &[((u8, u8, u8), ColorScheme)],
-    ) {
-        let config = threshold(lat, lon);
-        for &((hour, minute, second), expected) in cases {
-            let time = OffsetDateTime::new(
-                year,
-                month,
-                day,
-                hour,
-                minute,
-                second,
-                offset.parse().unwrap(),
-            )
-            .unwrap();
-            let position = Position::from_raw_position(lat, lon, 0.);
-            let sun = solar_position(&position, time);
-            let daylight_state =
-                DaylightState::detect(&position, time.date(), &config, time.offset());
-            let actual = determine_color_scheme_with_hysteresis(
-                &sun,
-                &ColorScheme::Dark,
-                &config,
-                &time,
-                &daylight_state,
+        sunrise: (u8, u8, u8),
+        sunset: (u8, u8, u8),
+    }
+
+    fn region_time(region: &Region, (hour, minute, second): (u8, u8, u8)) -> OffsetDateTime {
+        local_time(
+            region.month,
+            region.day,
+            hour,
+            minute,
+            second,
+            region.offset,
+        )
+    }
+
+    /// One row per band and hemisphere: equator, tropics, northern and southern
+    /// mid-latitudes, the arctic circle, the high arctic and Antarctica.
+    ///
+    /// The golden sunrise/sunset times are the instants when the geometric centre
+    /// reaches −0.833° for these coordinates on 2026-03-20 (local date), refined
+    /// by bisection to the nearest second. The 0.03° tolerance allows for that
+    /// rounding and for arithmetic differences in the solar model.
+    #[test]
+    fn regions_switch_at_the_standard_sunrise_and_sunset() {
+        let regions = [
+            Region {
+                name: "Quito (equator)",
+                latitude: -0.1807,
+                longitude: -78.4678,
+                offset: "-05:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (6, 18, 2),
+                sunset: (18, 24, 33),
+            },
+            Region {
+                name: "Singapore (tropics)",
+                latitude: 1.3521,
+                longitude: 103.8198,
+                offset: "+08:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (7, 9, 3),
+                sunset: (19, 15, 33),
+            },
+            Region {
+                name: "Beijing (northern mid-latitude)",
+                latitude: 39.9042,
+                longitude: 116.4074,
+                offset: "+08:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (6, 18, 36),
+                sunset: (18, 26, 0),
+            },
+            Region {
+                name: "London (northern mid-latitude)",
+                latitude: 51.5074,
+                longitude: -0.1278,
+                offset: "+00:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (6, 3, 26),
+                sunset: (18, 13, 36),
+            },
+            Region {
+                name: "Reykjavik (high north)",
+                latitude: 64.1466,
+                longitude: -21.9426,
+                offset: "+00:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (7, 28, 38),
+                sunset: (19, 43, 32),
+            },
+            Region {
+                name: "Tromso (arctic)",
+                latitude: 69.6492,
+                longitude: 18.9553,
+                offset: "+01:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (5, 43, 56),
+                sunset: (18, 1, 38),
+            },
+            Region {
+                name: "Longyearbyen (Svalbard)",
+                latitude: 78.2232,
+                longitude: 15.6469,
+                offset: "+01:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (5, 51, 43),
+                sunset: (18, 22, 4),
+            },
+            Region {
+                name: "Alert (high arctic)",
+                latitude: 82.5018,
+                longitude: -62.3481,
+                offset: "-04:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (5, 53, 39),
+                sunset: (18, 46, 29),
+            },
+            Region {
+                name: "New York (northern mid-latitude, DST)",
+                latitude: 40.7128,
+                longitude: -74.006,
+                offset: "-04:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (6, 59, 20),
+                sunset: (19, 8, 16),
+            },
+            Region {
+                name: "Tokyo (northern mid-latitude)",
+                latitude: 35.6762,
+                longitude: 139.6503,
+                offset: "+09:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (5, 45, 49),
+                sunset: (17, 52, 46),
+            },
+            Region {
+                name: "Cape Town (southern mid-latitude)",
+                latitude: -33.9249,
+                longitude: 18.4241,
+                offset: "+02:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (6, 49, 26),
+                sunset: (18, 57, 38),
+            },
+            Region {
+                name: "Sydney (southern mid-latitude)",
+                latitude: -33.8688,
+                longitude: 151.2093,
+                offset: "+11:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (6, 58, 2),
+                sunset: (19, 7, 0),
+            },
+            Region {
+                name: "Auckland (southern mid-latitude)",
+                latitude: -36.8485,
+                longitude: 174.7633,
+                offset: "+13:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (7, 23, 29),
+                sunset: (19, 33, 3),
+            },
+            Region {
+                name: "Ushuaia (southern high latitude)",
+                latitude: -54.8019,
+                longitude: -68.303,
+                offset: "-03:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (7, 34, 34),
+                sunset: (19, 45, 36),
+            },
+            Region {
+                name: "McMurdo (Antarctic)",
+                latitude: -77.8419,
+                longitude: 166.6863,
+                offset: "+13:00",
+                month: Month::March,
+                day: 20,
+                sunrise: (7, 39, 2),
+                sunset: (20, 18, 52),
+            },
+        ];
+
+        for region in &regions {
+            let at = |time: OffsetDateTime| scheme_at_time(region.latitude, region.longitude, time);
+            let sunrise = region_time(region, region.sunrise);
+            let sunset = region_time(region, region.sunset);
+
+            assert_eq!(
+                at(sunrise.sub_seconds(120).unwrap()),
+                ColorScheme::Dark,
+                "{}: still dark two minutes before sunrise",
+                region.name
             );
             assert_eq!(
-                actual, expected,
-                "Location ({lat}, {lon}) at {time}: expected {expected:?}, got {actual:?}"
+                at(sunrise.add_seconds(120).unwrap()),
+                ColorScheme::Light,
+                "{}: light two minutes after sunrise",
+                region.name
+            );
+            assert_eq!(
+                at(sunset.sub_seconds(120).unwrap()),
+                ColorScheme::Light,
+                "{}: still light two minutes before sunset",
+                region.name
+            );
+            assert_eq!(
+                at(sunset.add_seconds(120).unwrap()),
+                ColorScheme::Dark,
+                "{}: dark two minutes after sunset",
+                region.name
+            );
+            assert_eq!(
+                at(region_time(region, (12, 0, 0))),
+                ColorScheme::Light,
+                "{}: midday is light",
+                region.name
+            );
+            assert_eq!(
+                at(region_time(region, (0, 0, 0))),
+                ColorScheme::Dark,
+                "{}: local midnight is dark",
+                region.name
+            );
+
+            let at_sunrise = SolarPosition::new(
+                &position(region.latitude, region.longitude),
+                &sunrise.assume_utc(),
+            );
+            assert!(
+                (at_sunrise.geometric_altitude() - SUNRISE_SUNSET_ALTITUDE_DEG).abs() < 0.03,
+                "{}: golden sunrise should sit on the threshold, got {}",
+                region.name,
+                at_sunrise.geometric_altitude()
+            );
+
+            let at_sunset = SolarPosition::new(
+                &position(region.latitude, region.longitude),
+                &sunset.assume_utc(),
+            );
+            assert!(
+                (at_sunset.geometric_altitude() - SUNRISE_SUNSET_ALTITUDE_DEG).abs() < 0.03,
+                "{}: golden sunset should sit on the threshold, got {}",
+                region.name,
+                at_sunset.geometric_altitude()
             );
         }
     }
 
+    /// The crossing moves with the season, and the southern hemisphere is opposite
+    /// to the north: the rule follows the sun rather than a calendar.
     #[test]
-    fn test_huocheng_midday_night() {
-        test_location(
-            44.3037058,
-            80.9801647,
-            2026,
-            Month::May,
-            15,
-            "+08:00",
-            &[
-                ((6, 30, 0), ColorScheme::Dark),
-                ((7, 15, 0), ColorScheme::Light),
-                ((12, 0, 0), ColorScheme::Light),
-                ((21, 0, 0), ColorScheme::Light),
-                ((22, 40, 0), ColorScheme::Dark),
-                ((3, 0, 0), ColorScheme::Dark),
-            ],
-        );
-    }
-
-    #[test]
-    fn test_greenland_midday_night() {
-        test_location(
-            61.,
-            -45.,
-            2026,
-            Month::January,
-            1,
-            "-01:00",
-            &[
-                ((10, 00, 0), ColorScheme::Dark),
-                ((10, 45, 0), ColorScheme::Light),
-                ((12, 0, 0), ColorScheme::Light),
-                ((15, 0, 0), ColorScheme::Light),
-                ((18, 10, 0), ColorScheme::Dark),
-                ((23, 0, 0), ColorScheme::Dark),
-            ],
-        );
-    }
-
-    #[test]
-    fn test_iceland_midday_night() {
-        test_location(
-            66.3617958,
-            -22.4390253,
-            2026,
-            Month::March,
-            1,
-            "+00:00",
-            &[
-                ((7, 30, 0), ColorScheme::Dark),
-                ((9, 00, 0), ColorScheme::Light),
-                ((12, 0, 0), ColorScheme::Light),
-                ((18, 30, 0), ColorScheme::Light),
-                ((18, 50, 0), ColorScheme::Light),
-                ((23, 0, 0), ColorScheme::Dark),
-            ],
-        );
-    }
-
-    #[test]
-    fn test_paris_midday_night() {
-        test_location(
-            48.8728329,
-            2.3281715,
-            2026,
-            Month::May,
-            1,
-            "+02:00",
-            &[
-                ((5, 40, 0), ColorScheme::Dark),
-                ((6, 35, 0), ColorScheme::Light),
-                ((12, 0, 0), ColorScheme::Light),
-                ((21, 00, 0), ColorScheme::Light),
-                ((21, 30, 0), ColorScheme::Light),
-                ((23, 0, 0), ColorScheme::Dark),
-            ],
-        );
-    }
-
-    #[test]
-    fn test_kenya_midday_night() {
-        test_location(
-            0.3488742,
-            40.1127608,
-            2026,
-            Month::December,
-            1,
-            "+03:00",
-            &[
-                ((5, 20, 0), ColorScheme::Dark),
-                ((6, 3, 0), ColorScheme::Light),
-                ((12, 0, 0), ColorScheme::Light),
-                ((18, 10, 0), ColorScheme::Light),
-                ((19, 00, 0), ColorScheme::Dark),
-                ((23, 0, 0), ColorScheme::Dark),
-            ],
-        );
-    }
-
-    // ── White-night half band ───────────────────────────────────────────────
-
-    /// The white-night branch is a three-way decision: at or above the midpoint plus
-    /// half the amplitude margin it is Light, strictly below the midpoint minus that
-    /// half band it is Dark, and inside the band the current scheme is kept. The band
-    /// is built around a real SolarPosition's altitude so the boundaries are exact.
-    #[test]
-    fn white_night_band_endpoints_decide_light_dark_or_keep() {
-        let position = mock_position(0.0);
-        let time = OffsetDateTime::new(2026, Month::March, 20, 12, 0, 0, "+00:00".parse().unwrap())
-            .unwrap();
-        let sun = solar_position(&position, time);
-        let altitude = sun.altitude();
-        let config = ThresholdConfig::default_civil();
-
-        // altitude == midpoint + half band: the Light comparison is inclusive.
-        let light_edge = DaylightState::WhiteNight {
-            min_altitude: altitude - 4.0,
-            max_altitude: altitude,
-        };
-        assert_eq!(
-            determine_color_scheme_with_hysteresis(
-                &sun,
-                &ColorScheme::Dark,
-                &config,
-                &time,
-                &light_edge,
+    fn sunrise_and_sunset_move_with_the_seasons() {
+        // Beijing: June sunrise 04:45:59 / sunset 19:46:22; December 07:32:09 / 16:52:28.
+        for (month, day, before_sunrise, after_sunrise, before_sunset, after_sunset) in [
+            (
+                Month::June,
+                21,
+                (4, 30, 0),
+                (4, 50, 0),
+                (19, 40, 0),
+                (19, 50, 0),
             ),
-            ColorScheme::Light
-        );
-
-        // altitude == midpoint - half band: the Dark comparison is strict, so the
-        // current scheme survives at the edge.
-        let dark_edge = DaylightState::WhiteNight {
-            min_altitude: altitude + 1.0,
-            max_altitude: altitude + 3.0,
-        };
-        assert_eq!(
-            determine_color_scheme_with_hysteresis(
-                &sun,
-                &ColorScheme::Light,
-                &config,
-                &time,
-                &dark_edge,
+            (
+                Month::December,
+                21,
+                (7, 20, 0),
+                (7, 40, 0),
+                (16, 45, 0),
+                (17, 0, 0),
             ),
-            ColorScheme::Light
-        );
+        ] {
+            for (time, expected) in [
+                (before_sunrise, ColorScheme::Dark),
+                (after_sunrise, ColorScheme::Light),
+                (before_sunset, ColorScheme::Light),
+                (after_sunset, ColorScheme::Dark),
+            ] {
+                let (hour, minute, second) = time;
+                assert_eq!(
+                    scheme_at_time(
+                        39.9042,
+                        116.4074,
+                        local_time(month, day, hour, minute, second, "+08:00"),
+                    ),
+                    expected,
+                    "Beijing {month:?} {day} at {time:?}"
+                );
+            }
+        }
 
-        // Just past the lower edge: Dark, even from a Light scheme.
-        let below = DaylightState::WhiteNight {
-            min_altitude: altitude + 2.0,
-            max_altitude: altitude + 4.0,
-        };
+        // Sydney: June sunrise 06:59:59 / sunset 16:53:53 (+10:00); December
+        // sunrise 05:40:40 / sunset 20:05:26 (+11:00).
+        for (month, day, offset, before_sunrise, after_sunrise, before_sunset, after_sunset) in [
+            (
+                Month::June,
+                21,
+                "+10:00",
+                (6, 50, 0),
+                (7, 10, 0),
+                (16, 45, 0),
+                (17, 0, 0),
+            ),
+            (
+                Month::December,
+                21,
+                "+11:00",
+                (5, 30, 0),
+                (5, 50, 0),
+                (20, 0, 0),
+                (20, 15, 0),
+            ),
+        ] {
+            for (time, expected) in [
+                (before_sunrise, ColorScheme::Dark),
+                (after_sunrise, ColorScheme::Light),
+                (before_sunset, ColorScheme::Light),
+                (after_sunset, ColorScheme::Dark),
+            ] {
+                let (hour, minute, second) = time;
+                assert_eq!(
+                    scheme_at_time(
+                        -33.8688,
+                        151.2093,
+                        local_time(month, day, hour, minute, second, offset),
+                    ),
+                    expected,
+                    "Sydney {month:?} {day} at {time:?}"
+                );
+            }
+        }
+    }
+
+    // ── Polar day and night ─────────────────────────────────────────────────
+
+    #[test]
+    fn polar_day_and_night_stay_light_or_dark_all_day_without_a_clock_rule() {
+        let cases = [
+            (
+                "Longyearbyen in June",
+                78.2232,
+                15.6469,
+                "+02:00",
+                Month::June,
+                21,
+                ColorScheme::Light,
+            ),
+            (
+                "Longyearbyen in December",
+                78.2232,
+                15.6469,
+                "+01:00",
+                Month::December,
+                21,
+                ColorScheme::Dark,
+            ),
+            (
+                "Tromso in June",
+                69.6492,
+                18.9553,
+                "+02:00",
+                Month::June,
+                21,
+                ColorScheme::Light,
+            ),
+            (
+                "Tromso in December",
+                69.6492,
+                18.9553,
+                "+01:00",
+                Month::December,
+                21,
+                ColorScheme::Dark,
+            ),
+            (
+                "Alert in June",
+                82.5018,
+                -62.3481,
+                "-04:00",
+                Month::June,
+                21,
+                ColorScheme::Light,
+            ),
+            (
+                "Alert in December",
+                82.5018,
+                -62.3481,
+                "-04:00",
+                Month::December,
+                21,
+                ColorScheme::Dark,
+            ),
+            (
+                "McMurdo in December",
+                -77.8419,
+                166.6863,
+                "+13:00",
+                Month::December,
+                21,
+                ColorScheme::Light,
+            ),
+            (
+                "McMurdo in June",
+                -77.8419,
+                166.6863,
+                "+12:00",
+                Month::June,
+                21,
+                ColorScheme::Dark,
+            ),
+        ];
+
+        for (name, latitude, longitude, offset, month, day, expected) in cases {
+            for hour in 0..24 {
+                let time = local_time(month, day, hour, 0, 0, offset);
+                let scheme = scheme_at_time(latitude, longitude, time);
+
+                assert_eq!(scheme, expected, "{name}: hour {hour} local");
+            }
+        }
+
+        // The old polar-night branch made midday light regardless of the sun for
+        // 07:00–17:59. A sunrise/sunset rule has no such clock: Alert's December
+        // noon is still polar night, and therefore dark.
         assert_eq!(
-            determine_color_scheme_with_hysteresis(
-                &sun,
-                &ColorScheme::Light,
-                &config,
-                &time,
-                &below,
+            scheme_at_time(
+                82.5018,
+                -62.3481,
+                local_time(Month::December, 21, 12, 0, 0, "-04:00")
             ),
             ColorScheme::Dark
+        );
+    }
+
+    /// Reykjavik's summer solstice is close enough to the polar circle that the
+    /// sun does dip below the standard threshold for a short night: the old
+    /// midnight-sun branch made this whole day light.
+    #[test]
+    fn a_high_latitude_summer_solstice_can_still_have_a_short_night() {
+        let latitude = 64.1466;
+        let longitude = -21.9426;
+
+        assert_eq!(
+            scheme_at_time(
+                latitude,
+                longitude,
+                local_time(Month::June, 21, 0, 0, 0, "+00:00")
+            ),
+            ColorScheme::Light,
+            "midnight is still light just after the late sunset"
+        );
+        assert_eq!(
+            scheme_at_time(
+                latitude,
+                longitude,
+                local_time(Month::June, 21, 0, 10, 0, "+00:00")
+            ),
+            ColorScheme::Dark,
+            "the sun does dip below the threshold for a short night"
+        );
+        assert_eq!(
+            scheme_at_time(
+                latitude,
+                longitude,
+                local_time(Month::June, 21, 3, 0, 0, "+00:00")
+            ),
+            ColorScheme::Light,
+            "and it is light again after the early sunrise"
         );
     }
 }
@@ -1622,6 +1092,7 @@ mod pause_tests {
     use time::Month;
 
     use super::*;
+    use crate::solar::Position;
 
     /// A provider the test can change behind the applier's back, which is what a
     /// manual switch looks like from the daemon's side.
@@ -1717,7 +1188,7 @@ mod pause_tests {
 
         let sun = SolarPosition::new(&position(), &now.assume_utc());
         applier
-            .update_color_scheme_with_power(&config(), now, &position(), &sun, on_battery)
+            .update_color_scheme_with_power(&config(), now, &sun, on_battery)
             .unwrap();
     }
 
@@ -2090,11 +1561,10 @@ mod pause_tests {
         let dir = scratch("solar_unreadable");
         let applier = ColorSchemeApplier::new(UnreadableScheme, &dir);
         let now = night();
-        let position = position();
-        let solar_position = SolarPosition::new(&position, &now.assume_utc());
+        let solar_position = SolarPosition::new(&position(), &now.assume_utc());
 
         applier
-            .update_color_scheme_with_power(&config(), &now, &position, &solar_position, false)
+            .update_color_scheme_with_power(&config(), &now, &solar_position, false)
             .expect("a scheme read failure must not fail the wallpaper cycle");
 
         let _ = fs::remove_dir_all(&dir);

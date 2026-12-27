@@ -175,16 +175,14 @@ fn images_at(targets: &[Rc<ThemeData>], solar_position: &SolarPosition) -> Optio
 pub(crate) fn output_at<C: ColorSchemeProvider>(
     position: &Position,
     at: &OffsetDateTime,
-    current_scheme: Option<ColorScheme>,
+    scheme_enabled: bool,
     targets: &[Rc<ThemeData>],
     color_scheme_applier: &ColorSchemeApplier<C>,
 ) -> Option<(Vec<u8>, Option<ColorScheme>)> {
     let solar_position = SolarPosition::new(position, &at.assume_utc());
     let images = images_at(targets, &solar_position)?;
 
-    let scheme = current_scheme.map(|current_scheme| {
-        color_scheme_applier.scheme_at(at, position, &solar_position, current_scheme)
-    });
+    let scheme = scheme_enabled.then(|| color_scheme_applier.scheme_at(&solar_position));
 
     Some((images, scheme))
 }
@@ -199,12 +197,12 @@ pub(crate) fn next_event_within<C: ColorSchemeProvider>(
     now_local: &OffsetDateTime,
     horizon: Duration,
     position: &Position,
-    current_scheme: Option<ColorScheme>,
+    scheme_enabled: bool,
     targets: &[Rc<ThemeData>],
     color_scheme_applier: &ColorSchemeApplier<C>,
 ) -> Option<Duration> {
     next_change(now_local, horizon, |at| {
-        output_at(position, at, current_scheme, targets, color_scheme_applier)
+        output_at(position, at, scheme_enabled, targets, color_scheme_applier)
     })
 }
 

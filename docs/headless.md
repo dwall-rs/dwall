@@ -50,7 +50,7 @@ Some of those keys are worth knowing the reasoning behind:
 - **`interval`** (default 15) is how long the daemon waits before it recomputes
   everything anyway. The wallpaper itself no longer follows it: after every cycle the
   daemon works out when the sun will next change what it would apply — the frame
-  boundary of each configured theme plus the light/dark threshold — and sleeps exactly
+  boundary of each configured theme plus the sunrise/sunset threshold — and sleeps exactly
   until then, so the switch happens at the instant it should rather than up to an
   interval late. A large `interval` therefore costs nothing in accuracy (with
   `interval = 600` the frame used to change up to ten minutes late). It is still a
@@ -81,6 +81,14 @@ Some of those keys are worth knowing the reasoning behind:
   image on every monitor (and the lock screen) until power returns; if the file is
   missing it logs a warning and falls back to the solar wallpapers rather than showing
   nothing. Both are ignored when the machine reports no battery, as a desktop does.
+- **The light/dark switch** follows the standard sunrise/sunset definition: Light
+  starts when the sun's geometric centre rises to −0.833° (the upper limb at the
+  horizon: 16′ mean solar semidiameter plus 34′ mean refraction) and Dark starts
+  when it falls below it. The comparison uses geometric altitude, not the
+  refraction-corrected altitude the wallpaper match uses, so refraction is counted
+  once. It is a sea-level, average-atmosphere convention; the real visible sunrise
+  depends on weather and on the horizon. There is no dead zone: the switch happens
+  at the crossing, so the scheduler and the applied scheme agree.
 
 ### Pausing the theme switch
 

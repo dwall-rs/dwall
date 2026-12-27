@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
 
-use crate::color_scheme::{CachedDaylightState, CachedThreshold, DaylightState, ThresholdConfig};
 use crate::solar::Position;
 
 // ── Wide string helpers ─────────────────────────────────────────────────────
@@ -120,10 +119,6 @@ define_cache! {
     //  enum variant     struct field      type
     //  UpperCamelCase  /  snake_case   => Type
     Position / position => Position,
-    ThresholdConfig / threshold_config => ThresholdConfig,
-    DaylightState / daylight_state => DaylightState,
-    CachedThreshold / cached_threshold => CachedThreshold,
-    CachedDaylightState / cached_daylight_state => CachedDaylightState,
 }
 
 pub(crate) trait Cacheable: Clone + 'static {
@@ -197,6 +192,7 @@ impl Inner {
     }
 
     /// Returns the cached value, lazily evicting it if its TTL has elapsed.
+    #[cfg(test)]
     fn get<T: Cacheable>(&mut self) -> Option<T> {
         self.get_within::<T>(None)
     }
@@ -311,6 +307,7 @@ impl Cache {
     }
 
     /// Retrieve a value (returns None if missing or expired, with lazy deletion)
+    #[cfg(test)]
     pub(crate) fn get<T: Cacheable>(&self) -> Option<T> {
         CACHE.with(|cache| cache.borrow_mut().get::<T>())
     }
@@ -408,64 +405,37 @@ mod tests {
 
     // ── Typed value cache ───────────────────────────────────────────────────
 
+    fn a_position() -> Position {
+        Position::from_raw_position(1.0, 2.0, 3.0)
+    }
+
     #[test]
     fn an_empty_cache_has_no_value() {
-        // A type nothing has written on this thread.
-        assert!(get_cache().get::<CachedThreshold>().is_none());
+        assert!(get_cache().get::<Position>().is_none());
     }
 
     #[test]
     fn an_entry_expires_after_its_ttl() {
         let cache = get_cache();
-        let config = ThresholdConfig::default_civil();
 
-        cache.set(config, Duration::from_millis(20));
-        assert!(cache.get::<ThresholdConfig>().is_some(), "still fresh");
+        cache.set(a_position(), Duration::from_millis(20));
+        assert!(cache.get::<Position>().is_some(), "still fresh");
 
         std::thread::sleep(Duration::from_millis(40));
-        assert!(cache.get::<ThresholdConfig>().is_none(), "expired");
-    }
-
-    /// Each type has its own slot: the cache is keyed by `TypeId`, and a value of
-    /// one type must never come back as another.
-    #[test]
-    fn a_value_is_not_returned_for_another_type() {
-        let cache = get_cache();
-        cache.set(
-            Position::from_raw_position(1.0, 2.0, 3.0),
-            Duration::from_secs(60),
-        );
-
-        assert!(cache.get::<Position>().is_some());
-        assert!(
-            cache.get::<DaylightState>().is_none(),
-            "another type shares no slot with Position"
-        );
+        assert!(cache.get::<Position>().is_none(), "expired");
     }
 
     #[test]
     fn writing_the_same_type_twice_keeps_the_last_value() {
         let cache = get_cache();
 
+        cache.set(a_position(), Duration::from_secs(60));
         cache.set(
-            ThresholdConfig {
-                base_threshold: -6.0,
-                hysteresis_band: 0.5,
-            },
-            Duration::from_secs(60),
-        );
-        cache.set(
-            ThresholdConfig {
-                base_threshold: -10.0,
-                hysteresis_band: 0.5,
-            },
+            Position::from_raw_position(4.0, 5.0, 6.0),
             Duration::from_secs(60),
         );
 
-        assert_eq!(
-            cache.get::<ThresholdConfig>().unwrap().base_threshold,
-            -10.0
-        );
+        assert_eq!(cache.get::<Position>().unwrap().latitude(), 4.0);
     }
 
     /// A TTL so large that the expiry instant would overflow has to fall back to a
@@ -474,10 +444,10 @@ mod tests {
     fn cache_huge_ttl_does_not_panic() {
         let cache = get_cache();
 
-        cache.set(ThresholdConfig::default_civil(), Duration::MAX);
+        cache.set(a_position(), Duration::MAX);
 
         assert!(
-            cache.get::<ThresholdConfig>().is_some(),
+            cache.get::<Position>().is_some(),
             "the value is stored under the fallback expiry"
         );
     }

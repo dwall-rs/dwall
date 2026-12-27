@@ -212,7 +212,7 @@ export const dict: RawDictionary = {
       lockScreenDesc: "若不希望鎖定畫面與桌面同步更換，請關閉此項。",
       colorScheme: "自動切換系統明暗色",
       colorSchemeDesc:
-        "依太陽位置而非固定時刻切換：日出後為淺色、日落後為深色（民用曙暮光 -6°），切換點帶死區避免反覆跳動。",
+        "按太陽位置而非固定時刻切換：日出後為淺色、日落後為深色。以標準日出日落定義為準——太陽上緣與地平線相切（中心高度 −0.833°）。",
       colorSchemePause: "暫停自動切換",
       colorSchemePauseDesc:
         "接下來一小時內 Dwall 不再改動系統的淺色/深色主題。你直接在 Windows 裡切換主題也會觸發暫停：Dwall 會注意到，並讓出這一小時。",
