@@ -68,9 +68,11 @@ export const dict: RawDictionary = {
     randomSubtitle: "每天从候选池抽取一套主题，并应用到所有显示器。",
     editPool: "编辑候选池",
     today: "今日主题",
+    daily: "每日",
     pool: "每日候选池",
     poolPreview: "候选池预览",
     noThemeYet: "尚未抽取主题",
+    randomInactive: "每日随机尚未启用；保存候选池后生效。",
     noThemeDesc: "把主题加入候选池，引擎才有可选项。",
   },
 

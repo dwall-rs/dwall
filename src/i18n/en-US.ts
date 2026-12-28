@@ -37,9 +37,12 @@ export const dict = {
       "One theme is drawn from your pool each day and applied to every display.",
     editPool: "Edit pool",
     today: "Today's theme",
+    daily: "Daily",
     pool: "Daily pool",
     poolPreview: "Pool preview",
     noThemeYet: "No theme drawn yet",
+    randomInactive:
+      "Daily random is not active yet. Save the pool to enable it.",
     noThemeDesc:
       "Add themes to the daily pool to give the engine something to pick.",
   },

@@ -29,7 +29,7 @@ import { RandomCommitRow } from "./RandomCommitRow";
 import { CalendarDays, Images, Plus } from "@lucide/solid";
 
 /** Shown while the daemon has not drawn a theme yet — and while the first draw is in flight. */
-function NoThemeCard() {
+function NoThemeCard(props: { inactive?: boolean }) {
   return (
     <div class="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-[18px] border border-dashed border-border-2 bg-card/50 text-center">
       <CalendarDays class="size-8 text-muted-foreground/50" />
@@ -37,7 +37,9 @@ function NoThemeCard() {
         {t("workspace.noThemeYet")}
       </div>
       <p class="max-w-[42ch] px-4 text-body-sm leading-relaxed text-muted-foreground">
-        {t("workspace.noThemeDesc")}
+        {props.inactive
+          ? t("workspace.randomInactive")
+          : t("workspace.noThemeDesc")}
       </p>
       <Button size="sm" onClick={() => setView("themes")}>
         <Images class="size-3.5" />
@@ -202,9 +204,15 @@ export function RandomStage() {
     refresh(selection);
     reset();
   };
+  const inactive = () => !randomStore.applied;
 
   return (
     <div class="grid items-start gap-5 min-[1400px]:grid-cols-[minmax(0,1fr)_360px]">
+      <Show when={inactive()}>
+        <div class="min-[1024px]:col-span-2 rounded-[12px] border border-warning/30 bg-warning-dim px-3.5 py-2.5 text-body-sm leading-relaxed text-warning">
+          {t("workspace.randomInactive")}
+        </div>
+      </Show>
       <div class="flex min-w-0 flex-col gap-4">
         <Errored
           fallback={(error, reset) => (
@@ -214,8 +222,11 @@ export function RandomStage() {
             />
           )}
         >
-          <Loading fallback={<NoThemeCard />}>
-            <Show when={theme()} fallback={<NoThemeCard />}>
+          <Loading fallback={<NoThemeCard inactive={inactive()} />}>
+            <Show
+              when={theme()}
+              fallback={<NoThemeCard inactive={inactive()} />}
+            >
               {(today) => (
                 <PreviewPlate
                   themeId={today().id}
@@ -284,7 +295,7 @@ export function RandomStage() {
               {t("workspace.pool")}
             </h2>
             <span class="rounded-full bg-accent px-2 py-0.5 font-mono text-caption text-accent-foreground">
-              {t("stage.stats.periodValue")}
+              {t("workspace.daily")}
             </span>
           </div>
 
@@ -312,7 +323,9 @@ export function RandomStage() {
             <span
               class={clsx(
                 "ml-2 size-1.5 shrink-0 rounded-full",
-                todayName() ? "bg-success" : "bg-muted-foreground",
+                todayName() && randomStore.applied
+                  ? "bg-success"
+                  : "bg-muted-foreground",
               )}
             />
           </div>

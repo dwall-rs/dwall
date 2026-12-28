@@ -69,9 +69,12 @@ export const dict: RawDictionary = {
       "매일 풀에서 테마 하나를 뽑아 모든 디스플레이에 적용합니다.",
     editPool: "풀 편집",
     today: "오늘의 테마",
+    daily: "매일",
     pool: "일일 풀",
     poolPreview: "풀 미리보기",
     noThemeYet: "아직 뽑힌 테마가 없습니다",
+    randomInactive:
+      "일일 랜덤이 아직 활성화되지 않았습니다. 풀을 저장하면 활성화됩니다.",
     noThemeDesc: "일일 풀에 테마를 추가하면 엔진이 고를 수 있습니다.",
   },
 

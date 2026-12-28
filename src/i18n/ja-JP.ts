@@ -70,9 +70,12 @@ export const dict: RawDictionary = {
       "毎日プールから1つのテーマを選び、すべてのディスプレイに適用します。",
     editPool: "プールを編集",
     today: "今日のテーマ",
+    daily: "毎日",
     pool: "毎日のプール",
     poolPreview: "プールのプレビュー",
     noThemeYet: "まだテーマが選ばれていません",
+    randomInactive:
+      "毎日ランダムはまだ有効ではありません。プールを保存すると有効になります。",
     noThemeDesc: "毎日のプールにテーマを追加すると、エンジンが選べます。",
   },
 
