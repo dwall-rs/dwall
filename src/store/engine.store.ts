@@ -26,6 +26,13 @@ const notifyFailure = (action: string, error: unknown) => {
 interface EngineState {
   running: boolean;
   /**
+   * Whether the status has been read successfully at least once.
+   *
+   * `running` starts as false so the first paint can render; before this flag is set,
+   * false means "not checked yet", not "the daemon is stopped".
+   */
+  checked: boolean;
+  /**
    * The daemon's last error line, or null when it has none.
    *
    * The daemon keeps running after a failed cycle, so "running" alone no longer
@@ -36,6 +43,7 @@ interface EngineState {
 
 const [engineStore, setEngineStore] = createStore<EngineState>({
   running: false,
+  checked: false,
   lastError: null,
 });
 
@@ -99,6 +107,7 @@ const refresh = async () => {
   refreshFailed = false;
   setEngineStore((state) => {
     state.running = running;
+    state.checked = true;
   });
 
   // A stopped daemon used to drop its last error, which is exactly when the reason
@@ -132,6 +141,7 @@ const stopNow = async () => {
     stoppedErrorRead = true;
     setEngineStore((state) => {
       state.running = false;
+      state.checked = true;
       state.lastError = null;
     });
   } catch (e) {
@@ -169,6 +179,7 @@ const start = async () => {
     await startEngine();
     setEngineStore((state) => {
       state.running = true;
+      state.checked = true;
     });
   } catch (e) {
     notifyFailure("start engine", e);

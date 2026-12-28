@@ -211,6 +211,8 @@ export function RandomStage() {
   // has the mode in config.toml, so the mode alone is not enough to claim it is live.
   const inactiveReason = (): "inactive" | "stopped" | null => {
     if (!randomStore.applied) return "inactive";
+    // Before the first successful status read, false does not mean stopped.
+    if (!engineStore.checked) return null;
     return engineStore.running ? null : "stopped";
   };
 
