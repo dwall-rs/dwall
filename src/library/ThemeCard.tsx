@@ -8,8 +8,10 @@ import { modeStore } from "@/store/mode.store";
 import {
   fixedStore,
   isApplied,
+  liveThemeForMon,
   scopeKey,
   setMonitorTheme,
+  themeForMon,
 } from "@/store/fixed.store";
 import { randomStore, toggle } from "@/store/random.store";
 import { ThemeThumbnail } from "@/scene/ThemeThumbnail";
@@ -28,9 +30,12 @@ export function ThemeCard(props: Props) {
 
   const selected = () =>
     fixed()
-      ? fixedStore.monitorThemes[scopeKey()] === props.id
+      ? themeForMon(scopeKey()) === props.id
       : randomStore.selected.includes(props.id);
-  const applied = () => fixed() && isApplied(scopeKey()) && selected();
+  const applied = () =>
+    fixed() &&
+    isApplied(scopeKey()) &&
+    liveThemeForMon(scopeKey()) === props.id;
 
   const status = () => {
     if (needsDownload()) return t("themes.notInstalled");

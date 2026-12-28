@@ -10,12 +10,14 @@ import { reloadCatalog } from "@/store/bootstrap";
 import { catalogStore } from "@/store/catalog.store";
 import { monitorList, themeById } from "@/store/catalog.selectors";
 import {
+  applyScope,
   fixedStore,
   isApplied,
   isConfiguredTheme,
+  liveThemeForMon,
   selectMon,
+  stopScope,
   themeForMon,
-  toggleApply,
   toggleUnified,
 } from "@/store/fixed.store";
 import { modeStore } from "@/store/mode.store";
@@ -35,7 +37,13 @@ export function DisplaysView() {
     monitorList().filter((monitor) => monitor.id !== "all"),
   );
   const fixedMode = () => modeStore.mode === "fixed";
-  const unifiedTheme = createMemo(() => themeById(themeForMon("all")));
+  const unifiedDraftTheme = createMemo(() => themeById(themeForMon("all")));
+  const unifiedLiveId = () => liveThemeForMon("all");
+  const unifiedTheme = createMemo(() => {
+    const id = unifiedLiveId();
+    return id ? themeById(id) : undefined;
+  });
+  const appliedAll = () => isApplied("all");
 
   const choose = (id: string) => {
     if (fixedStore.allUnified) toggleUnified();
@@ -98,7 +106,7 @@ export function DisplaysView() {
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2">
               <h2 class="text-body font-semibold">{t("displays.unified")}</h2>
-              <Show when={isApplied("all")}>
+              <Show when={appliedAll()}>
                 <span class="rounded-full bg-success-dim px-2 py-0.5 font-mono text-caption text-success">
                   {t("displays.applied")}
                 </span>
@@ -119,7 +127,7 @@ export function DisplaysView() {
         <div class="flex flex-wrap items-center gap-3 border-t border-border bg-muted/30 px-4 py-3">
           <div class="h-9 w-16 shrink-0 overflow-hidden rounded-md border border-border">
             <ThemeThumbnail
-              themeId={themeForMon("all") ?? ""}
+              themeId={unifiedLiveId() ?? ""}
               fallback={
                 <div class="grid h-full w-full place-items-center bg-card">
                   <Monitor class="size-4 text-muted-foreground" />
@@ -128,9 +136,11 @@ export function DisplaysView() {
             />
           </div>
           <div class="min-w-0 flex-1">
-            <div class="text-body-sm font-medium">{unifiedTheme().name}</div>
+            <div class="text-body-sm font-medium">
+              {unifiedTheme()?.name ?? t("displays.noTheme")}
+            </div>
             <div class="mt-0.5 font-mono text-caption text-muted-foreground">
-              {isApplied("all")
+              {appliedAll()
                 ? t("displays.applied")
                 : isConfiguredTheme("all")
                   ? t("workspace.readyOn", { name: t("workspace.allDisplays") })
@@ -151,22 +161,24 @@ export function DisplaysView() {
           </Button>
           <Button
             size="sm"
-            variant={isApplied("all") ? "destructive" : "primary"}
+            variant={appliedAll() ? "destructive" : "primary"}
             disabled={
               !fixedMode() ||
               !fixedStore.allUnified ||
               fixedStore.applying ||
-              (!isApplied("all") && !!unifiedTheme()?.needsDownload)
+              (!appliedAll() && !!unifiedDraftTheme()?.needsDownload)
             }
-            onClick={() => void toggleApply("all")}
+            onClick={() =>
+              void (appliedAll() ? stopScope("all") : applyScope("all"))
+            }
           >
             <Show
-              when={isApplied("all")}
+              when={appliedAll()}
               fallback={<ArrowRight class="size-3.5" />}
             >
               <Square class="size-3 fill-current" />
             </Show>
-            {isApplied("all") ? t("displays.stopAll") : t("displays.applyAll")}
+            {appliedAll() ? t("displays.stopAll") : t("displays.applyAll")}
           </Button>
         </div>
       </section>
@@ -210,7 +222,12 @@ export function DisplaysView() {
             {(monitor) => {
               const displayThemeId = () =>
                 themeForMon(fixedStore.allUnified ? "all" : monitor.id);
-              const theme = createMemo(() => themeById(displayThemeId()));
+              const draftTheme = createMemo(() => themeById(displayThemeId()));
+              const liveThemeId = createMemo(() => liveThemeForMon(monitor.id));
+              const liveTheme = createMemo(() => {
+                const id = liveThemeId();
+                return id ? themeById(id) : undefined;
+              });
               const applied = createMemo(() => isApplied(monitor.id));
               const configured = createMemo(() =>
                 isConfiguredTheme(monitor.id),
@@ -224,7 +241,7 @@ export function DisplaysView() {
                     )}
                   >
                     <ThemeThumbnail
-                      themeId={displayThemeId() ?? ""}
+                      themeId={liveThemeId() ?? ""}
                       fallback={
                         <div class="grid h-full w-full place-items-center bg-card">
                           <Monitor class="size-6 text-muted-foreground" />
@@ -244,21 +261,21 @@ export function DisplaysView() {
                         {t("displays.currentTheme")}
                       </div>
                       <div class="mt-0.5 truncate text-body font-medium">
-                        {theme().name}
+                        {liveTheme()?.name ?? t("displays.noTheme")}
                       </div>
                       <div
                         class={clsx(
                           "mt-1 font-mono text-caption",
-                          applied() ? "text-success" : "text-muted-foreground",
+                          applied()
+                            ? "text-success"
+                            : "text-muted-foreground",
                         )}
                       >
-                        {fixedStore.allUnified
-                          ? t("displays.sharedTheme")
-                          : applied()
-                            ? t("displays.applied")
-                            : configured()
-                              ? t("workspace.readyOn", { name: monitor.name })
-                              : t("displays.notApplied")}
+                        {applied()
+                          ? t("displays.applied")
+                          : configured()
+                            ? t("workspace.readyOn", { name: monitor.name })
+                            : t("displays.notApplied")}
                       </div>
                     </div>
 
@@ -282,9 +299,13 @@ export function DisplaysView() {
                         disabled={
                           !fixedMode() ||
                           fixedStore.applying ||
-                          (!applied() && !!theme()?.needsDownload)
+                          (!applied() && !!draftTheme()?.needsDownload)
                         }
-                        onCheckedChange={() => void toggleApply(monitor.id)}
+                        onCheckedChange={(checked) =>
+                          void (checked
+                            ? applyScope(monitor.id)
+                            : stopScope(monitor.id))
+                        }
                       />
                     </Show>
                   </div>

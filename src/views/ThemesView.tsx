@@ -14,12 +14,15 @@ import {
   themeList,
 } from "@/store/catalog.selectors";
 import {
+  applyScope,
+  discardFixed,
   fixedStore,
   isApplied,
   isDraftDirty,
+  liveThemeForMon,
   scopeKey,
+  stopScope,
   themeForMon,
-  toggleApply,
 } from "@/store/fixed.store";
 import { modeStore } from "@/store/mode.store";
 import {
@@ -78,12 +81,23 @@ export function ThemesView() {
   const selectedTheme = () =>
     themeList().find((theme) => theme.id === selectedThemeId());
   const applied = () => isApplied(scopeKey());
+  const liveThemeId = () => liveThemeForMon(scopeKey());
+  const selectedIsLive = createMemo(
+    () =>
+      applied() &&
+      selectedThemeId() === liveThemeId() &&
+      fixedStore.allUnified === fixedStore.configUnified,
+  );
   const draftDirty = createMemo(() => isDraftDirty(scopeKey()));
   const showFixedBar = createMemo(() => fixed() && draftDirty());
   const randomDirty = createMemo(() => isDirty(randomStore));
 
   const applyDraft = async () => {
-    await toggleApply(scopeKey());
+    await applyScope(scopeKey());
+  };
+
+  const stopLive = async () => {
+    await stopScope(scopeKey());
   };
 
   const filters = createMemo<{ value: Filter; label: string; count: number }[]>(
@@ -301,6 +315,9 @@ export function ThemesView() {
             </span>
           </span>
           <div class="ml-auto flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => discardFixed()}>
+              {t("commit.discard")}
+            </Button>
             <Button
               variant="ghost"
               size="sm"
@@ -310,18 +327,23 @@ export function ThemesView() {
             </Button>
             <Button
               size="sm"
-              variant={applied() ? "destructive" : "primary"}
+              variant={selectedIsLive() ? "destructive" : "primary"}
               disabled={
                 fixedStore.applying ||
-                (!applied() &&
+                (!selectedIsLive() &&
                   (!selectedTheme() || selectedTheme()?.needsDownload))
               }
-              onClick={() => void applyDraft()}
+              onClick={() =>
+                void (selectedIsLive() ? stopLive() : applyDraft())
+              }
             >
-              <Show when={applied()} fallback={<Check class="size-3.5" />}>
+              <Show
+                when={selectedIsLive()}
+                fallback={<Check class="size-3.5" />}
+              >
                 <Square class="size-3 fill-current" />
               </Show>
-              {applied()
+              {selectedIsLive()
                 ? fixedStore.allUnified
                   ? t("displays.stopAll")
                   : t("displays.stopHere")
