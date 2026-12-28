@@ -267,10 +267,15 @@ const discardFixed = () => {
   const baselineUnified = hasLive ? fixedStore.configUnified : true;
 
   setFixedStore((state) => {
+    const sameShape = state.allUnified === baselineUnified;
     state.allUnified = baselineUnified;
-    state.curMon = baselineUnified
-      ? "all"
-      : (catalogStore.monitors[0]?.device_path ?? "all");
+    // Discard changes the draft, not which monitor is being edited. Only reset the
+    // scope when the baseline's shape forces a different one.
+    if (!sameShape) {
+      state.curMon = baselineUnified
+        ? "all"
+        : (catalogStore.monitors[0]?.device_path ?? "all");
+    }
     state.selIndex = null;
     state.monitorThemes = baselineUnified
       ? baseline.all !== undefined

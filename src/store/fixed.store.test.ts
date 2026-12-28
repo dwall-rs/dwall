@@ -334,4 +334,60 @@ describe("fixed store: live state versus the draft", () => {
     expect(store.liveThemeForMon("all")).toBeUndefined();
     expect(store.isDraftDirty("all")).toBe(false);
   });
+
+  test("discarding a per-monitor draft keeps the monitor being edited", async () => {
+    const catalog = await import("./catalog.store");
+    const originalMonitors = [...catalog.catalogStore.monitors];
+    catalog.catalogStore.monitors.push({
+      device_path: "MON2",
+      friendly_name: "Second display",
+      position_index: 1,
+    } as (typeof catalog.catalogStore.monitors)[number]);
+    try {
+      const individual = {
+        wallpaper_mode: {
+          mode: "fixed",
+          monitor_specific_wallpapers: { MON: "Sunrise", MON2: "Sunrise" },
+        },
+      } as unknown as Config;
+      mocks.settingsStore.config = individual;
+      mocks.settingsStore.saved = individual;
+      mocks.resolveMonitorThemes.mockResolvedValue({
+        unified: false,
+        themes: [
+          { monitorId: "all", themeId: "Sunrise" },
+          { monitorId: "MON", themeId: "Sunrise" },
+          { monitorId: "MON2", themeId: "Sunrise" },
+        ],
+        configured: ["MON", "MON2"],
+        mode: individual.wallpaper_mode,
+      });
+      const store = await freshFixedStore();
+      await store.syncFromConfig(individual);
+      flush();
+
+      store.selectMon("MON2");
+      store.setMonitorTheme("MON2", "Draft");
+      flush();
+      expect(store.fixedStore.curMon).toBe("MON2");
+
+      store.discardFixed();
+      flush();
+
+      expect(
+        store.fixedStore.curMon,
+        "discarding must not move the edited scope",
+      ).toBe("MON2");
+      expect(store.fixedStore.monitorThemes).toEqual({
+        MON: "Sunrise",
+        MON2: "Sunrise",
+      });
+    } finally {
+      catalog.catalogStore.monitors.splice(
+        0,
+        catalog.catalogStore.monitors.length,
+        ...originalMonitors,
+      );
+    }
+  });
 });
