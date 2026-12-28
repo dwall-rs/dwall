@@ -18,8 +18,8 @@ import {
   discardFixed,
   fixedStore,
   isDraftDirty,
+  liveThemeForMon,
   scopeKey,
-  themeForMon,
 } from "@/store/fixed.store";
 import { modeStore } from "@/store/mode.store";
 import {
@@ -73,7 +73,8 @@ export function ThemesView() {
       ? t("workspace.allDisplays")
       : (monitorById(fixedStore.curMon)?.name ?? t("workspace.allDisplays"));
 
-  const selectedThemeId = () => themeForMon(scopeKey());
+  const selectedThemeId = () =>
+    fixedStore.monitorThemes[scopeKey()] ?? liveThemeForMon(scopeKey());
   const selectedTheme = () =>
     themeList().find((theme) => theme.id === selectedThemeId());
   const draftDirty = createMemo(() => isDraftDirty(scopeKey()));
