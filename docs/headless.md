@@ -50,9 +50,10 @@ Some of those keys are worth knowing the reasoning behind:
 - **`interval`** (default 15) is how long the daemon waits before it recomputes
   everything anyway. The wallpaper itself no longer follows it: after every cycle the
   daemon works out when the sun will next change what it would apply — the frame
-  boundary of each configured theme plus the sunrise/sunset threshold — and sleeps exactly
-  until then, so the switch happens at the instant it should rather than up to an
-  interval late. A large `interval` therefore costs nothing in accuracy (with
+  boundary of each configured theme plus the sunrise/sunset threshold — and sleeps until
+  then. The search scans ahead in 30-second steps, so a change that reverses inside one
+  step is missed; every other switch happens at the instant it should rather than up to
+  an interval late. A large `interval` therefore costs nothing in accuracy (with
   `interval = 600` the frame used to change up to ten minutes late). It is still a
   wakeup: the wait is capped at the interval, so a small one wakes the daemon that
   often (`interval = 1` means one cycle per second). What a large one buys is the worst
