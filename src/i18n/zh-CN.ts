@@ -199,7 +199,7 @@ export const dict: RawDictionary = {
       interval: "检查间隔",
       secondsUnit: "秒",
       intervalDesc:
-        "引擎每隔 N 秒重算一次太阳高度角，命中对应时段的壁纸。固定模式无固定切换时间，全靠此轮询驱动。",
+        "Dwall 会在太阳到达下一帧或明暗切换阈值的准确时刻切换。此项是重新检查的最长间隔，用于应对睡眠唤醒、时钟变化或主题改动。范围 1–3600 秒，默认 15 秒。",
       autoCoords: "自动获取坐标",
       autoCoordsDesc:
         "经纬度用于计算太阳高度角以匹配壁纸。关闭后可手动填写坐标。",

@@ -202,7 +202,7 @@ export const dict = {
       interval: "Check interval",
       secondsUnit: "s",
       intervalDesc:
-        "The engine recomputes the sun altitude every N seconds and picks the wallpaper for that time.",
+        "Dwall switches at the exact moment the sun reaches the next frame or light/dark threshold. This is the longest wait before re-checking — for sleep, clock changes or edited themes. 1–3600 s, default 15.",
       autoCoords: "Automatically retrieve coordinates",
       autoCoordsDesc:
         "Coordinates are used to compute the sun altitude. Turn off to enter them manually.",

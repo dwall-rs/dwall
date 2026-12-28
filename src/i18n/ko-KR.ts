@@ -203,7 +203,7 @@ export const dict: RawDictionary = {
       interval: "확인 간격",
       secondsUnit: "초",
       intervalDesc:
-        "엔진은 N초마다 태양 고도를 다시 계산하여 해당 시간의 배경을 고릅니다.",
+        "Dwall은 태양이 다음 프레임이나 명암 임계값에 도달하는 정확한 순간에 전환합니다. 이 값은 절전 복귀, 시계 변경, 테마 편집 후 다시 확인하기까지의 최대 대기 시간입니다. 1–3600초, 기본 15초.",
       autoCoords: "좌표 자동 가져오기",
       autoCoordsDesc:
         "위도/경도는 태양 고도 계산에 사용됩니다. 끄면 직접 입력할 수 있습니다.",
