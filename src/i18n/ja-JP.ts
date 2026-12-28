@@ -95,6 +95,8 @@ export const dict: RawDictionary = {
     poolSubtitle: "毎日の抽選対象にするテーマにチェックを入れます。",
     poolCount: "{{ selected }} 個選択 · {{ excluded }} 個除外",
     noResults: "「{{ query }}」に一致するテーマはありません。",
+    noFilterResults: "このフィルターに一致するテーマはありません。",
+    showAll: "すべてのテーマを表示",
     emptyTitle: "テーマがまだありません",
     emptyDesc: "テーマディレクトリにテーマを追加して、再読み込みしてください。",
     preview: "プレビュー",

@@ -94,6 +94,8 @@ export const dict: RawDictionary = {
     poolSubtitle: "매일 추첨에서 고를 수 있는 테마를 선택하세요.",
     poolCount: "{{ selected }}개 선택 · {{ excluded }}개 제외",
     noResults: "“{{ query }}”와 일치하는 테마가 없습니다.",
+    noFilterResults: "이 필터와 일치하는 테마가 없습니다.",
+    showAll: "모든 테마 보기",
     emptyTitle: "아직 테마가 없습니다",
     emptyDesc: "테마 디렉터리에 테마를 넣고 다시 불러오세요.",
     preview: "미리보기",

@@ -280,7 +280,9 @@ export function ThemesView() {
         <div class="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-center">
           <Search class="size-8 text-muted-foreground/40" />
           <p class="text-body text-muted-foreground">
-            {t("themes.noResults", { query: query().trim() })}
+            {query().trim()
+              ? t("themes.noResults", { query: query().trim() })
+              : t("themes.noFilterResults")}
           </p>
           <Button
             variant="ghost"
@@ -290,7 +292,7 @@ export function ThemesView() {
               setFilter("all");
             }}
           >
-            {t("common.done")}
+            {t("themes.showAll")}
           </Button>
         </div>
       </Show>

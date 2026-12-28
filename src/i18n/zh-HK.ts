@@ -92,6 +92,8 @@ export const dict: RawDictionary = {
     poolSubtitle: "勾選每日抽取可能選中的主題。",
     poolCount: "已選 {{ selected }} · 已排除 {{ excluded }}",
     noResults: "沒有符合「{{ query }}」的主題。",
+    noFilterResults: "目前篩選下沒有主題。",
+    showAll: "顯示全部主題",
     emptyTitle: "還沒有主題",
     emptyDesc: "把主題放進主題目錄，然後重新載入。",
     preview: "預覽",

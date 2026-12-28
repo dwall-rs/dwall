@@ -63,6 +63,8 @@ export const dict = {
     poolSubtitle: "Check the themes the daily draw may choose from.",
     poolCount: "{{ selected }} selected · {{ excluded }} excluded",
     noResults: "No themes match “{{ query }}”.",
+    noFilterResults: "No themes match this filter.",
+    showAll: "Show all themes",
     emptyTitle: "No themes yet",
     emptyDesc: "Put themes in the themes directory, then reload.",
     preview: "Preview",
