@@ -24,9 +24,10 @@ export const dict: RawDictionary = {
       stoppedShort: "エンジン停止中",
       confirmTitle: "エンジンを停止しますか？",
       confirmBody:
-        "壁紙はそのままですが、再起動するまで新しい太陽位置の照合を停止します。",
+        "壁紙はそのままですが、Dwall は新しい太陽位置の照合を停止します。保存されたテーマの選択はクリアされます。再開するにはテーマを選んで適用してください。",
       confirmAction: "エンジンを停止",
       openLocationSettings: "位置情報の設定を開く",
+      liveMode: "適用中 · {{ mode }}",
       altitude: "高度",
       azimuth: "方位",
     },

@@ -24,9 +24,10 @@ export const dict: RawDictionary = {
       stoppedShort: "引擎已停止",
       confirmTitle: "停止引擎？",
       confirmBody:
-        "桌布會保持現狀，但 Dwall 將停止匹配新的太陽位置，直到你再次啟動。",
+        "桌布會保持現狀，但 Dwall 將停止匹配新的太陽位置。已套用的主題選擇會被清除；重新選擇並套用主題後才能繼續自動切換。",
       confirmAction: "停止引擎",
       openLocationSettings: "開啟定位設定",
+      liveMode: "生效 · {{ mode }}",
       altitude: "高度",
       azimuth: "方位",
     },

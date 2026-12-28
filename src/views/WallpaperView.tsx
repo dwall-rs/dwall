@@ -35,7 +35,7 @@ export function WallpaperView() {
       <Show when={fixed()}>
         <div class="mb-5 flex flex-wrap items-center gap-2">
           <span class="mr-1 text-label font-medium text-muted-foreground">
-            {t("workspace.editing")}
+            {t("workspace.scope")}
           </span>
 
           <button

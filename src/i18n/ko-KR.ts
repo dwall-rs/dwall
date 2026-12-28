@@ -24,9 +24,10 @@ export const dict: RawDictionary = {
       stoppedShort: "엔진 중지됨",
       confirmTitle: "엔진을 중지할까요?",
       confirmBody:
-        "배경은 그대로 유지되지만 다시 시작할 때까지 새로운 태양 위치 매칭을 멈춥니다.",
+        "배경은 그대로 유지되지만 Dwall이 새로운 태양 위치 매칭을 멈춥니다. 저장된 테마 선택은 지워지며, 다시 선택해 적용해야 자동 전환이 재개됩니다.",
       confirmAction: "엔진 중지",
       openLocationSettings: "위치 설정 열기",
+      liveMode: "적용 중 · {{ mode }}",
       altitude: "고도",
       azimuth: "방위",
     },

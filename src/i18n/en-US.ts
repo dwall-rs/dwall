@@ -104,9 +104,10 @@ export const dict = {
       stop: "Stop engine",
       confirmTitle: "Stop the engine?",
       confirmBody:
-        "Wallpapers stay as they are, but Dwall stops matching new sun positions until you start it again.",
+        "Wallpapers stay as they are, but Dwall stops matching new sun positions. The saved theme selection is cleared; choose and apply a theme to resume.",
       confirmAction: "Stop engine",
       openLocationSettings: "Open location settings",
+      liveMode: "Live · {{ mode }}",
       altitude: "alt",
       azimuth: "az",
     },

@@ -14,12 +14,14 @@ import { t } from "@/i18n";
 import { engineStore, start as startDaemon, stop } from "@/store/engine.store";
 import { modeStore } from "@/store/mode.store";
 import { settingsStore } from "@/store/settings.store";
+import { setView } from "@/store/ui.store";
 import { useSolarPosition } from "@/hooks/useSolarPosition";
 import { resourceValue } from "@/lib/resource";
 import { clsx, formatAngle } from "@/utils";
 import { openPrivacyLocationSettings } from "@/ipc";
 import { toast } from "@neut/ui/components/toast";
 import {
+  Images,
   LoaderCircle,
   MapPin,
   Power,
@@ -48,6 +50,22 @@ export function EnginePanel() {
         : modeStore.mode;
   });
 
+  // Starting the daemon only means something when a theme is configured. A stop
+  // clears wallpaper_mode, and a fresh install starts empty: starting then showed a
+  // green "running" panel while no wallpaper could ever update. Without a theme the
+  // sidebar action becomes a route to choosing one instead.
+  const hasThemeToApply = createMemo(() => {
+    const wallpaperMode = settingsStore.saved?.wallpaper_mode;
+    if (!wallpaperMode) return false;
+    if (wallpaperMode.mode === "random") {
+      return wallpaperMode.pool === null || wallpaperMode.pool.length > 0;
+    }
+    const mapping = wallpaperMode.monitor_specific_wallpapers;
+    return typeof mapping === "string"
+      ? mapping.length > 0
+      : Object.keys(mapping).length > 0;
+  });
+
   const start = async () => {
     if (busy() || engineStore.running) return;
     setBusy(true);
@@ -56,6 +74,18 @@ export function EnginePanel() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const primaryAction = () => {
+    if (engineStore.running) {
+      setConfirmOpen(true);
+      return;
+    }
+    if (!hasThemeToApply()) {
+      setView("themes");
+      return;
+    }
+    void start();
   };
 
   const stopEngine = async () => {
@@ -95,9 +125,15 @@ export function EnginePanel() {
               ? t("app.engine.runningShort")
               : t("app.engine.stoppedShort")}
           </span>
-          <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-caption text-muted-foreground">
-            {t(mode() === "random" ? "app.mode.random" : "app.mode.fixed")}
-          </span>
+          <Show when={engineStore.running}>
+            <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-caption text-muted-foreground">
+              {t("app.engine.liveMode", {
+                mode: t(
+                  mode() === "random" ? "app.mode.random" : "app.mode.fixed",
+                ),
+              })}
+            </span>
+          </Show>
         </div>
 
         <Show when={engineStore.running}>
@@ -161,9 +197,7 @@ export function EnginePanel() {
           size="sm"
           variant={engineStore.running ? "outline" : "primary"}
           disabled={busy()}
-          onClick={() =>
-            engineStore.running ? setConfirmOpen(true) : void start()
-          }
+          onClick={primaryAction}
           class="mt-3 w-full justify-center"
         >
           <Show
@@ -171,14 +205,20 @@ export function EnginePanel() {
             fallback={
               engineStore.running ? (
                 <Square class="size-3 fill-current" />
-              ) : (
+              ) : hasThemeToApply() ? (
                 <Power class="size-3.5" />
+              ) : (
+                <Images class="size-3.5" />
               )
             }
           >
             <LoaderCircle class="size-3.5 animate-spin" />
           </Show>
-          {engineStore.running ? t("app.engine.stop") : t("app.engine.start")}
+          {engineStore.running
+            ? t("app.engine.stop")
+            : hasThemeToApply()
+              ? t("app.engine.start")
+              : t("workspace.changeTheme")}
         </Button>
       </div>
 
