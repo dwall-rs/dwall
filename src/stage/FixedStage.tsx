@@ -149,7 +149,7 @@ export function FixedStage() {
   };
 
   return (
-    <div class="grid items-start gap-5 min-[1400px]:grid-cols-[minmax(0,1fr)_360px]">
+    <div class="grid items-start gap-5 min-[1024px]:grid-cols-[minmax(0,1fr)_320px] min-[1360px]:grid-cols-[minmax(0,1fr)_360px]">
       <div class="flex min-w-0 flex-col gap-4">
         <Errored
           fallback={(error, reset) => (

@@ -151,6 +151,31 @@ describe("engine store: status refresh", () => {
 
     expect(mocks.toastError).toHaveBeenCalled();
     expect(store.engineStore.running).toBe(false);
+    expect(
+      store.engineStore.checked,
+      "a failed query is unknown, not a confirmed stop",
+    ).toBe(false);
+  });
+
+  test("an unchecked engine is not reported as stopped, and a later failure keeps the last state", async () => {
+    mocks.getEngineStatus.mockRejectedValueOnce(new Error("ipc down"));
+
+    const store = await freshStore();
+    expect(store.engineStore.checked).toBe(false);
+
+    await store.refresh();
+    expect(store.engineStore.checked).toBe(false);
+    expect(store.engineStore.running).toBe(false);
+
+    mocks.getEngineStatus.mockResolvedValueOnce(true);
+    await store.refresh();
+    expect(store.engineStore.checked).toBe(true);
+    expect(store.engineStore.running).toBe(true);
+
+    mocks.getEngineStatus.mockRejectedValueOnce(new Error("ipc down again"));
+    await store.refresh();
+    expect(store.engineStore.checked).toBe(true);
+    expect(store.engineStore.running).toBe(true);
   });
 });
 

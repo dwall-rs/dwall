@@ -14,12 +14,12 @@ import {
   themeList,
 } from "@/store/catalog.selectors";
 import {
+  applyScope,
+  discardFixed,
   fixedStore,
-  isApplied,
   isDraftDirty,
+  liveThemeForMon,
   scopeKey,
-  themeForMon,
-  toggleApply,
 } from "@/store/fixed.store";
 import { modeStore } from "@/store/mode.store";
 import {
@@ -37,7 +37,6 @@ import {
   Check,
   Images,
   LoaderCircle,
-  Square,
   Monitor,
   Search,
   Save,
@@ -74,16 +73,17 @@ export function ThemesView() {
       ? t("workspace.allDisplays")
       : (monitorById(fixedStore.curMon)?.name ?? t("workspace.allDisplays"));
 
-  const selectedThemeId = () => themeForMon(scopeKey());
+  const selectedThemeId = () =>
+    fixedStore.monitorThemes[scopeKey()] ?? liveThemeForMon(scopeKey());
   const selectedTheme = () =>
     themeList().find((theme) => theme.id === selectedThemeId());
-  const applied = () => isApplied(scopeKey());
   const draftDirty = createMemo(() => isDraftDirty(scopeKey()));
   const showFixedBar = createMemo(() => fixed() && draftDirty());
   const randomDirty = createMemo(() => isDirty(randomStore));
 
   const applyDraft = async () => {
-    await toggleApply(scopeKey());
+    // The bar only exists for a pending draft, so apply exactly the theme it shows.
+    await applyScope(scopeKey(), selectedThemeId());
   };
 
   const filters = createMemo<{ value: Filter; label: string; count: number }[]>(
@@ -184,7 +184,7 @@ export function ThemesView() {
                 aria-pressed={filter() === item.value ? "true" : "false"}
                 onClick={() => setFilter(item.value)}
                 class={clsx(
-                  "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring",
                   filter() === item.value
                     ? "bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08)]"
                     : "text-muted-foreground hover:text-foreground",
@@ -266,7 +266,9 @@ export function ThemesView() {
         <div class="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-center">
           <Search class="size-8 text-muted-foreground/40" />
           <p class="text-body text-muted-foreground">
-            {t("themes.noResults", { query: query().trim() })}
+            {query().trim()
+              ? t("themes.noResults", { query: query().trim() })
+              : t("themes.noFilterResults")}
           </p>
           <Button
             variant="ghost"
@@ -276,7 +278,7 @@ export function ThemesView() {
               setFilter("all");
             }}
           >
-            {t("common.done")}
+            {t("themes.showAll")}
           </Button>
         </div>
       </Show>
@@ -304,28 +306,29 @@ export function ThemesView() {
             <Button
               variant="ghost"
               size="sm"
+              disabled={fixedStore.applying}
+              onClick={() => discardFixed()}
+            >
+              {t("commit.discard")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => setView("wallpaper")}
             >
               {t("themes.preview")}
             </Button>
             <Button
               size="sm"
-              variant={applied() ? "destructive" : "primary"}
               disabled={
                 fixedStore.applying ||
-                (!applied() &&
-                  (!selectedTheme() || selectedTheme()?.needsDownload))
+                !selectedTheme() ||
+                selectedTheme()?.needsDownload
               }
               onClick={() => void applyDraft()}
             >
-              <Show when={applied()} fallback={<Check class="size-3.5" />}>
-                <Square class="size-3 fill-current" />
-              </Show>
-              {applied()
-                ? fixedStore.allUnified
-                  ? t("displays.stopAll")
-                  : t("displays.stopHere")
-                : t("themes.applyTo", { name: scopeName() })}
+              <Check class="size-3.5" />
+              {t("themes.applyTo", { name: scopeName() })}
             </Button>
           </div>
         </div>

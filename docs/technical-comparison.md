@@ -90,8 +90,9 @@ provisioned without installing anything.
     the daemon does not own.
   A single sample is misleading in both directions: the process holds a dozen threads
   while the COM/WinRT machinery starts and 4–7 afterwards.
-- **CPU** — not quoted: the daemon computes once per interval (default 15 s) and sleeps
-  in between, so any number would depend entirely on the sampling method.
+- **CPU** — not quoted: the daemon sleeps until the next scheduled switch or the check
+  interval (default 15 s), whichever comes first, so any number would depend entirely on
+  the sampling method.
 
 For the other two projects every figure comes from their own published material, and
 "not documented" means exactly that.

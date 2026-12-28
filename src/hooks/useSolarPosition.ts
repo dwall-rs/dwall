@@ -1,4 +1,4 @@
-// Responsibility: fetch the current solar position for the configured position source, with an optional
+// Responsibility: fetch the current solar position for the applied position source, with an optional
 // enable gate and polling. Keeps the IPC call out of layout components.
 import { createMemo, onSettled, refresh } from "solid-js";
 
@@ -14,6 +14,10 @@ interface Options {
 
 type PositionSource = Parameters<typeof currentSolarPosition>[0];
 type SolarPosition = Awaited<ReturnType<typeof currentSolarPosition>>;
+
+/** The applied position source the live solar preview follows. */
+export const appliedPositionSource = (): PositionSource | undefined =>
+  settingsStore.saved?.position_source;
 
 /**
  * How long a reading is shared between callers.
@@ -63,6 +67,10 @@ export const loadSolarPosition = (
 /**
  * The current solar position as an async computation.
  *
+ * Reads the saved configuration, not the settings draft: the daemon applies the saved
+ * source, and a draft such as switching to manual coordinates must not make the sidebar,
+ * stage and sun path claim a different position than the desktop is using.
+ *
  * `position` is an async memo: read it under a `<Loading fallback>` boundary, which shows
  * the fallback while the first reading is on its way. A denied location or a sensor that
  * has not started yet is an expected outcome (the UI simply has no reading to show), so a
@@ -74,9 +82,7 @@ export const loadSolarPosition = (
 export function useSolarPosition(options: Options = {}) {
   const position = createMemo(() => {
     const source =
-      (options.enabled?.() ?? true)
-        ? settingsStore.config?.position_source
-        : undefined;
+      (options.enabled?.() ?? true) ? appliedPositionSource() : undefined;
     if (!source) return undefined;
 
     return loadSolarPosition(source).catch(() => undefined);

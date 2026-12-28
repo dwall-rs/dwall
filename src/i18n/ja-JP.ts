@@ -24,9 +24,10 @@ export const dict: RawDictionary = {
       stoppedShort: "エンジン停止中",
       confirmTitle: "エンジンを停止しますか？",
       confirmBody:
-        "壁紙はそのままですが、再起動するまで新しい太陽位置の照合を停止します。",
+        "壁紙はそのままですが、Dwall は新しい太陽位置の照合を停止します。保存されたテーマの選択はクリアされます。再開するにはテーマを選んで適用してください。",
       confirmAction: "エンジンを停止",
       openLocationSettings: "位置情報の設定を開く",
+      liveMode: "適用中 · {{ mode }}",
       altitude: "高度",
       azimuth: "方位",
     },
@@ -49,8 +50,11 @@ export const dict: RawDictionary = {
     subtitle:
       "太陽がいま選んでいるフレームを確認して、デスクトップに送ります。",
     editing: "編集中",
+    scope: "範囲",
     allDisplays: "すべてのディスプレイ",
     liveOn: "{{ name }} に適用中",
+    livePreview: "適用中：{{live}} · プレビュー：{{preview}}",
+    readyPreview: "設定済み：{{live}} · プレビュー：{{preview}}",
     readyOn: "{{ name }} に設定済み · エンジン停止中",
     previewOnly: "プレビューのみ · 未適用",
     changeTheme: "テーマを選択",
@@ -66,9 +70,14 @@ export const dict: RawDictionary = {
       "毎日プールから1つのテーマを選び、すべてのディスプレイに適用します。",
     editPool: "プールを編集",
     today: "今日のテーマ",
+    daily: "毎日",
     pool: "毎日のプール",
     poolPreview: "プールのプレビュー",
     noThemeYet: "まだテーマが選ばれていません",
+    randomInactive:
+      "毎日ランダムはまだ有効ではありません。プールを保存すると有効になります。",
+    randomStopped:
+      "毎日ランダムの設定は保存されていますが、エンジンが停止しています。サイドバーからエンジンを起動すると適用されます。",
     noThemeDesc: "毎日のプールにテーマを追加すると、エンジンが選べます。",
   },
 
@@ -88,6 +97,8 @@ export const dict: RawDictionary = {
     poolSubtitle: "毎日の抽選対象にするテーマにチェックを入れます。",
     poolCount: "{{ selected }} 個選択 · {{ excluded }} 個除外",
     noResults: "「{{ query }}」に一致するテーマはありません。",
+    noFilterResults: "このフィルターに一致するテーマはありません。",
+    showAll: "すべてのテーマを表示",
     emptyTitle: "テーマがまだありません",
     emptyDesc: "テーマディレクトリにテーマを追加して、再読み込みしてください。",
     preview: "プレビュー",
@@ -102,6 +113,7 @@ export const dict: RawDictionary = {
     unifiedDesc: "オフにするとディスプレイごとに設定できます。",
     individual: "ディスプレイごと",
     currentTheme: "現在のテーマ",
+    noTheme: "テーマが選択されていません",
     chooseTheme: "テーマを選択",
     stopHere: "ここで停止",
     applied: "適用済み",
@@ -110,7 +122,6 @@ export const dict: RawDictionary = {
     noMonitorsDesc:
       "ディスプレイを接続し直して、ウィンドウを再度開いてください。",
     monitorCount: "{{ n }} 台のディスプレイ",
-    sharedTheme: "共有テーマに従う",
     randomNote:
       "毎日ランダムではすべてのディスプレイで1つのテーマを使います。個別設定は固定モードで有効になります。",
     applyAll: "すべてのディスプレイに適用",
@@ -149,9 +160,6 @@ export const dict: RawDictionary = {
     east: "東·90°",
     south: "南·180°",
     west: "西·270°",
-    stats: {
-      periodValue: "24 時間",
-    },
   },
 
   commit: {
@@ -195,7 +203,7 @@ export const dict: RawDictionary = {
       interval: "チェック間隔",
       secondsUnit: "秒",
       intervalDesc:
-        "エンジンは N 秒ごとに太陽高度を再計算し、その時刻の壁紙を選びます。",
+        "Dwall は次のフレームや明暗のしきい値に達したときに起きて切り替え、確認間隔を丸ごと待つことはありません。ごく短い越境は確認の合間に入り、見逃すことがあります。この値はスリープ復帰・時計の変更・テーマ編集後に再確認するまでの最大待ち時間です。1〜3600 秒、既定は 15 秒。",
       autoCoords: "座標を自動取得",
       autoCoordsDesc:
         "緯度経度は太陽高度の計算に使われます。オフにすると手動で入力できます。",

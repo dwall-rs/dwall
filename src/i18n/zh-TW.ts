@@ -24,9 +24,10 @@ export const dict: RawDictionary = {
       stoppedShort: "引擎已停止",
       confirmTitle: "停止引擎？",
       confirmBody:
-        "桌布會保持現狀，但 Dwall 將停止匹配新的太陽位置，直到你再次啟動。",
+        "桌布會保持現狀，但 Dwall 將停止匹配新的太陽位置。已套用的主題選擇會被清除；重新選擇並套用主題後才能繼續自動切換。",
       confirmAction: "停止引擎",
       openLocationSettings: "開啟定位設定",
+      liveMode: "生效 · {{ mode }}",
       altitude: "高度",
       azimuth: "方位",
     },
@@ -48,8 +49,11 @@ export const dict: RawDictionary = {
   workspace: {
     subtitle: "看看太陽此刻選了哪一幀，再把它送到桌面。",
     editing: "正在編輯",
+    scope: "範圍",
     allDisplays: "所有顯示器",
     liveOn: "已生效於{{ name }}",
+    livePreview: "生效：{{live}} · 預覽：{{preview}}",
+    readyPreview: "已就緒：{{live}} · 預覽：{{preview}}",
     readyOn: "已就緒於{{ name }} · 引擎已停止",
     previewOnly: "僅預覽 · 尚未套用",
     changeTheme: "選擇主題",
@@ -64,9 +68,12 @@ export const dict: RawDictionary = {
     randomSubtitle: "每天從候選池抽取一套主題，並套用到所有顯示器。",
     editPool: "編輯候選池",
     today: "今日主題",
+    daily: "每日",
     pool: "每日候選池",
     poolPreview: "候選池預覽",
     noThemeYet: "尚未抽取主題",
+    randomInactive: "每日隨機尚未啟用；儲存候選池後生效。",
+    randomStopped: "每日隨機設定已儲存，但引擎已停止；請在側欄啟動引擎後生效。",
     noThemeDesc: "把主題加入候選池，引擎才有可選項。",
   },
 
@@ -86,6 +93,8 @@ export const dict: RawDictionary = {
     poolSubtitle: "勾選每日抽取可能選中的主題。",
     poolCount: "已選 {{ selected }} · 已排除 {{ excluded }}",
     noResults: "沒有符合「{{ query }}」的主題。",
+    noFilterResults: "目前篩選下沒有主題。",
+    showAll: "顯示全部主題",
     emptyTitle: "還沒有主題",
     emptyDesc: "把主題放進主題目錄，然後重新載入。",
     preview: "預覽",
@@ -100,6 +109,7 @@ export const dict: RawDictionary = {
     unifiedDesc: "關閉後可為每台顯示器個別設定。",
     individual: "按顯示器設定",
     currentTheme: "目前主題",
+    noTheme: "未選擇主題",
     chooseTheme: "選擇主題",
     stopHere: "停止此顯示器",
     applied: "已套用",
@@ -107,7 +117,6 @@ export const dict: RawDictionary = {
     noMonitors: "未找到顯示器",
     noMonitorsDesc: "重新連接顯示器並重新開啟視窗。",
     monitorCount: "{{ n }} 台顯示器",
-    sharedTheme: "跟隨共用主題",
     randomNote:
       "每日隨機模式為所有顯示器共用一套主題；按顯示器設定僅在固定模式下生效。",
     applyAll: "套用到所有顯示器",
@@ -145,9 +154,6 @@ export const dict: RawDictionary = {
     east: "東·90°",
     south: "南·180°",
     west: "西·270°",
-    stats: {
-      periodValue: "24 小時",
-    },
   },
 
   commit: {
@@ -191,7 +197,7 @@ export const dict: RawDictionary = {
       interval: "檢查間隔",
       secondsUnit: "秒",
       intervalDesc:
-        "引擎每隔 N 秒重算一次太陽高度角，命中對應時段的桌布。固定模式無固定切換時間，全靠此輪詢驅動。",
+        "Dwall 會在下一幀或明暗切換閾值到來時喚醒，而不是等滿整個檢查間隔；特別短暫的越界可能落在兩次檢查之間。此項是重新檢查的最長間隔，用於因應睡眠喚醒、時鐘變化或主題改動。範圍 1–3600 秒，預設 15 秒。",
       autoCoords: "自動取得座標",
       autoCoordsDesc:
         "經緯度用於計算太陽高度角以符合桌布。關閉後可手動填寫座標。",

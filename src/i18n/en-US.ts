@@ -17,8 +17,11 @@ export const dict = {
   workspace: {
     subtitle: "See the frame the sun is showing, then send it to your desktop.",
     editing: "Editing",
+    scope: "Scope",
     allDisplays: "All displays",
     liveOn: "Live on {{ name }}",
+    livePreview: "Live: {{ live }} · previewing {{ preview }}",
+    readyPreview: "Ready: {{ live }} · previewing {{ preview }}",
     readyOn: "Ready on {{ name }} · engine stopped",
     previewOnly: "Preview only · not applied",
     changeTheme: "Choose theme",
@@ -34,9 +37,14 @@ export const dict = {
       "One theme is drawn from your pool each day and applied to every display.",
     editPool: "Edit pool",
     today: "Today's theme",
+    daily: "Daily",
     pool: "Daily pool",
     poolPreview: "Pool preview",
     noThemeYet: "No theme drawn yet",
+    randomInactive:
+      "Daily random is not active yet. Save the pool to enable it.",
+    randomStopped:
+      "Daily random is saved, but the engine is stopped. Start the engine from the sidebar to apply it.",
     noThemeDesc:
       "Add themes to the daily pool to give the engine something to pick.",
   },
@@ -57,6 +65,8 @@ export const dict = {
     poolSubtitle: "Check the themes the daily draw may choose from.",
     poolCount: "{{ selected }} selected · {{ excluded }} excluded",
     noResults: "No themes match “{{ query }}”.",
+    noFilterResults: "No themes match this filter.",
+    showAll: "Show all themes",
     emptyTitle: "No themes yet",
     emptyDesc: "Put themes in the themes directory, then reload.",
     preview: "Preview",
@@ -71,6 +81,7 @@ export const dict = {
     unifiedDesc: "Turn off to give each display its own theme.",
     individual: "Per display",
     currentTheme: "Current theme",
+    noTheme: "No theme selected",
     chooseTheme: "Choose theme",
     stopHere: "Stop here",
     applied: "Applied",
@@ -78,7 +89,6 @@ export const dict = {
     noMonitors: "No displays found",
     noMonitorsDesc: "Reconnect a display and reload the window.",
     monitorCount: "{{ n }} displays",
-    sharedTheme: "Follows the shared theme",
     randomNote:
       "Daily random uses one theme for every display. These per-display settings take effect in fixed mode.",
     applyAll: "Apply to all displays",
@@ -100,9 +110,10 @@ export const dict = {
       stop: "Stop engine",
       confirmTitle: "Stop the engine?",
       confirmBody:
-        "Wallpapers stay as they are, but Dwall stops matching new sun positions until you start it again.",
+        "Wallpapers stay as they are, but Dwall stops matching new sun positions. The saved theme selection is cleared; choose and apply a theme to resume.",
       confirmAction: "Stop engine",
       openLocationSettings: "Open location settings",
+      liveMode: "Live · {{ mode }}",
       altitude: "alt",
       azimuth: "az",
     },
@@ -146,9 +157,6 @@ export const dict = {
     east: "E·90°",
     south: "S·180°",
     west: "W·270°",
-    stats: {
-      periodValue: "24h",
-    },
   },
 
   commit: {
@@ -192,7 +200,7 @@ export const dict = {
       interval: "Check interval",
       secondsUnit: "s",
       intervalDesc:
-        "The engine recomputes the sun altitude every N seconds and picks the wallpaper for that time.",
+        "Dwall wakes for the next frame or light/dark threshold instead of waiting out the full interval; a very brief crossing can fall between checks. This is the longest wait before re-checking — for sleep, clock changes or edited themes. 1–3600 s, default 15.",
       autoCoords: "Automatically retrieve coordinates",
       autoCoordsDesc:
         "Coordinates are used to compute the sun altitude. Turn off to enter them manually.",

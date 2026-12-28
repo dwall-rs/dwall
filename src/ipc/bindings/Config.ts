@@ -38,7 +38,8 @@ battery_wallpaper?: string | null, lock_screen_wallpaper_enabled: boolean, theme
  */
 wallpaper_mode: WallpaperMode, 
 /**
- * Time interval for detecting solar altitude angle and azimuth angle
- * Measured in seconds, range: `[MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS]`
+ * Longest wait before recomputing the sun's position; the schedule wakes sooner for
+ * the next threshold. Measured in seconds, range:
+ * `[MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS]`
  */
 interval: number, };

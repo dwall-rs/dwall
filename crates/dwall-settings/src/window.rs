@@ -39,7 +39,8 @@ pub fn build_window(
         .maximizable(true)
         .transparent(true)
         .visible(cfg!(debug_assertions))
-        .min_inner_size(1024., 640.)
+        .inner_size(1200., 800.)
+        .min_inner_size(1024., 520.)
         .maximized(true);
 
     match window_builder.build() {

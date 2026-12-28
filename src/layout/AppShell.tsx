@@ -110,7 +110,7 @@ export function AppShell() {
         </main>
       </div>
       <SettingsSaveBar />
-      <Toaster position="bottom-right" />
+      <Toaster position="bottom-right" offset={{ bottom: 88, right: 24 }} />
     </TooltipProvider>
   );
 }

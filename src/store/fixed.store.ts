@@ -49,29 +49,54 @@ const toRecord = (themes: MonitorTheme[]): StrMap =>
     themes.map(({ monitorId, themeId }) => [monitorId, themeId]),
   );
 
-/**
- * The config's effective themes; random mode has no monitor mapping.
- *
- * "Stop engine" writes an empty fixed mapping to the file, but the resolved mapping
- * this store keeps from the last apply is still in memory. Reading it then made the
- * window claim a theme was "ready" that the configuration no longer contains, so a
- * mapping the config has cleared reads as empty here too.
- */
-const configMappingIsEmpty = (): boolean => {
-  const map = settingsStore.config?.wallpaper_mode;
-  if (map?.mode !== "fixed") return true;
-  if (typeof map.monitor_specific_wallpapers === "string") {
-    return map.monitor_specific_wallpapers.length === 0;
+/** Whether a fixed-mode mapping contains no theme at all. */
+const mappingIsEmpty = (
+  mode: Config["wallpaper_mode"] | undefined,
+): boolean => {
+  if (mode?.mode !== "fixed") return true;
+  if (typeof mode.monitor_specific_wallpapers === "string") {
+    return mode.monitor_specific_wallpapers.length === 0;
   }
 
-  return Object.keys(map.monitor_specific_wallpapers).length === 0;
+  return Object.keys(mode.monitor_specific_wallpapers).length === 0;
 };
 
+/**
+ * The live fixed configuration, i.e. what the daemon reads from config.toml.
+ *
+ * This deliberately uses the saved snapshot, not the settings draft: live state
+ * must not change just because the user is editing a form or previewing another
+ * theme. The applied result is the saved mapping and whether the engine runs.
+ */
+const liveFixedMode = (): Extract<
+  Config["wallpaper_mode"],
+  { mode: "fixed" }
+> | null =>
+  settingsStore.saved?.wallpaper_mode?.mode === "fixed"
+    ? settingsStore.saved.wallpaper_mode
+    : null;
+
+const liveMappingIsEmpty = (): boolean => {
+  const mode = liveFixedMode();
+  return !mode || mappingIsEmpty(mode);
+};
+
+/**
+ * Whether the saved fixed mapping has any theme the UI can actually apply.
+ *
+ * A mapping the loader accepts but that resolves to no theme — for example
+ * `monitor_specific_wallpapers = ""` — is empty for every purpose here. Checking the
+ * resolved themes rather than only the file shape keeps the draft baseline and the
+ * "configured" answers in agreement with what the stage can apply.
+ */
+const hasLiveMapping = (): boolean =>
+  liveFixedMode() !== null &&
+  !liveMappingIsEmpty() &&
+  Object.keys(fixedStore.configThemes).length > 0;
+
+/** The config's effective themes. Random mode has no monitor mapping. */
 const configuredThemes = (): StrMap =>
-  settingsStore.config?.wallpaper_mode?.mode === "fixed" &&
-  !configMappingIsEmpty()
-    ? fixedStore.configThemes
-    : {};
+  hasLiveMapping() ? fixedStore.configThemes : {};
 
 /** Seed the draft from the config (called once config and monitors are loaded). */
 const syncFromConfig = async (config: Config | null) => {
@@ -83,20 +108,40 @@ const syncFromConfig = async (config: Config | null) => {
       mode,
       monitorIds(),
     );
-    const resolved = toRecord(themes);
+    // A theme id can only name a theme when it is non-empty. The loader accepts a
+    // hand-edited `monitor_specific_wallpapers = ""`; treating the resulting empty
+    // ids as entries made the draft dirty and the Displays view offer an apply that
+    // could never succeed. Drop them so an empty mapping really is empty.
+    const resolved = Object.fromEntries(
+      Object.entries(toRecord(themes)).filter(([, themeId]) => themeId !== ""),
+    );
+    // An empty fixed mapping has no shape to preserve: the resolver reports it as an
+    // individual empty map. Treat the draft as an empty unified selection instead,
+    // otherwise simply opening the picker after a stop looked like a pending change
+    // (allUnified false vs no live baseline) and showed an apply bar for a theme the
+    // user never picked.
+    const hasThemes = Object.keys(resolved).length > 0;
 
     setFixedStore((state) => {
-      state.allUnified = unified;
-      state.curMon = unified
+      state.allUnified = hasThemes ? unified : true;
+      state.curMon = state.allUnified
         ? "all"
         : (catalogStore.monitors[0]?.device_path ?? "all");
       // The draft is the same shape it has always been seeded in: the unified
       // pseudo-monitor alone, or the entries the config actually stores.
-      state.monitorThemes = unified
-        ? { all: resolved.all }
-        : Object.fromEntries(configured.map((id) => [id, resolved[id]]));
+      state.monitorThemes = hasThemes
+        ? unified
+          ? resolved.all !== undefined
+            ? { all: resolved.all }
+            : {}
+          : Object.fromEntries(
+              configured
+                .filter((id) => resolved[id] !== undefined)
+                .map((id) => [id, resolved[id]]),
+            )
+        : {};
       state.configThemes = resolved;
-      state.configUnified = unified;
+      state.configUnified = hasThemes ? unified : false;
     });
   } catch (e) {
     log.error("Failed to resolve the monitor themes", e);
@@ -109,38 +154,47 @@ const themeForMon = (monId: string): string | undefined =>
   configuredThemes()[monId] ??
   availableThemes()[0]?.id;
 
-/** Whether this scope has been written into the config (regardless of whether the engine is running). */
+/**
+ * Whether this scope has a theme in the saved configuration, regardless of the
+ * draft and of whether the engine is running.
+ */
 const isConfigured = (key: string): boolean => {
-  if (settingsStore.config?.wallpaper_mode?.mode !== "fixed") return false;
-  // The configuration may have been cleared by a stop without this store being
-  // notified; the resolved mapping is stale in that case, not evidence of a theme.
-  if (configMappingIsEmpty()) return false;
+  if (!hasLiveMapping()) return false;
 
   const configured = fixedStore.configThemes[key];
-  if (configured === undefined) return false;
+  if (configured === undefined || configured === "") return false;
   // "all" is a pseudo-monitor: an individual map never stores it.
   if (!fixedStore.configUnified && key === "all") return false;
 
-  return (fixedStore.monitorThemes[key] ?? configured) === configured;
+  return true;
 };
 
-/** Whether this scope is actually in effect right now: written into the config and the engine is running. */
+/** Whether this scope is actually in effect right now: saved mapping and a running engine. */
 const isApplied = (key: string): boolean =>
   engineStore.running && isConfigured(key);
 
-/** Apply/stop that scope (write the config and restart the engine). */
-const toggleApply = async (key: string) => {
+/** The theme that is live for a scope, independent of the draft being edited. */
+const liveThemeForMon = (key: string): string | undefined => {
+  if (!isConfigured(key)) return undefined;
+  return configuredThemes()[key];
+};
+
+/**
+ * Applies or stops a scope and restarts the engine.
+ *
+ * `applied` asks Rust to remove the scope instead of writing it; `unified`
+ * picks the unified or individual mapping shape. Callers pass these explicitly
+ * so a preview, a draft or the live shape can never decide a stop by accident.
+ */
+const commitScope = async (
+  key: string,
+  theme: string,
+  applied: boolean,
+  unified: boolean,
+) => {
   if (fixedStore.applying) return;
   const config = settingsStore.config;
   if (!config) return;
-  // The same resolution the stage displays. It falls back to the first installed
-  // catalog entry when this scope has neither a draft nor a configured theme, so the stage
-  // was showing (and offering to apply) a theme that this function could not find:
-  // the click did nothing at all. Applying acts on what the stage shows.
-  const theme = themeForMon(key);
-  if (!theme) return;
-
-  const applied = isApplied(key);
   // A theme whose frames are missing can still be stopped, but it must not be applied.
   if (!applied && !availableThemeIds().includes(theme)) return;
 
@@ -154,7 +208,7 @@ const toggleApply = async (key: string) => {
       next = await resolveMonitorThemes(config.wallpaper_mode, monitorIds(), {
         monitorId: key,
         themeId: theme,
-        unified: fixedStore.allUnified,
+        unified,
         applied,
       });
     } catch (e) {
@@ -181,6 +235,56 @@ const toggleApply = async (key: string) => {
       state.applying = false;
     });
   }
+};
+
+/**
+ * Applies an explicit theme for this scope.
+ *
+ * Callers pass the theme they display. Without one, only the draft's explicit
+ * selection or the saved mapping is used — never the catalog fallback the stage shows
+ * as a preview. A view that says "no theme selected" must not apply another theme.
+ */
+const applyScope = async (key: string, theme?: string): Promise<void> => {
+  const target =
+    theme ?? fixedStore.monitorThemes[key] ?? configuredThemes()[key];
+  if (!target) return;
+  await commitScope(key, target, false, fixedStore.allUnified);
+};
+
+/** Stops the live mapping for this scope. */
+const stopScope = async (key: string): Promise<void> => {
+  const theme = liveThemeForMon(key) ?? themeForMon(key);
+  if (!theme) return;
+  // A monitor stop must never be interpreted as "stop every display", even if
+  // the draft currently has the unified switch on.
+  await commitScope(key, theme, true, key === "all");
+};
+
+/** Restores the fixed draft to the live baseline (or to an empty preview). */
+const discardFixed = () => {
+  const hasLive = hasLiveMapping();
+  const baseline = hasLive ? fixedStore.configThemes : {};
+  const baselineUnified = hasLive ? fixedStore.configUnified : true;
+
+  setFixedStore((state) => {
+    const sameShape = state.allUnified === baselineUnified;
+    state.allUnified = baselineUnified;
+    // Discard changes the draft, not which monitor is being edited. Only reset the
+    // scope when the baseline's shape forces a different one.
+    if (!sameShape) {
+      state.curMon = baselineUnified
+        ? "all"
+        : (catalogStore.monitors[0]?.device_path ?? "all");
+    }
+    state.selIndex = null;
+    state.monitorThemes = baselineUnified
+      ? baseline.all !== undefined
+        ? { all: baseline.all }
+        : {}
+      : Object.fromEntries(
+          Object.entries(baseline).filter(([id]) => id !== "all"),
+        );
+  });
 };
 
 const toggleUnified = () => {
@@ -218,25 +322,24 @@ const setMonitorTheme = (monId: string, themeId: string) => {
 /** Whether the scope has a theme written into the applied configuration. */
 const isConfiguredTheme = (key: string): boolean => isConfigured(key);
 
-/** Whether the draft theme for a scope is what the configuration stores. */
+/** Whether the draft for a scope differs from the live configuration. */
 const isDraftDirty = (key: string): boolean => {
   // Do not report a draft before the configuration loads; the shell renders before
   // get_config completes. A saved Random mode has no fixed baseline, but a fixed
   // draft made after switching the UI back must still surface its apply bar.
   if (!settingsStore.config) return false;
-  if (
-    Object.keys(fixedStore.configThemes).length === 0 &&
-    fixedStore.monitorThemes[key] === undefined
-  ) {
-    return false;
-  }
+  const hasLive = hasLiveMapping();
+  const baseline = hasLive ? fixedStore.configThemes : {};
+  const baselineUnified = hasLive ? fixedStore.configUnified : true;
+  const hasAnyDraft = Object.keys(fixedStore.monitorThemes).length > 0;
+  if (!hasLive && !hasAnyDraft) return false;
 
   // Changing the shape (all ↔ individual) is itself a draft change, even when the
   // representative theme happens to be identical.
-  if (fixedStore.allUnified !== fixedStore.configUnified) return true;
+  if (fixedStore.allUnified !== baselineUnified) return true;
 
-  const draft = fixedStore.monitorThemes[key] ?? fixedStore.configThemes[key];
-  return draft !== fixedStore.configThemes[key];
+  const draft = fixedStore.monitorThemes[key] ?? baseline[key];
+  return draft !== baseline[key];
 };
 
 // A stopped engine has no configured theme left: clear the resolved mapping and the
@@ -258,10 +361,13 @@ export {
   fixedStore,
   scopeKey,
   themeForMon,
+  liveThemeForMon,
   isApplied,
   isConfiguredTheme,
   isDraftDirty,
-  toggleApply,
+  applyScope,
+  stopScope,
+  discardFixed,
   toggleUnified,
   selectMon,
   selectWallpaper,

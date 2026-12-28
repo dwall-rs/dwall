@@ -8,6 +8,7 @@ import { modeStore } from "@/store/mode.store";
 import {
   fixedStore,
   isApplied,
+  liveThemeForMon,
   scopeKey,
   setMonitorTheme,
 } from "@/store/fixed.store";
@@ -30,7 +31,10 @@ export function ThemeCard(props: Props) {
     fixed()
       ? fixedStore.monitorThemes[scopeKey()] === props.id
       : randomStore.selected.includes(props.id);
-  const applied = () => fixed() && isApplied(scopeKey()) && selected();
+  const applied = () =>
+    fixed() &&
+    isApplied(scopeKey()) &&
+    liveThemeForMon(scopeKey()) === props.id;
 
   const status = () => {
     if (needsDownload()) return t("themes.notInstalled");
@@ -56,7 +60,7 @@ export function ThemeCard(props: Props) {
     <div
       class={clsx(
         "group relative overflow-hidden rounded-[14px] border bg-card transition-colors",
-        "has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
+        "has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring",
         selected()
           ? fixed()
             ? "border-primary/60"
@@ -116,13 +120,13 @@ export function ThemeCard(props: Props) {
             class={clsx(
               "mt-0.5 truncate font-mono text-caption",
               applied()
-                ? "text-success"
+                ? "text-success-strong"
                 : needsDownload()
                   ? "text-muted-foreground"
                   : selected()
                     ? fixed()
                       ? "text-primary"
-                      : "text-warning"
+                      : "text-warning-strong"
                     : "text-muted-foreground",
             )}
           >

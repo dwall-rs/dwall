@@ -50,15 +50,14 @@ Some of those keys are worth knowing the reasoning behind:
 - **`interval`** (default 15) is how long the daemon waits before it recomputes
   everything anyway. The wallpaper itself no longer follows it: after every cycle the
   daemon works out when the sun will next change what it would apply — the frame
-  boundary of each configured theme plus the sunrise/sunset threshold — and sleeps exactly
-  until then, so the switch happens at the instant it should rather than up to an
-  interval late. A large `interval` therefore costs nothing in accuracy (with
-  `interval = 600` the frame used to change up to ten minutes late). It is still a
-  wakeup: the wait is capped at the interval, so a small one wakes the daemon that
-  often (`interval = 1` means one cycle per second). What a large one buys is the worst
-  case: a clock jump, a machine resumed from sleep, a theme edited on disk or a
-  position that moved are all picked up within one interval, so it should stay
-  comfortably below a day.
+  boundary of each configured theme plus the sunrise/sunset threshold — and sleeps until
+  then. The search scans ahead in steps of `min(30 s, interval)`: a change that starts
+  and reverses inside one step is missed, so a larger interval can skip brief crossings
+  that a smaller one would catch. Apart from those brief changes, the switch happens at
+  the instant it should rather than up to an interval late. The interval is still the
+  wakeup ceiling: a clock jump, a machine resumed from sleep, a theme edited on disk or
+  a position that moved are all picked up within one interval, so it should stay
+  comfortably below a day. `interval = 1` means one cycle per second.
 - **`position_source.cache_minutes`** (default 120, only for automatic coordinates) is
   how long a location reading is reused. The daemon cannot tell whether the machine
   moved, so this trades accuracy for how often Windows reads the location sensor — a

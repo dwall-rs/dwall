@@ -5,13 +5,15 @@ import { Button } from "@neut/ui/components/button";
 import { t } from "@/i18n";
 import type { Theme } from "@/models/types";
 import {
+  applyScope,
   fixedStore,
   isApplied,
   isConfiguredTheme,
+  liveThemeForMon,
   scopeKey,
-  toggleApply,
+  stopScope,
 } from "@/store/fixed.store";
-import { monitorById } from "@/store/catalog.selectors";
+import { monitorById, themeById } from "@/store/catalog.selectors";
 import { clsx } from "@/utils";
 import {
   ArrowRight,
@@ -34,32 +36,69 @@ export function ThemePanel(props: Props) {
     monitorById(scope())?.name ?? t("workspace.allDisplays");
   const configured = () => isConfiguredTheme(scope());
   const applied = () => isApplied(scope());
+  const liveThemeId = () => liveThemeForMon(scope());
+  const liveThemeName = () => {
+    const id = liveThemeId();
+    return id ? themeById(id).name : undefined;
+  };
+  const viewingLive = () => liveThemeId() === props.theme.id;
+  // A stop applies to the live mapping, so it is only offered when the previewed
+  // theme and panel shape both describe that live mapping.
+  const canStop = () =>
+    applied() &&
+    viewingLive() &&
+    fixedStore.allUnified === fixedStore.configUnified;
   const installed = () => !props.theme.needsDownload && props.frameCount > 0;
   const disabled = () => busy() || fixedStore.applying;
 
-  const commit = async () => {
-    if (disabled() || (!installed() && !applied())) return;
+  const applyDraft = async () => {
+    if (disabled()) return;
     setBusy(true);
     try {
-      await toggleApply(scope());
+      // Apply the theme this panel shows, including the catalog preview when no
+      // selection exists yet. The store must not guess a different fallback.
+      await applyScope(scope(), props.theme.id);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stopLive = async () => {
+    if (disabled()) return;
+    setBusy(true);
+    try {
+      await stopScope(scope());
     } finally {
       setBusy(false);
     }
   };
 
   const status = () => {
-    if (applied()) {
+    if (applied() && viewingLive()) {
       return {
-        tone: "text-success",
+        tone: "text-success-strong",
         dot: "bg-success",
         text: t("workspace.liveOn", { name: scopeName() }),
       };
     }
-    if (configured()) {
+    if (configured() && viewingLive()) {
       return {
         tone: "text-muted-foreground",
         dot: "bg-muted-foreground",
         text: t("workspace.readyOn", { name: scopeName() }),
+      };
+    }
+    if (liveThemeName()) {
+      return {
+        tone: "text-muted-foreground",
+        dot: applied() ? "bg-success" : "bg-muted-foreground",
+        text: t(
+          applied() ? "workspace.livePreview" : "workspace.readyPreview",
+          {
+            live: liveThemeName() ?? "",
+            preview: props.theme.name,
+          },
+        ),
       };
     }
     return {
@@ -108,11 +147,11 @@ export function ThemePanel(props: Props) {
           when={installed()}
           fallback={
             <>
-              <Show when={applied()}>
+              <Show when={canStop()}>
                 <Button
                   variant="destructive"
                   disabled={disabled()}
-                  onClick={() => void commit()}
+                  onClick={() => void stopLive()}
                 >
                   <Show
                     when={busy()}
@@ -133,14 +172,14 @@ export function ThemePanel(props: Props) {
           }
         >
           <Button
-            variant={applied() ? "destructive" : "primary"}
+            variant={canStop() ? "destructive" : "primary"}
             disabled={disabled()}
-            onClick={() => void commit()}
+            onClick={() => void (canStop() ? stopLive() : applyDraft())}
           >
             <Show
               when={busy()}
               fallback={
-                applied() ? (
+                canStop() ? (
                   <Square class="size-3 fill-current" />
                 ) : (
                   <ArrowRight class="size-3.5" />
@@ -149,7 +188,7 @@ export function ThemePanel(props: Props) {
             >
               <LoaderCircle class="size-3.5 animate-spin" />
             </Show>
-            {applied()
+            {canStop()
               ? fixedStore.allUnified
                 ? t("displays.stopAll")
                 : t("displays.stopHere")

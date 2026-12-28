@@ -35,7 +35,7 @@ export function WallpaperView() {
       <Show when={fixed()}>
         <div class="mb-5 flex flex-wrap items-center gap-2">
           <span class="mr-1 text-label font-medium text-muted-foreground">
-            {t("workspace.editing")}
+            {t("workspace.scope")}
           </span>
 
           <button
@@ -45,7 +45,7 @@ export function WallpaperView() {
               if (!fixedStore.allUnified) toggleUnified();
             }}
             class={clsx(
-              "flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              "flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring",
               fixedStore.allUnified
                 ? "border-primary/35 bg-primary/10 text-foreground"
                 : "border-border text-muted-foreground hover:border-border-2 hover:text-foreground",
@@ -68,7 +68,7 @@ export function WallpaperView() {
                     selectMon(monitor.id);
                   }}
                   class={clsx(
-                    "flex h-7 max-w-[220px] cursor-pointer items-center gap-1.5 truncate rounded-full border px-3 text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                    "flex h-7 max-w-[220px] cursor-pointer items-center gap-1.5 truncate rounded-full border px-3 text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring",
                     active()
                       ? "border-primary/35 bg-primary/10 text-foreground"
                       : "border-border text-muted-foreground hover:border-border-2 hover:text-foreground",

@@ -34,7 +34,7 @@ export function SettingsRow(props: Props) {
           {props.label}
           <Check
             class={clsx(
-              "size-3.5 text-success transition-all duration-300",
+              "size-3.5 text-success-strong transition-all duration-300",
               props.okShow ? "scale-100 opacity-100" : "scale-50 opacity-0",
             )}
           />

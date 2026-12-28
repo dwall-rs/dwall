@@ -15,14 +15,15 @@ use crate::{
 
 // Configuration constants
 
-/// How often the daemon recomputes the sun's position and re-checks the wallpaper.
+/// Longest wait before the daemon recomputes the sun's position and re-checks the wallpaper.
+///
+/// The schedule wakes sooner when the next frame or light/dark threshold is due, so this
+/// interval is the ceiling: it bounds the wait when the machine resumes, the clock jumps,
+/// a theme is edited on disk or a change falls between the schedule's scan steps.
 ///
 /// Derived, not guessed: `worst_case_solar_rates` measures the fastest altitude change
-/// over six sampled months at latitudes 0–65° at 0.0066°/s, so the default interval lets the
-/// applied frame lag the sun by 0.098° of altitude; 30 seconds would reach 0.197°.
-/// The selector picks the frame by the angle between sun directions, and curated themes
-/// space their frames by degrees, so this stays well inside the spacing the frame was
-/// chosen for.
+/// over six sampled months at latitudes 0–65° at 0.0066°/s, so waiting the full default
+/// interval lags the sun by 0.098° of altitude; 30 seconds would reach 0.197°.
 /// `the_default_interval_keeps_the_sun_within_an_eighth_of_a_degree` pins it.
 const DEFAULT_INTERVAL_SECONDS: u16 = 15;
 const MIN_INTERVAL_SECONDS: u16 = 1;
@@ -349,8 +350,9 @@ pub struct Config {
     #[serde(default)]
     wallpaper_mode: WallpaperMode,
 
-    /// Time interval for detecting solar altitude angle and azimuth angle
-    /// Measured in seconds, range: `[MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS]`
+    /// Longest wait before recomputing the sun's position; the schedule wakes sooner for
+    /// the next threshold. Measured in seconds, range:
+    /// `[MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS]`
     #[serde(
         default = "default_interval",
         deserialize_with = "deserialize_interval"
@@ -624,8 +626,9 @@ pub struct RawConfig {
     #[serde(default)]
     wallpaper_mode: Option<WallpaperMode>,
 
-    /// Time interval for detecting solar altitude angle and azimuth angle
-    /// Measured in seconds, range: `[MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS]`
+    /// Longest wait before recomputing the sun's position; the schedule wakes sooner for
+    /// the next threshold. Measured in seconds, range:
+    /// `[MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS]`
     #[serde(
         default = "default_interval",
         deserialize_with = "deserialize_interval"

@@ -188,7 +188,7 @@ export function PreviewPlate(props: Props) {
             <div class="pointer-events-none absolute inset-x-0 top-0 h-28 bg-linear-to-b from-black/58 to-transparent" />
             <div class="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-linear-to-t from-black/72 via-black/24 to-transparent" />
 
-            <div class="absolute left-4 right-4 top-4 flex items-start justify-between gap-3">
+            <div class="absolute left-4 right-4 top-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <h2 class="truncate font-display text-title font-semibold leading-tight text-white drop-shadow-sm">

@@ -44,8 +44,11 @@ export function SettingsView() {
 
   const jump = (id: string) => {
     setActive(id);
+    const reduce =
+      globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ??
+      false;
     document.getElementById(id)?.scrollIntoView({
-      behavior: "smooth",
+      behavior: reduce ? "auto" : "smooth",
       block: "start",
     });
   };
@@ -96,7 +99,7 @@ export function SettingsView() {
             failed()
               ? "border-destructive/35 bg-destructive-dim text-destructive"
               : dirty()
-                ? "border-warning/35 bg-warning-dim text-warning"
+                ? "border-warning/35 bg-warning-dim text-warning-strong"
                 : "border-border bg-card text-muted-foreground",
           )}
         >
@@ -112,7 +115,7 @@ export function SettingsView() {
               )
             }
           >
-            <Check class="size-3 text-success" />
+            <Check class="size-3 text-success-strong" />
           </Show>
           {failed()
             ? t("settings.loadFailed")
@@ -124,10 +127,10 @@ export function SettingsView() {
         </span>
       </PageHeader>
 
-      <div class="grid items-start gap-8 min-[1050px]:grid-cols-[196px_minmax(0,1fr)]">
+      <div class="grid items-start gap-8 min-[1240px]:grid-cols-[196px_minmax(0,1fr)]">
         <nav
           aria-label={t("settings.navLabel")}
-          class="flex gap-1 overflow-x-auto pb-1 min-[1050px]:sticky min-[1050px]:top-6 min-[1050px]:flex-col min-[1050px]:overflow-visible"
+          class="flex gap-1 overflow-x-auto pb-1 min-[1240px]:sticky min-[1240px]:top-6 min-[1240px]:flex-col min-[1240px]:overflow-visible"
         >
           <For each={SECTIONS}>
             {(section) => {
@@ -138,7 +141,7 @@ export function SettingsView() {
                   aria-current={isActive() ? "true" : undefined}
                   onClick={() => jump(section.id)}
                   class={clsx(
-                    "group flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-[9px] px-2.5 text-left text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                    "group flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-[9px] px-2.5 text-left text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring",
                     isActive()
                       ? "bg-card text-foreground shadow-[inset_0_0_0_1px_var(--border)]"
                       : "text-muted-foreground hover:bg-card/60 hover:text-foreground",

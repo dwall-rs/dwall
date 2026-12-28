@@ -24,10 +24,22 @@ export function WallpaperRail(props: Props) {
       const card = scroller.querySelector<HTMLElement>(
         `[data-frame="${index}"]`,
       );
-      card?.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "center",
+      if (!card) return;
+      // Only scroll the rail itself. scrollIntoView also scrolls the page, which on a
+      // narrow two-column stage would move the preview and header out of view.
+      const rail = scroller.getBoundingClientRect();
+      const target = card.getBoundingClientRect();
+      const left =
+        target.left -
+        rail.left +
+        scroller.scrollLeft -
+        (scroller.clientWidth - card.offsetWidth) / 2;
+      const reduce =
+        globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ??
+        false;
+      scroller.scrollTo({
+        left: Math.max(0, left),
+        behavior: reduce ? "auto" : "smooth",
       });
     },
   );
@@ -47,7 +59,7 @@ export function WallpaperRail(props: Props) {
         ref={(el) => {
           scroller = el;
         }}
-        class="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:thin]"
+        class="flex gap-2 overflow-x-auto pb-2"
       >
         <For each={props.wallpapers}>
           {(wp) => {
@@ -60,7 +72,7 @@ export function WallpaperRail(props: Props) {
                 aria-pressed={selected() ? "true" : "false"}
                 onClick={() => props.onSelect(selected() ? null : wp.index)}
                 class={clsx(
-                  "group relative h-[72px] w-[124px] shrink-0 cursor-pointer overflow-hidden rounded-[10px] border text-left transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  "group relative h-[72px] w-[124px] shrink-0 cursor-pointer overflow-hidden rounded-[10px] border text-left transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring",
                   selected()
                     ? "border-primary shadow-[0_0_0_2px_color-mix(in_oklch,var(--primary),transparent_72%)]"
                     : matched()

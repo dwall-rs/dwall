@@ -102,7 +102,7 @@ export function UpdateCheck() {
 
         <Match when={updateStore.status === "latest"}>
           <div class="flex items-center gap-2 font-mono text-body-sm text-muted-foreground">
-            <Check class="size-3.5 shrink-0 text-success" />
+            <Check class="size-3.5 shrink-0 text-success-strong" />
             {t("settings.about.upToDate")}
             <Button
               variant="ghost"
@@ -117,7 +117,7 @@ export function UpdateCheck() {
 
         <Match when={updateStore.status === "ready"}>
           <div class="flex items-center gap-2 font-mono text-body-sm text-muted-foreground">
-            <Check class="size-3.5 shrink-0 text-success" />
+            <Check class="size-3.5 shrink-0 text-success-strong" />
             {t("settings.about.ready")}
             <Button
               variant="ghost"

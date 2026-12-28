@@ -24,9 +24,10 @@ export const dict: RawDictionary = {
       stoppedShort: "엔진 중지됨",
       confirmTitle: "엔진을 중지할까요?",
       confirmBody:
-        "배경은 그대로 유지되지만 다시 시작할 때까지 새로운 태양 위치 매칭을 멈춥니다.",
+        "배경은 그대로 유지되지만 Dwall이 새로운 태양 위치 매칭을 멈춥니다. 저장된 테마 선택은 지워지며, 다시 선택해 적용해야 자동 전환이 재개됩니다.",
       confirmAction: "엔진 중지",
       openLocationSettings: "위치 설정 열기",
+      liveMode: "적용 중 · {{ mode }}",
       altitude: "고도",
       azimuth: "방위",
     },
@@ -48,8 +49,11 @@ export const dict: RawDictionary = {
   workspace: {
     subtitle: "태양이 지금 고른 프레임을 확인하고 데스크톱으로 보냅니다.",
     editing: "편집 중",
+    scope: "범위",
     allDisplays: "모든 디스플레이",
     liveOn: "{{ name }}에 적용 중",
+    livePreview: "적용 중: {{live}} · 미리보기: {{preview}}",
+    readyPreview: "준비됨: {{live}} · 미리보기: {{preview}}",
     readyOn: "{{ name }}에 준비됨 · 엔진 중지됨",
     previewOnly: "미리보기만 · 적용 안 됨",
     changeTheme: "테마 선택",
@@ -65,9 +69,14 @@ export const dict: RawDictionary = {
       "매일 풀에서 테마 하나를 뽑아 모든 디스플레이에 적용합니다.",
     editPool: "풀 편집",
     today: "오늘의 테마",
+    daily: "매일",
     pool: "일일 풀",
     poolPreview: "풀 미리보기",
     noThemeYet: "아직 뽑힌 테마가 없습니다",
+    randomInactive:
+      "일일 랜덤이 아직 활성화되지 않았습니다. 풀을 저장하면 활성화됩니다.",
+    randomStopped:
+      "일일 랜덤 설정은 저장되었지만 엔진이 중지되어 있습니다. 사이드바에서 엔진을 시작하면 적용됩니다.",
     noThemeDesc: "일일 풀에 테마를 추가하면 엔진이 고를 수 있습니다.",
   },
 
@@ -87,6 +96,8 @@ export const dict: RawDictionary = {
     poolSubtitle: "매일 추첨에서 고를 수 있는 테마를 선택하세요.",
     poolCount: "{{ selected }}개 선택 · {{ excluded }}개 제외",
     noResults: "“{{ query }}”와 일치하는 테마가 없습니다.",
+    noFilterResults: "이 필터와 일치하는 테마가 없습니다.",
+    showAll: "모든 테마 보기",
     emptyTitle: "아직 테마가 없습니다",
     emptyDesc: "테마 디렉터리에 테마를 넣고 다시 불러오세요.",
     preview: "미리보기",
@@ -101,6 +112,7 @@ export const dict: RawDictionary = {
     unifiedDesc: "끄면 디스플레이마다 따로 설정할 수 있습니다.",
     individual: "디스플레이별",
     currentTheme: "현재 테마",
+    noTheme: "선택한 테마 없음",
     chooseTheme: "테마 선택",
     stopHere: "여기서 중지",
     applied: "적용됨",
@@ -108,7 +120,6 @@ export const dict: RawDictionary = {
     noMonitors: "디스플레이를 찾을 수 없습니다",
     noMonitorsDesc: "디스플레이를 다시 연결하고 창을 다시 여세요.",
     monitorCount: "디스플레이 {{ n }}대",
-    sharedTheme: "공유 테마를 따름",
     randomNote:
       "일일 랜덤은 모든 디스플레이에 하나의 테마를 사용합니다. 개별 설정은 고정 모드에서 적용됩니다.",
     applyAll: "모든 디스플레이에 적용",
@@ -147,9 +158,6 @@ export const dict: RawDictionary = {
     east: "동·90°",
     south: "남·180°",
     west: "서·270°",
-    stats: {
-      periodValue: "24시간",
-    },
   },
 
   commit: {
@@ -193,7 +201,7 @@ export const dict: RawDictionary = {
       interval: "확인 간격",
       secondsUnit: "초",
       intervalDesc:
-        "엔진은 N초마다 태양 고도를 다시 계산하여 해당 시간의 배경을 고릅니다.",
+        "Dwall은 다음 프레임이나 명암 임계값에 도달하면 깨어나 전환하며, 확인 간격을 전부 기다리지 않습니다. 아주 짧은 교차는 확인 사이에 들어가 놓칠 수 있습니다. 이 값은 절전 복귀, 시계 변경, 테마 편집 후 다시 확인하기까지의 최대 대기 시간입니다. 1–3600초, 기본 15초.",
       autoCoords: "좌표 자동 가져오기",
       autoCoordsDesc:
         "위도/경도는 태양 고도 계산에 사용됩니다. 끄면 직접 입력할 수 있습니다.",
