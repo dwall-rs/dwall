@@ -63,7 +63,7 @@ export function EnginePanel() {
     const mapping = wallpaperMode.monitor_specific_wallpapers;
     return typeof mapping === "string"
       ? mapping.length > 0
-      : Object.keys(mapping).length > 0;
+      : Object.values(mapping).some((themeId) => themeId.length > 0);
   });
 
   const start = async () => {
@@ -109,7 +109,7 @@ export function EnginePanel() {
   return (
     <section class="px-3">
       <div class="rounded-[14px] border border-sidebar-border bg-card/70 p-3">
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
           <span
             class={clsx(
               "size-2 shrink-0 rounded-full",
@@ -120,13 +120,13 @@ export function EnginePanel() {
                 : "bg-muted-foreground",
             )}
           />
-          <span class="min-w-0 flex-1 truncate text-body font-medium">
+          <span class="min-w-0 grow truncate text-body font-medium">
             {engineStore.running
               ? t("app.engine.runningShort")
               : t("app.engine.stoppedShort")}
           </span>
           <Show when={engineStore.running}>
-            <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-caption text-muted-foreground">
+            <span class="shrink-0 rounded-full bg-muted px-2 py-0.5 font-mono text-caption text-muted-foreground">
               {t("app.engine.liveMode", {
                 mode: t(
                   mode() === "random" ? "app.mode.random" : "app.mode.fixed",
