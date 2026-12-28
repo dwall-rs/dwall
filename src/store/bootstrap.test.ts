@@ -38,13 +38,50 @@ const config = (mode: "fixed" | "random"): Config =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.loadSettings.mockResolvedValue(undefined);
+  mocks.loadCatalog.mockResolvedValue(undefined);
   mocks.settingsStore.config = null;
-  mocks.settingsStore.status = "idle";
-  mocks.catalogStore.status = "idle";
+  // Existing tests simulate a completed pair of loads; the delayed-publish case
+  // overrides these with the real loading → ready transition.
+  mocks.settingsStore.status = "ready";
+  mocks.catalogStore.status = "ready";
   mocks.availableThemeIds.mockReturnValue([]);
 });
 
 describe("bootstrap", () => {
+  test("waits for both stores to publish their loaded state before deriving", async () => {
+    // Solid 2 can apply a loader's store write after its promise resolves. The
+    // derivations used to read the pre-load values: a configured random pool was
+    // seeded as 0 / N and the editing mode could stay on fixed.
+    mocks.settingsStore.status = "idle";
+    mocks.catalogStore.status = "idle";
+    mocks.loadSettings.mockImplementation(async () => {
+      mocks.settingsStore.status = "loading";
+      setTimeout(() => {
+        mocks.settingsStore.config = config("random");
+        mocks.settingsStore.status = "ready";
+      }, 10);
+    });
+    mocks.loadCatalog.mockImplementation(async () => {
+      mocks.catalogStore.status = "loading";
+      setTimeout(() => {
+        mocks.catalogStore.status = "ready";
+        mocks.availableThemeIds.mockReturnValue(["Alpha", "Beta"]);
+      }, 30);
+    });
+
+    const { bootstrap } = await import("./bootstrap");
+    await bootstrap();
+
+    expect(mocks.settingsStore.status).toBe("ready");
+    expect(mocks.catalogStore.status).toBe("ready");
+    expect(mocks.syncRandom).toHaveBeenCalledWith(mocks.settingsStore.config, [
+      "Alpha",
+      "Beta",
+    ]);
+    expect(mocks.setMode).toHaveBeenCalledWith("random");
+  });
+
   test("loads both stores and derives the editing state from the config", async () => {
     mocks.settingsStore.config = config("random");
     mocks.settingsStore.status = "ready";
