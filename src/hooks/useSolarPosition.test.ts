@@ -2,13 +2,21 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   currentSolarPosition: vi.fn(),
+  settingsStore: {
+    config: { position_source: { type: "MANUAL" } } as {
+      position_source: { type: string };
+    },
+    saved: { position_source: { type: "AUTOMATIC" } } as {
+      position_source: { type: string };
+    },
+  },
 }));
 
 vi.mock("@/ipc", () => ({
   currentSolarPosition: mocks.currentSolarPosition,
 }));
 vi.mock("@/store/settings.store", () => ({
-  settingsStore: { config: { position_source: { type: "AUTOMATIC" } } },
+  settingsStore: mocks.settingsStore,
 }));
 
 const source = { type: "AUTOMATIC" as const, cache_minutes: 15 };
@@ -33,6 +41,18 @@ afterEach(() => {
 });
 
 describe("solar position polling", () => {
+  test("the live preview follows the saved source, not an unsaved draft", async () => {
+    const { appliedPositionSource } = await freshLoader();
+
+    expect(appliedPositionSource()).toEqual({ type: "AUTOMATIC" });
+
+    mocks.settingsStore.saved.position_source = { type: "MANUAL" };
+    expect(appliedPositionSource()).toEqual({ type: "MANUAL" });
+    expect(appliedPositionSource()).not.toBe(
+      mocks.settingsStore.config.position_source,
+    );
+  });
+
   test("simultaneous callers share one backend call", async () => {
     const { loadSolarPosition } = await freshLoader();
 
