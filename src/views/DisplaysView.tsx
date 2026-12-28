@@ -17,7 +17,6 @@ import {
   liveThemeForMon,
   selectMon,
   stopScope,
-  themeForMon,
   toggleUnified,
 } from "@/store/fixed.store";
 import { modeStore } from "@/store/mode.store";
@@ -37,7 +36,6 @@ export function DisplaysView() {
     monitorList().filter((monitor) => monitor.id !== "all"),
   );
   const fixedMode = () => modeStore.mode === "fixed";
-  const unifiedDraftTheme = createMemo(() => themeById(themeForMon("all")));
   const unifiedLiveId = () => liveThemeForMon("all");
   const unifiedTheme = createMemo(() => {
     const id = unifiedLiveId();
@@ -166,10 +164,13 @@ export function DisplaysView() {
               !fixedMode() ||
               !fixedStore.allUnified ||
               fixedStore.applying ||
-              (!appliedAll() && !!unifiedDraftTheme()?.needsDownload)
+              !unifiedLiveId() ||
+              (!appliedAll() && !!unifiedTheme()?.needsDownload)
             }
             onClick={() =>
-              void (appliedAll() ? stopScope("all") : applyScope("all"))
+              void (appliedAll()
+                ? stopScope("all")
+                : applyScope("all", unifiedLiveId()))
             }
           >
             <Show
@@ -220,9 +221,6 @@ export function DisplaysView() {
         >
           <For each={monitors()}>
             {(monitor) => {
-              const displayThemeId = () =>
-                themeForMon(fixedStore.allUnified ? "all" : monitor.id);
-              const draftTheme = createMemo(() => themeById(displayThemeId()));
               const liveThemeId = createMemo(() => liveThemeForMon(monitor.id));
               const liveTheme = createMemo(() => {
                 const id = liveThemeId();
@@ -299,11 +297,12 @@ export function DisplaysView() {
                         disabled={
                           !fixedMode() ||
                           fixedStore.applying ||
-                          (!applied() && !!draftTheme()?.needsDownload)
+                          !liveThemeId() ||
+                          (!applied() && !!liveTheme()?.needsDownload)
                         }
                         onCheckedChange={(checked) =>
                           void (checked
-                            ? applyScope(monitor.id)
+                            ? applyScope(monitor.id, liveThemeId())
                             : stopScope(monitor.id))
                         }
                       />

@@ -55,7 +55,9 @@ export function ThemePanel(props: Props) {
     if (disabled()) return;
     setBusy(true);
     try {
-      await applyScope(scope());
+      // Apply the theme this panel shows, including the catalog preview when no
+      // selection exists yet. The store must not guess a different fallback.
+      await applyScope(scope(), props.theme.id);
     } finally {
       setBusy(false);
     }

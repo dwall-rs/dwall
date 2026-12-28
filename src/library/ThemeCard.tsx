@@ -11,7 +11,6 @@ import {
   liveThemeForMon,
   scopeKey,
   setMonitorTheme,
-  themeForMon,
 } from "@/store/fixed.store";
 import { randomStore, toggle } from "@/store/random.store";
 import { ThemeThumbnail } from "@/scene/ThemeThumbnail";
@@ -30,7 +29,7 @@ export function ThemeCard(props: Props) {
 
   const selected = () =>
     fixed()
-      ? themeForMon(scopeKey()) === props.id
+      ? fixedStore.monitorThemes[scopeKey()] === props.id
       : randomStore.selected.includes(props.id);
   const applied = () =>
     fixed() &&

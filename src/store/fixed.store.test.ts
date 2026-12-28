@@ -131,6 +131,10 @@ describe("fixed store: live state versus the draft", () => {
 
   test("applying a draft writes it while the old mapping stays live until accepted", async () => {
     mocks.availableThemeIds.mockReturnValue(["Sunrise", "Draft"]);
+    const appliedMode = {
+      mode: "fixed" as const,
+      monitor_specific_wallpapers: "Draft",
+    };
     mocks.resolveMonitorThemes.mockImplementation(
       async (
         mode: unknown,
@@ -143,7 +147,7 @@ describe("fixed store: live state versus the draft", () => {
           { monitorId: "MON", themeId: change?.themeId ?? "Sunrise" },
         ],
         configured: ["all", "MON"],
-        mode,
+        mode: change ? appliedMode : mode,
       }),
     );
     const store = await freshFixedStore();
@@ -165,8 +169,85 @@ describe("fixed store: live state versus the draft", () => {
         applied: false,
       },
     );
-    expect(mocks.applyWallpaperMode).toHaveBeenCalledTimes(1);
+    // The mode the resolver produced for the Draft change is what reached the
+    // daemon; asserting only the call count would accept the unchanged mode.
+    expect(mocks.applyWallpaperMode).toHaveBeenCalledWith(appliedMode);
     expect(store.liveThemeForMon("all")).toBe("Draft");
+  });
+
+  test("an apply with no selected or saved theme does nothing", async () => {
+    // The stage previews the first installed theme, but a view that says "no theme
+    // selected" must not silently apply that preview.
+    mocks.availableThemeIds.mockReturnValue(["Sunrise", "Draft"]);
+    const empty = fixedConfig(null);
+    mocks.settingsStore.config = empty;
+    mocks.settingsStore.saved = empty;
+    mocks.resolveMonitorThemes.mockResolvedValue({
+      unified: false,
+      themes: [],
+      configured: [],
+      mode: empty.wallpaper_mode,
+    });
+    const store = await freshFixedStore();
+    await store.syncFromConfig(empty);
+    flush();
+    mocks.resolveMonitorThemes.mockClear();
+
+    await store.applyScope("all");
+
+    expect(mocks.resolveMonitorThemes).not.toHaveBeenCalled();
+    expect(mocks.applyWallpaperMode).not.toHaveBeenCalled();
+  });
+
+  test("an apply uses the theme the view displays, not a different draft", async () => {
+    mocks.availableThemeIds.mockReturnValue(["Sunrise", "Draft"]);
+    mocks.resolveMonitorThemes.mockImplementation(
+      async (
+        mode: unknown,
+        _monitors: string[],
+        change?: { themeId: string },
+      ) => ({
+        unified: true,
+        themes: [
+          { monitorId: "all", themeId: change?.themeId ?? "Sunrise" },
+          { monitorId: "MON", themeId: change?.themeId ?? "Sunrise" },
+        ],
+        configured: ["all", "MON"],
+        mode: change
+          ? {
+              mode: "fixed" as const,
+              monitor_specific_wallpapers: change.themeId,
+            }
+          : mode,
+      }),
+    );
+    const store = await freshFixedStore();
+    await store.syncFromConfig(mocks.settingsStore.config);
+    flush();
+    store.setMonitorTheme("all", "Draft");
+    flush();
+
+    // The Displays card still shows the live Sunrise theme; its Apply button must
+    // commit Sunrise, leaving the Draft preview for the stage to apply.
+    await store.applyScope("all", "Sunrise");
+    flush();
+
+    expect(mocks.resolveMonitorThemes).toHaveBeenLastCalledWith(
+      mocks.settingsStore.config?.wallpaper_mode,
+      ["MON"],
+      {
+        monitorId: "all",
+        themeId: "Sunrise",
+        unified: true,
+        applied: false,
+      },
+    );
+    expect(mocks.applyWallpaperMode).toHaveBeenLastCalledWith({
+      mode: "fixed",
+      monitor_specific_wallpapers: "Sunrise",
+    });
+    expect(store.liveThemeForMon("all")).toBe("Sunrise");
+    expect(store.isDraftDirty("all")).toBe(true);
   });
 
   test("stopping a single monitor never becomes a stop-all request", async () => {
@@ -227,5 +308,30 @@ describe("fixed store: live state versus the draft", () => {
     expect(store.fixedStore.monitorThemes).toEqual({});
     expect(store.isDraftDirty("all")).toBe(false);
     expect(store.isApplied("all")).toBe(false);
+  });
+
+  test("a hand-edited empty theme id is treated as an empty mapping", async () => {
+    const empty = fixedConfig("");
+    mocks.settingsStore.config = empty;
+    mocks.settingsStore.saved = empty;
+    mocks.resolveMonitorThemes.mockResolvedValue({
+      unified: true,
+      themes: [
+        { monitorId: "all", themeId: "" },
+        { monitorId: "MON", themeId: "" },
+      ],
+      configured: ["all", "MON"],
+      mode: empty.wallpaper_mode,
+    });
+    const store = await freshFixedStore();
+
+    await store.syncFromConfig(empty);
+    flush();
+
+    expect(store.fixedStore.allUnified).toBe(true);
+    expect(store.fixedStore.monitorThemes).toEqual({});
+    expect(store.isConfiguredTheme("all")).toBe(false);
+    expect(store.liveThemeForMon("all")).toBeUndefined();
+    expect(store.isDraftDirty("all")).toBe(false);
   });
 });
