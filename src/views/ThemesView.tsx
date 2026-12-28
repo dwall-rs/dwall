@@ -198,7 +198,7 @@ export function ThemesView() {
                 aria-pressed={filter() === item.value ? "true" : "false"}
                 onClick={() => setFilter(item.value)}
                 class={clsx(
-                  "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring",
                   filter() === item.value
                     ? "bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08)]"
                     : "text-muted-foreground hover:text-foreground",

@@ -74,7 +74,7 @@ export function ThemePanel(props: Props) {
   const status = () => {
     if (applied() && viewingLive()) {
       return {
-        tone: "text-success",
+        tone: "text-success-strong",
         dot: "bg-success",
         text: t("workspace.liveOn", { name: scopeName() }),
       };

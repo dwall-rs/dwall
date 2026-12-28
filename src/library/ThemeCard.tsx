@@ -61,7 +61,7 @@ export function ThemeCard(props: Props) {
     <div
       class={clsx(
         "group relative overflow-hidden rounded-[14px] border bg-card transition-colors",
-        "has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
+        "has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring",
         selected()
           ? fixed()
             ? "border-primary/60"
@@ -121,13 +121,13 @@ export function ThemeCard(props: Props) {
             class={clsx(
               "mt-0.5 truncate font-mono text-caption",
               applied()
-                ? "text-success"
+                ? "text-success-strong"
                 : needsDownload()
                   ? "text-muted-foreground"
                   : selected()
                     ? fixed()
                       ? "text-primary"
-                      : "text-warning"
+                      : "text-warning-strong"
                     : "text-muted-foreground",
             )}
           >

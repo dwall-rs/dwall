@@ -209,7 +209,7 @@ export function RandomStage() {
   return (
     <div class="grid items-start gap-5 min-[1024px]:grid-cols-[minmax(0,1fr)_320px] min-[1360px]:grid-cols-[minmax(0,1fr)_360px]">
       <Show when={inactive()}>
-        <div class="min-[1024px]:col-span-2 rounded-[12px] border border-warning/30 bg-warning-dim px-3.5 py-2.5 text-body-sm leading-relaxed text-warning">
+        <div class="min-[1024px]:col-span-2 rounded-[12px] border border-warning/30 bg-warning-dim px-3.5 py-2.5 text-body-sm leading-relaxed text-warning-strong">
           {t("workspace.randomInactive")}
         </div>
       </Show>
@@ -300,7 +300,7 @@ export function RandomStage() {
           </div>
 
           <div class="mt-2 flex items-baseline gap-2">
-            <span class="font-display text-hero font-semibold leading-none tracking-[-0.03em] text-warning">
+            <span class="font-display text-hero font-semibold leading-none tracking-[-0.03em] text-warning-strong">
               {randomStore.selected.length}
             </span>
             <span class="font-mono text-label text-muted-foreground">
@@ -331,7 +331,7 @@ export function RandomStage() {
           </div>
 
           <Show when={randomStore.selected.length === 0}>
-            <p class="mt-2.5 text-label leading-relaxed text-warning">
+            <p class="mt-2.5 text-label leading-relaxed text-warning-strong">
               {t("scope.randomEmpty")}
             </p>
           </Show>

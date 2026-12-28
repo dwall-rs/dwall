@@ -99,7 +99,7 @@ export function SettingsView() {
             failed()
               ? "border-destructive/35 bg-destructive-dim text-destructive"
               : dirty()
-                ? "border-warning/35 bg-warning-dim text-warning"
+                ? "border-warning/35 bg-warning-dim text-warning-strong"
                 : "border-border bg-card text-muted-foreground",
           )}
         >
@@ -115,7 +115,7 @@ export function SettingsView() {
               )
             }
           >
-            <Check class="size-3 text-success" />
+            <Check class="size-3 text-success-strong" />
           </Show>
           {failed()
             ? t("settings.loadFailed")
@@ -141,7 +141,7 @@ export function SettingsView() {
                   aria-current={isActive() ? "true" : undefined}
                   onClick={() => jump(section.id)}
                   class={clsx(
-                    "group flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-[9px] px-2.5 text-left text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                    "group flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-[9px] px-2.5 text-left text-body-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring",
                     isActive()
                       ? "bg-card text-foreground shadow-[inset_0_0_0_1px_var(--border)]"
                       : "text-muted-foreground hover:bg-card/60 hover:text-foreground",

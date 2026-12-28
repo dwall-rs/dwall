@@ -107,7 +107,7 @@ export function DisplaysView() {
             <div class="flex items-center gap-2">
               <h2 class="text-body font-semibold">{t("displays.unified")}</h2>
               <Show when={appliedAll()}>
-                <span class="rounded-full bg-success-dim px-2 py-0.5 font-mono text-caption text-success">
+                <span class="rounded-full bg-success-dim px-2 py-0.5 font-mono text-caption text-success-strong">
                   {t("displays.applied")}
                 </span>
               </Show>
@@ -267,7 +267,7 @@ export function DisplaysView() {
                         class={clsx(
                           "mt-1 font-mono text-caption",
                           applied()
-                            ? "text-success"
+                            ? "text-success-strong"
                             : "text-muted-foreground",
                         )}
                       >

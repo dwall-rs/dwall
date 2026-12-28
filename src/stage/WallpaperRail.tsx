@@ -72,7 +72,7 @@ export function WallpaperRail(props: Props) {
                 aria-pressed={selected() ? "true" : "false"}
                 onClick={() => props.onSelect(selected() ? null : wp.index)}
                 class={clsx(
-                  "group relative h-[72px] w-[124px] shrink-0 cursor-pointer overflow-hidden rounded-[10px] border text-left transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  "group relative h-[72px] w-[124px] shrink-0 cursor-pointer overflow-hidden rounded-[10px] border text-left transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring",
                   selected()
                     ? "border-primary shadow-[0_0_0_2px_color-mix(in_oklch,var(--primary),transparent_72%)]"
                     : matched()

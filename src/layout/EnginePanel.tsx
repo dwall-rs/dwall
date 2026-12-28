@@ -173,7 +173,7 @@ export function EnginePanel() {
 
         <Show when={engineStore.lastError}>
           {(error) => (
-            <div class="mt-2.5 flex items-start gap-1.5 text-label leading-relaxed text-warning">
+            <div class="mt-2.5 flex items-start gap-1.5 text-label leading-relaxed text-warning-strong">
               <TriangleAlert class="mt-0.5 size-3 shrink-0" />
               <p data-selectable class="line-clamp-3 min-w-0" title={error()}>
                 {error()}

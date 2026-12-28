@@ -101,7 +101,7 @@ function LinkRow(props: {
     <button
       type="button"
       onClick={props.onClick}
-      class="group flex cursor-pointer items-center gap-3 border-b border-border px-3.5 py-3 text-left transition-colors last:border-b-0 hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      class="group flex cursor-pointer items-center gap-3 border-b border-border px-3.5 py-3 text-left transition-colors last:border-b-0 hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
     >
       <span class="grid size-8 shrink-0 place-items-center rounded-[9px] bg-accent text-accent-foreground">
         {props.icon}
