@@ -207,7 +207,7 @@ export function RandomStage() {
   const inactive = () => !randomStore.applied;
 
   return (
-    <div class="grid items-start gap-5 min-[1400px]:grid-cols-[minmax(0,1fr)_360px]">
+    <div class="grid items-start gap-5 min-[1024px]:grid-cols-[minmax(0,1fr)_320px] min-[1360px]:grid-cols-[minmax(0,1fr)_360px]">
       <Show when={inactive()}>
         <div class="min-[1024px]:col-span-2 rounded-[12px] border border-warning/30 bg-warning-dim px-3.5 py-2.5 text-body-sm leading-relaxed text-warning">
           {t("workspace.randomInactive")}
