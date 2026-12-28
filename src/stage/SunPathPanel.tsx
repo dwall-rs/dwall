@@ -4,7 +4,7 @@
 import type { SolarPosition, Wallpaper } from "@/models/types";
 import { getSolarPath, type SolarPath } from "@/ipc";
 import { t } from "@/i18n";
-import { settingsStore } from "@/store/settings.store";
+import { appliedPositionSource } from "@/hooks/useSolarPosition";
 import { clsx, formatAngle } from "@/utils";
 import {
   createEffect,
@@ -58,7 +58,9 @@ export function SunPathPanel(props: Props) {
   // arc instead of taking the stage down with it.
   createEffect(
     () => ({
-      source: settingsStore.config?.position_source,
+      // The arc and the live sun marker describe the same observer: both follow the
+      // saved position source, not the coordinates being edited in Settings.
+      source: appliedPositionSource(),
       tick: reloadTick(),
     }),
     (query) => {
