@@ -44,8 +44,11 @@ export function SettingsView() {
 
   const jump = (id: string) => {
     setActive(id);
+    const reduce =
+      globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ??
+      false;
     document.getElementById(id)?.scrollIntoView({
-      behavior: "smooth",
+      behavior: reduce ? "auto" : "smooth",
       block: "start",
     });
   };
@@ -124,10 +127,10 @@ export function SettingsView() {
         </span>
       </PageHeader>
 
-      <div class="grid items-start gap-8 min-[1050px]:grid-cols-[196px_minmax(0,1fr)]">
+      <div class="grid items-start gap-8 min-[1240px]:grid-cols-[196px_minmax(0,1fr)]">
         <nav
           aria-label={t("settings.navLabel")}
-          class="flex gap-1 overflow-x-auto pb-1 min-[1050px]:sticky min-[1050px]:top-6 min-[1050px]:flex-col min-[1050px]:overflow-visible"
+          class="flex gap-1 overflow-x-auto pb-1 min-[1240px]:sticky min-[1240px]:top-6 min-[1240px]:flex-col min-[1240px]:overflow-visible"
         >
           <For each={SECTIONS}>
             {(section) => {
