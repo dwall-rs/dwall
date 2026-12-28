@@ -73,6 +73,7 @@ export const dict: RawDictionary = {
     poolPreview: "候選池預覽",
     noThemeYet: "尚未抽取主題",
     randomInactive: "每日隨機尚未啟用；儲存候選池後生效。",
+    randomStopped: "每日隨機設定已儲存，但引擎已停止；請在側欄啟動引擎後生效。",
     noThemeDesc: "把主題加入候選池，引擎才有可選項。",
   },
 

@@ -17,6 +17,7 @@ import { resourceValue } from "@/lib/resource";
 import { t } from "@/i18n";
 import { useSolarPosition } from "@/hooks/useSolarPosition";
 import { availableThemes, themeById } from "@/store/catalog.selectors";
+import { engineStore } from "@/store/engine.store";
 import { randomStore } from "@/store/random.store";
 import { setView } from "@/store/ui.store";
 import { Button } from "@neut/ui/components/button";
@@ -29,7 +30,7 @@ import { RandomCommitRow } from "./RandomCommitRow";
 import { CalendarDays, Images, Plus } from "@lucide/solid";
 
 /** Shown while the daemon has not drawn a theme yet — and while the first draw is in flight. */
-function NoThemeCard(props: { inactive?: boolean }) {
+function NoThemeCard(props: { reason?: "inactive" | "stopped" | null }) {
   return (
     <div class="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-[18px] border border-dashed border-border-2 bg-card/50 text-center">
       <CalendarDays class="size-8 text-muted-foreground/50" />
@@ -37,9 +38,11 @@ function NoThemeCard(props: { inactive?: boolean }) {
         {t("workspace.noThemeYet")}
       </div>
       <p class="max-w-[42ch] px-4 text-body-sm leading-relaxed text-muted-foreground">
-        {props.inactive
+        {props.reason === "inactive"
           ? t("workspace.randomInactive")
-          : t("workspace.noThemeDesc")}
+          : props.reason === "stopped"
+            ? t("workspace.randomStopped")
+            : t("workspace.noThemeDesc")}
       </p>
       <Button size="sm" onClick={() => setView("themes")}>
         <Images class="size-3.5" />
@@ -204,13 +207,20 @@ export function RandomStage() {
     refresh(selection);
     reset();
   };
-  const inactive = () => !randomStore.applied;
+  // "Active" is the saved random mode plus a running engine. A stopped daemon still
+  // has the mode in config.toml, so the mode alone is not enough to claim it is live.
+  const inactiveReason = (): "inactive" | "stopped" | null => {
+    if (!randomStore.applied) return "inactive";
+    return engineStore.running ? null : "stopped";
+  };
 
   return (
     <div class="grid items-start gap-5 min-[1024px]:grid-cols-[minmax(0,1fr)_320px] min-[1360px]:grid-cols-[minmax(0,1fr)_360px]">
-      <Show when={inactive()}>
+      <Show when={inactiveReason()}>
         <div class="min-[1024px]:col-span-2 rounded-[12px] border border-warning/30 bg-warning-dim px-3.5 py-2.5 text-body-sm leading-relaxed text-warning-strong">
-          {t("workspace.randomInactive")}
+          {inactiveReason() === "stopped"
+            ? t("workspace.randomStopped")
+            : t("workspace.randomInactive")}
         </div>
       </Show>
       <div class="flex min-w-0 flex-col gap-4">
@@ -222,10 +232,10 @@ export function RandomStage() {
             />
           )}
         >
-          <Loading fallback={<NoThemeCard inactive={inactive()} />}>
+          <Loading fallback={<NoThemeCard reason={inactiveReason()} />}>
             <Show
               when={theme()}
-              fallback={<NoThemeCard inactive={inactive()} />}
+              fallback={<NoThemeCard reason={inactiveReason()} />}
             >
               {(today) => (
                 <PreviewPlate
@@ -323,7 +333,7 @@ export function RandomStage() {
             <span
               class={clsx(
                 "ml-2 size-1.5 shrink-0 rounded-full",
-                todayName() && randomStore.applied
+                todayName() && randomStore.applied && engineStore.running
                   ? "bg-success"
                   : "bg-muted-foreground",
               )}

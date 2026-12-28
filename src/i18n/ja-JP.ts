@@ -76,6 +76,8 @@ export const dict: RawDictionary = {
     noThemeYet: "まだテーマが選ばれていません",
     randomInactive:
       "毎日ランダムはまだ有効ではありません。プールを保存すると有効になります。",
+    randomStopped:
+      "毎日ランダムの設定は保存されていますが、エンジンが停止しています。サイドバーからエンジンを起動すると適用されます。",
     noThemeDesc: "毎日のプールにテーマを追加すると、エンジンが選べます。",
   },
 

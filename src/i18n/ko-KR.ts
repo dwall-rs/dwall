@@ -75,6 +75,8 @@ export const dict: RawDictionary = {
     noThemeYet: "아직 뽑힌 테마가 없습니다",
     randomInactive:
       "일일 랜덤이 아직 활성화되지 않았습니다. 풀을 저장하면 활성화됩니다.",
+    randomStopped:
+      "일일 랜덤 설정은 저장되었지만 엔진이 중지되어 있습니다. 사이드바에서 엔진을 시작하면 적용됩니다.",
     noThemeDesc: "일일 풀에 테마를 추가하면 엔진이 고를 수 있습니다.",
   },
 

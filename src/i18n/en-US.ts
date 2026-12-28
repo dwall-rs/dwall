@@ -43,6 +43,8 @@ export const dict = {
     noThemeYet: "No theme drawn yet",
     randomInactive:
       "Daily random is not active yet. Save the pool to enable it.",
+    randomStopped:
+      "Daily random is saved, but the engine is stopped. Start the engine from the sidebar to apply it.",
     noThemeDesc:
       "Add themes to the daily pool to give the engine something to pick.",
   },
