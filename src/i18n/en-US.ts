@@ -89,7 +89,6 @@ export const dict = {
     noMonitors: "No displays found",
     noMonitorsDesc: "Reconnect a display and reload the window.",
     monitorCount: "{{ n }} displays",
-    sharedTheme: "Follows the shared theme",
     randomNote:
       "Daily random uses one theme for every display. These per-display settings take effect in fixed mode.",
     applyAll: "Apply to all displays",
@@ -158,9 +157,6 @@ export const dict = {
     east: "E·90°",
     south: "S·180°",
     west: "W·270°",
-    stats: {
-      periodValue: "24h",
-    },
   },
 
   commit: {

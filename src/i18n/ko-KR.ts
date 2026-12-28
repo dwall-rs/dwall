@@ -120,7 +120,6 @@ export const dict: RawDictionary = {
     noMonitors: "디스플레이를 찾을 수 없습니다",
     noMonitorsDesc: "디스플레이를 다시 연결하고 창을 다시 여세요.",
     monitorCount: "디스플레이 {{ n }}대",
-    sharedTheme: "공유 테마를 따름",
     randomNote:
       "일일 랜덤은 모든 디스플레이에 하나의 테마를 사용합니다. 개별 설정은 고정 모드에서 적용됩니다.",
     applyAll: "모든 디스플레이에 적용",
@@ -159,9 +158,6 @@ export const dict: RawDictionary = {
     east: "동·90°",
     south: "남·180°",
     west: "서·270°",
-    stats: {
-      periodValue: "24시간",
-    },
   },
 
   commit: {

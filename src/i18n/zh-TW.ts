@@ -117,7 +117,6 @@ export const dict: RawDictionary = {
     noMonitors: "未找到顯示器",
     noMonitorsDesc: "重新連接顯示器並重新開啟視窗。",
     monitorCount: "{{ n }} 台顯示器",
-    sharedTheme: "跟隨共用主題",
     randomNote:
       "每日隨機模式為所有顯示器共用一套主題；按顯示器設定僅在固定模式下生效。",
     applyAll: "套用到所有顯示器",
@@ -155,9 +154,6 @@ export const dict: RawDictionary = {
     east: "東·90°",
     south: "南·180°",
     west: "西·270°",
-    stats: {
-      periodValue: "24 小時",
-    },
   },
 
   commit: {

@@ -122,7 +122,6 @@ export const dict: RawDictionary = {
     noMonitorsDesc:
       "ディスプレイを接続し直して、ウィンドウを再度開いてください。",
     monitorCount: "{{ n }} 台のディスプレイ",
-    sharedTheme: "共有テーマに従う",
     randomNote:
       "毎日ランダムではすべてのディスプレイで1つのテーマを使います。個別設定は固定モードで有効になります。",
     applyAll: "すべてのディスプレイに適用",
@@ -161,9 +160,6 @@ export const dict: RawDictionary = {
     east: "東·90°",
     south: "南·180°",
     west: "西·270°",
-    stats: {
-      periodValue: "24 時間",
-    },
   },
 
   commit: {
