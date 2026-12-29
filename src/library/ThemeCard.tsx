@@ -121,10 +121,7 @@ export function ThemeCard(props: Props) {
             {theme().name}
           </div>
           <Show when={sharedName()}>
-            <div
-              class="truncate font-mono text-caption text-muted-foreground"
-              title={theme().id}
-            >
+            <div class="truncate font-mono text-caption text-muted-foreground">
               {theme().id}
             </div>
           </Show>
