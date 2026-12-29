@@ -130,6 +130,11 @@ export function FixedStage() {
   const scopeName = () =>
     monitorById(scopeKey())?.name ?? t("workspace.allDisplays");
 
+  // Before the catalog has answered there is no theme to judge: the empty fallback
+  // theme must read as loading, not as an installed theme whose frames are missing.
+  const catalogLoading = () =>
+    catalogStore.status === "idle" || catalogStore.status === "loading";
+
   const retryWallpapers = (reset: () => void) => {
     refresh(wallpapers);
     reset();
@@ -168,6 +173,7 @@ export function FixedStage() {
               wallpaper={active()}
               matchedIndex={matchedIndex()}
               onSelect={selectWallpaper}
+              loading={catalogLoading()}
             />
 
             <Show when={theme().needsDownload && !installed()}>
@@ -223,6 +229,7 @@ export function FixedStage() {
             <ThemePanel
               theme={theme()}
               frameCount={unique().length}
+              loading={catalogLoading()}
               onChangeTheme={() => setView("themes")}
             />
           </Loading>
