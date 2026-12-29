@@ -26,16 +26,21 @@ export const isTodaySelection = (
   !!selection && selection.theme_id !== "" && selection.date === today;
 
 /**
- * Why the random stage is not live: an unsaved or empty pool needs saving, a stopped
- * engine needs starting, and an unchecked status is still unknown (null).
+ * Why the random stage is not live: random mode is not applied or a ready catalog has
+ * an empty saved pool (both need saving a pool), a stopped engine needs starting, and
+ * an unchecked status is still unknown (null). An unloaded catalog also yields null for
+ * an empty pool: the saved pool is derived from available themes, so before the catalog
+ * arrives an empty list is not evidence that the configured pool is empty.
  */
 export const randomInactiveReason = (state: {
   applied: boolean;
   savedCount: number;
+  catalogReady: boolean;
   engineChecked: boolean;
   engineRunning: boolean;
 }): RandomInactiveReason => {
-  if (!state.applied || state.savedCount === 0) return "inactive";
+  if (!state.applied) return "inactive";
+  if (state.catalogReady && state.savedCount === 0) return "inactive";
   if (!state.engineChecked) return null;
   return state.engineRunning ? null : "stopped";
 };

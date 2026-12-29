@@ -18,6 +18,7 @@ import { resourceValue } from "@/lib/resource";
 import { t } from "@/i18n";
 import { useSolarPosition } from "@/hooks/useSolarPosition";
 import { availableThemes, themeById } from "@/store/catalog.selectors";
+import { catalogStore } from "@/store/catalog.store";
 import { engineStore } from "@/store/engine.store";
 import { randomStore } from "@/store/random.store";
 import { setView } from "@/store/ui.store";
@@ -209,11 +210,13 @@ export function RandomStage() {
     reset();
   };
   // "Active" is the saved random mode plus a running engine. A stopped daemon still
-  // has the mode in config.toml, so the mode alone is not enough to claim it is live.
+  // has the mode in config.toml, so the mode alone is not enough to claim it is live;
+  // an empty pool is only "choose a pool" once the catalog can say what is available.
   const inactiveReason = () =>
     randomInactiveReason({
       applied: randomStore.applied,
       savedCount: randomStore.saved.length,
+      catalogReady: catalogStore.status === "ready",
       engineChecked: engineStore.checked,
       engineRunning: engineStore.running,
     });

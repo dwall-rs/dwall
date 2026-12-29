@@ -45,6 +45,7 @@ describe("randomInactiveReason", () => {
   const live = {
     applied: true,
     savedCount: 2,
+    catalogReady: true,
     engineChecked: true,
     engineRunning: true,
   };
@@ -52,6 +53,24 @@ describe("randomInactiveReason", () => {
   test("an unsaved or empty pool points at saving a pool", () => {
     expect(randomInactiveReason({ ...live, applied: false })).toBe("inactive");
     expect(randomInactiveReason({ ...live, savedCount: 0 })).toBe("inactive");
+  });
+
+  test("an unloaded catalog does not turn its empty filtered pool into an inactive mode", () => {
+    expect(
+      randomInactiveReason({
+        ...live,
+        savedCount: 0,
+        catalogReady: false,
+      }),
+    ).toBeNull();
+    expect(
+      randomInactiveReason({
+        ...live,
+        savedCount: 0,
+        catalogReady: false,
+        engineRunning: false,
+      }),
+    ).toBe("stopped");
   });
 
   test("an unchecked engine status is still unknown, not stopped", () => {
