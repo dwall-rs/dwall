@@ -290,7 +290,7 @@ export const dict: RawDictionary = {
       download: "下载并安装",
       downloading: "下载中…",
       ready: "重启以完成更新",
-      failed: "检查更新失败",
+      failed: "更新失败",
       retry: "重试",
     },
   },

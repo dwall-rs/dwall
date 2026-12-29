@@ -136,6 +136,17 @@ export function UpdateCheck() {
               <TriangleAlert class="size-3.5 shrink-0" />
               {t("settings.about.failed")}
             </div>
+            <Show when={updateStore.error}>
+              {(error) => (
+                <p
+                  data-selectable
+                  title={error()}
+                  class="mt-2 max-h-24 overflow-y-auto wrap-break-word font-mono text-label leading-relaxed text-muted-foreground"
+                >
+                  {error()}
+                </p>
+              )}
+            </Show>
             <Button
               variant="outline"
               size="sm"

@@ -300,7 +300,7 @@ export const dict: RawDictionary = {
       download: "다운로드 및 설치",
       downloading: "다운로드 중…",
       ready: "재시작하여 완료",
-      failed: "업데이트 확인 실패",
+      failed: "업데이트 실패",
       retry: "다시 시도",
     },
   },

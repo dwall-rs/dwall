@@ -297,7 +297,7 @@ export const dict = {
       download: "Download & install",
       downloading: "Downloading…",
       ready: "Restart to finish",
-      failed: "Update check failed",
+      failed: "Update failed",
       retry: "Retry",
     },
   },

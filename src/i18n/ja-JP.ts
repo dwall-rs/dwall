@@ -303,7 +303,7 @@ export const dict: RawDictionary = {
       download: "ダウンロードしてインストール",
       downloading: "ダウンロード中…",
       ready: "再起動して完了",
-      failed: "更新の確認に失敗しました",
+      failed: "更新に失敗しました",
       retry: "再試行",
     },
   },
