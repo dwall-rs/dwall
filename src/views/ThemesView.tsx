@@ -6,6 +6,7 @@ import { ModeToggle } from "@/layout/ModeToggle";
 import { Button } from "@neut/ui/components/button";
 import { Input } from "@neut/ui/components/input";
 import { plural, t } from "@/i18n";
+import { themeMatchesQuery } from "@/models/themes";
 import { reloadCatalog } from "@/store/bootstrap";
 import { catalogStore } from "@/store/catalog.store";
 import {
@@ -60,17 +61,9 @@ export function ThemesView() {
   );
 
   const list = createMemo(() => {
-    const q = query().trim().toLowerCase();
+    const q = query();
     return all().filter((theme) => {
-      // A shared name is disambiguated on the card by its id, so the search box has
-      // to find the id as well.
-      if (
-        q &&
-        !theme.name.toLowerCase().includes(q) &&
-        !theme.id.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
+      if (!themeMatchesQuery(theme, q)) return false;
       if (filter() === "installed" && theme.needsDownload) return false;
       if (filter() === "download" && !theme.needsDownload) return false;
       return true;

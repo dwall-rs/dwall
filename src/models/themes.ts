@@ -80,6 +80,23 @@ export const themeDisplayLabel = (
 };
 
 /**
+ * Whether a theme matches the library search query. Both the display name and the id
+ * (the custom directory name) match, case-insensitively; an empty or whitespace-only
+ * query matches everything.
+ */
+export const themeMatchesQuery = (
+  theme: { id: string; name: string },
+  query: string,
+): boolean => {
+  const q = query.trim().toLowerCase();
+  return (
+    q === "" ||
+    theme.name.toLowerCase().includes(q) ||
+    theme.id.toLowerCase().includes(q)
+  );
+};
+
+/**
  * Look up a theme by id:
  * - present in the catalog → return the catalog entry;
  * - id set but not in the catalog → use the id as the name (possibly a custom/installed theme);

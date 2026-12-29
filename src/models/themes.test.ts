@@ -7,6 +7,7 @@ import {
   themeById,
   themeDisplayLabel,
   themeList,
+  themeMatchesQuery,
   themeNameIsShared,
 } from "./themes";
 
@@ -115,5 +116,21 @@ describe("duplicate theme names", () => {
     expect(themeDisplayLabel(entries, { id: "Missing", name: "Missing" })).toBe(
       "Missing",
     );
+  });
+});
+
+describe("themeMatchesQuery", () => {
+  const custom = { id: "MyBigSur", name: "Big Sur" };
+
+  test("matches the display name and the id case-insensitively", () => {
+    expect(themeMatchesQuery(custom, "big sur")).toBe(true);
+    expect(themeMatchesQuery(custom, "BIG")).toBe(true);
+    expect(themeMatchesQuery(custom, "mybigsur")).toBe(true);
+    expect(themeMatchesQuery(custom, "Custom")).toBe(false);
+  });
+
+  test("an empty or whitespace-only query matches everything", () => {
+    expect(themeMatchesQuery(custom, "")).toBe(true);
+    expect(themeMatchesQuery(custom, "   ")).toBe(true);
   });
 });
