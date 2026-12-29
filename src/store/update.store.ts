@@ -5,6 +5,7 @@ import { createStore } from "solid-js";
 import { toast } from "@neut/ui/components/toast";
 import { t } from "@/i18n";
 import { checkForUpdates, type Update, relaunchApp } from "@/ipc";
+import { redactUrls } from "@/lib/redact-urls";
 import { logger } from "@/utils";
 import { settingsStore } from "./settings.store";
 import { toggleView, uiStore } from "./ui.store";
@@ -129,7 +130,10 @@ const runCheck = async (automatic: boolean) => {
 
     if (automatic) announceUpdate(update.version);
   } catch (e) {
-    log.error("Failed to check for updates", e);
+    // The check goes through DwallSettingsError, which already redacts URLs; redact
+    // again here so any future plugin-side error cannot leak a mirror token either.
+    const message = redactUrls(String(e));
+    log.error("Failed to check for updates", message);
 
     if (automatic) {
       // Back to the untouched state: the section shows its plain button again.
@@ -142,7 +146,7 @@ const runCheck = async (automatic: boolean) => {
 
     setUpdateStore((state) => {
       state.status = "error";
-      state.error = String(e);
+      state.error = message;
     });
   }
 };
@@ -201,11 +205,14 @@ const install = async () => {
       }
     });
   } catch (e) {
-    log.error("Failed to install update", e);
+    // The updater plugin downloads the installer directly and reports its raw
+    // reqwest-style error, including the mirror URL that may embed a private token.
+    const message = redactUrls(String(e));
+    log.error("Failed to install update", message);
     releasePending();
     setUpdateStore((state) => {
       state.status = "error";
-      state.error = String(e);
+      state.error = message;
     });
     return;
   }

@@ -185,6 +185,12 @@ export const dict: RawDictionary = {
     discard: "破棄",
     save: "設定を保存",
     saving: "保存中…",
+    leaveTitle: "未保存の設定があります",
+    leaveBody:
+      "保存されていない設定の変更があります。離れる前に保存するか、破棄してください。",
+    leaveStay: "編集を続ける",
+    leaveDiscard: "破棄して離れる",
+    leaveSave: "保存して離れる",
 
     appearance: {
       title: "外観と言語",
@@ -256,6 +262,9 @@ export const dict: RawDictionary = {
         "ローカルテーマとサムネイルの保存場所。変更すると既存テーマが移動します。",
       selectDir: "ディレクトリを選択",
       openDir: "フォルダを開く",
+      customThemesDir: "カスタムテーマ",
+      customThemesDirDesc:
+        "自分のテーマフォルダをここに置き、設定ウィンドウを開き直すと、ダウンロードなしでライブラリに表示されます。Dwall は更新も削除もしません。",
       network: "ネットワーク",
       networkDesc:
         "テーマのダウンロードやサムネイルの読み込みには GitHub ミラーテンプレートや SOCKS5 プロキシが必要な場合があります。",
@@ -294,7 +303,7 @@ export const dict: RawDictionary = {
       download: "ダウンロードしてインストール",
       downloading: "ダウンロード中…",
       ready: "再起動して完了",
-      failed: "更新の確認に失敗しました",
+      failed: "更新に失敗しました",
       retry: "再試行",
     },
   },

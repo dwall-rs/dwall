@@ -183,6 +183,12 @@ export const dict: RawDictionary = {
     discard: "취소",
     save: "설정 저장",
     saving: "저장 중…",
+    leaveTitle: "저장되지 않은 설정",
+    leaveBody:
+      "저장되지 않은 설정 변경 사항이 있습니다. 떠나기 전에 저장하거나 변경 사항을 버리세요.",
+    leaveStay: "계속 편집",
+    leaveDiscard: "버리고 떠나기",
+    leaveSave: "저장하고 떠나기",
 
     appearance: {
       title: "모양 및 언어",
@@ -254,6 +260,9 @@ export const dict: RawDictionary = {
         "로컬 테마와 썸네일 저장 위치. 변경하면 기존 테마가 이동합니다.",
       selectDir: "디렉터리 선택",
       openDir: "폴더 열기",
+      customThemesDir: "사용자 지정 테마",
+      customThemesDirDesc:
+        "사용자 테마 폴더를 여기에 넣고 설정 창을 다시 열면 다운로드 없이 라이브러리에 표시됩니다. Dwall은 이를 업데이트하거나 삭제하지 않습니다.",
       network: "네트워크",
       networkDesc:
         "테마 다운로드나 썸네일 로딩에는 GitHub 미러 템플릿 또는 SOCKS5 프록시가 필요할 수 있습니다.",
@@ -291,7 +300,7 @@ export const dict: RawDictionary = {
       download: "다운로드 및 설치",
       downloading: "다운로드 중…",
       ready: "재시작하여 완료",
-      failed: "업데이트 확인 실패",
+      failed: "업데이트 실패",
       retry: "다시 시도",
     },
   },

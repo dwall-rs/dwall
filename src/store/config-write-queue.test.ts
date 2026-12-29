@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { queueConfigWrite } from "./config-write-queue";
+import { queueConfigWrite, waitForConfigWrites } from "./config-write-queue";
 
 describe("config write queue", () => {
   test("runs writes in the order they were requested", async () => {
@@ -41,5 +41,45 @@ describe("config write queue", () => {
     await after;
 
     expect(order).toEqual(["failing", "after"]);
+  });
+
+  test("waiting for the queue covers writes queued before and during the wait", async () => {
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    let drained = false;
+
+    const first = queueConfigWrite(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        }),
+    );
+    const waiting = waitForConfigWrites().then(() => {
+      drained = true;
+    });
+    const second = queueConfigWrite(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseSecond = resolve;
+        }),
+    );
+
+    releaseFirst();
+    await first;
+    await Promise.resolve();
+    expect(drained).toBe(false);
+
+    releaseSecond();
+    await Promise.all([second, waiting]);
+    expect(drained).toBe(true);
+  });
+
+  test("a failed write still lets the wait settle", async () => {
+    const failing = queueConfigWrite(async () => {
+      throw new Error("write refused");
+    });
+
+    await expect(waitForConfigWrites()).resolves.toBeUndefined();
+    await expect(failing).rejects.toThrow("write refused");
   });
 });

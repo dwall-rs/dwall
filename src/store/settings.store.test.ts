@@ -296,6 +296,80 @@ describe("settings store: the draft", () => {
     expect(store.isConfigDirty(store.settingsStore)).toBe(false);
     expect(store.settingsStore.config?.interval).toBe(15);
   });
+
+  test("discarding after an in-flight save waits and restores the committed snapshot", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    let finishWrite!: () => void;
+    mocks.writeConfigFile.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishWrite = resolve;
+        }),
+    );
+
+    const store = await freshStore();
+    await store.load();
+    store.patch({ interval: 30 });
+    flush();
+
+    const saving = store.save();
+    await vi.waitFor(() =>
+      expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1),
+    );
+    const discarding = store.discardAfterWrites();
+    await Promise.resolve();
+
+    // The write has not landed yet, so the discard must not restore the stale snapshot.
+    expect(store.isConfigDirty(store.settingsStore)).toBe(true);
+    expect(store.settingsStore.config?.interval).toBe(30);
+
+    finishWrite();
+    await saving;
+    await discarding;
+    flush();
+
+    expect(store.settingsStore.config?.interval).toBe(30);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(false);
+  });
+
+  test("discarding after an in-flight apply waits and restores the applied mode", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    let finishApply!: () => void;
+    mocks.applyTheme.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishApply = resolve;
+        }),
+    );
+
+    const store = await freshStore();
+    await store.load();
+
+    const applying = store.applyWallpaperMode({
+      mode: "random",
+      pool: ["Big Sur"],
+    });
+    await vi.waitFor(() => expect(mocks.applyTheme).toHaveBeenCalledTimes(1));
+    store.patch({ interval: 60 });
+    flush();
+    expect(store.settingsStore.config?.interval).toBe(60);
+
+    const discarding = store.discardAfterWrites();
+    await Promise.resolve();
+    expect(store.settingsStore.config?.interval).toBe(60);
+
+    finishApply();
+    await applying;
+    await discarding;
+    flush();
+
+    expect(store.settingsStore.config?.wallpaper_mode).toEqual({
+      mode: "random",
+      pool: ["Big Sur"],
+    });
+    expect(store.settingsStore.config?.interval).toBe(15);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(false);
+  });
 });
 
 describe("settings store: writing", () => {
@@ -313,6 +387,38 @@ describe("settings store: writing", () => {
     expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1);
     expect(mocks.writeConfigFile.mock.calls[0][0].interval).toBe(30);
     expect(store.settingsStore.saving).toBe(false);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(false);
+  });
+
+  test("a row save writes only its field and leaves other pending edits dirty", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    mocks.writeConfigFile.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.load();
+    // Two edits are pending; saving the interval row must not commit the lock-screen
+    // switch the user has not confirmed.
+    store.patch({ interval: 30, lock_screen_wallpaper_enabled: false });
+    await store.save(["interval"]);
+    flush();
+
+    const written = mocks.writeConfigFile.mock.calls[0][0] as Config;
+    expect(written.interval).toBe(30);
+    expect(written.lock_screen_wallpaper_enabled).toBe(true);
+    expect(store.settingsStore.saved?.interval).toBe(30);
+    expect(store.settingsStore.saved?.lock_screen_wallpaper_enabled).toBe(true);
+    expect(store.settingsStore.config?.lock_screen_wallpaper_enabled).toBe(
+      false,
+    );
+    expect(store.isConfigDirty(store.settingsStore)).toBe(true);
+
+    // The page-level save still commits the whole draft.
+    await store.save();
+    flush();
+    expect(
+      (mocks.writeConfigFile.mock.calls[1][0] as Config)
+        .lock_screen_wallpaper_enabled,
+    ).toBe(false);
     expect(store.isConfigDirty(store.settingsStore)).toBe(false);
   });
 
@@ -736,6 +842,47 @@ describe("settings store: moving the themes directory", () => {
       "D:\\themes",
     );
     expect(store.settingsStore.movingDirectory).toBe(false);
+  });
+
+  test("a save during a directory move is not dropped and the move's path wins", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    let release: (() => void) | undefined;
+    mocks.moveDirectory.mockReturnValue(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    mocks.writeConfigFile.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.load();
+    store.patch({ interval: 30 });
+    flush();
+
+    const moving = store.changeThemesDirectory("D:\\themes");
+    flush();
+    expect(store.settingsStore.movingDirectory).toBe(true);
+    await expect(store.save()).resolves.toBe(true);
+    expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1);
+    const duringMove = mocks.writeConfigFile.mock.calls[0][0] as Config;
+    expect(duringMove.interval).toBe(30);
+    expect(duringMove.themes_directory).toBe(
+      "C:\\Users\\test\\AppData\\Roaming\\dwall\\themes",
+    );
+
+    release?.();
+    await moving;
+    flush();
+
+    // The move persists its new path after the save; its snapshot carries the saved
+    // interval and overwrites the old directory the save still saw.
+    expect(mocks.writeConfigFile).toHaveBeenCalledTimes(2);
+    const afterMove = mocks.writeConfigFile.mock.calls[1][0] as Config;
+    expect(afterMove.themes_directory).toBe("D:\\themes");
+    expect(afterMove.interval).toBe(30);
+    expect(store.settingsStore.saved?.themes_directory).toBe("D:\\themes");
+    expect(store.settingsStore.saved?.interval).toBe(30);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(false);
   });
 
   test("a failed save moves the themes directory back", async () => {

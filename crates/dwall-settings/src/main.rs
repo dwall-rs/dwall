@@ -75,6 +75,7 @@ fn main() -> DwallSettingsResult<()> {
             commands::download::cancel_theme_download_cmd,
             commands::system::request_location_permission,
             commands::window::open_dir,
+            commands::window::open_custom_themes_dir,
             commands::window::open_url,
             commands::window::open_log_dir,
             commands::window::set_titlebar_color_mode,

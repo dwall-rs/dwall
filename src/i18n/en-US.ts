@@ -179,6 +179,12 @@ export const dict = {
     discard: "Discard",
     save: "Save configuration",
     saving: "Saving…",
+    leaveTitle: "Unsaved settings changes",
+    leaveBody:
+      "You have unsaved settings changes. Save them before leaving, or discard them.",
+    leaveStay: "Keep editing",
+    leaveDiscard: "Discard and leave",
+    leaveSave: "Save and leave",
 
     appearance: {
       title: "Appearance & language",
@@ -251,6 +257,9 @@ export const dict = {
         "Where local themes and thumbnails are stored. Changing it moves the existing themes.",
       selectDir: "Select directory",
       openDir: "Open folder",
+      customThemesDir: "Custom themes",
+      customThemesDirDesc:
+        "Drop your own theme folders here, then reopen the settings window to see them in the library without downloading. Dwall does not update or remove them.",
       network: "Network",
       networkDesc:
         "Downloading themes or loading thumbnails may need a GitHub mirror template or a SOCKS5 proxy.",
@@ -288,7 +297,7 @@ export const dict = {
       download: "Download & install",
       downloading: "Downloading…",
       ready: "Restart to finish",
-      failed: "Update check failed",
+      failed: "Update failed",
       retry: "Retry",
     },
   },

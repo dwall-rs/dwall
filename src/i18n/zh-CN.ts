@@ -176,6 +176,11 @@ export const dict: RawDictionary = {
     discard: "放弃",
     save: "保存配置",
     saving: "写入中…",
+    leaveTitle: "设置尚未保存",
+    leaveBody: "你有尚未保存的设置更改。离开前请保存，或放弃这些更改。",
+    leaveStay: "继续编辑",
+    leaveDiscard: "放弃并离开",
+    leaveSave: "保存并离开",
 
     appearance: {
       title: "外观与语言",
@@ -245,6 +250,9 @@ export const dict: RawDictionary = {
         "本地主题与缩略图的存放位置。切换目录会把现有主题迁移过去。",
       selectDir: "选择目录",
       openDir: "打开目录",
+      customThemesDir: "自定义主题",
+      customThemesDirDesc:
+        "把你自己的主题文件夹放在这里，重新打开设置窗口后它们会直接出现在主题库中，无需下载；Dwall 不会更新或删除它们。",
       network: "网络设置",
       networkDesc:
         "下载主题或者加载缩略图失败时可能需要配置网络，包括 Github 镜像模板和 SOCKS5 代理。",
@@ -282,7 +290,7 @@ export const dict: RawDictionary = {
       download: "下载并安装",
       downloading: "下载中…",
       ready: "重启以完成更新",
-      failed: "检查更新失败",
+      failed: "更新失败",
       retry: "重试",
     },
   },

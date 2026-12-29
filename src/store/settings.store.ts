@@ -20,7 +20,7 @@ import {
 import { toast } from "@neut/ui/components/toast";
 import { t } from "@/i18n";
 import { logger } from "@/utils";
-import { queueConfigWrite } from "./config-write-queue";
+import { queueConfigWrite, waitForConfigWrites } from "./config-write-queue";
 import { refresh as refreshEngine } from "./engine.store";
 import { setMode } from "./mode.store";
 import { registerStoppedSync } from "./settings-refresh";
@@ -310,7 +310,29 @@ const patchSocks5 = (p: Partial<Socks5>) => {
   });
 };
 
-const saveNow = async (): Promise<boolean> => {
+/**
+ * Builds the configuration a save writes: the whole draft for the page-level save, or
+ * the saved snapshot with only the named fields taken from the draft for a row's own
+ * save button. A row's switch must not commit half-finished edits elsewhere on the page.
+ */
+const snapshotForSave = (
+  draft: Config,
+  saved: Config | null,
+  fields: readonly (keyof Config)[] | undefined,
+): Config => {
+  if (fields === undefined || !saved) return snapshot(draft);
+
+  const committed = snapshot(saved);
+  const next = snapshot(draft);
+  for (const field of fields) {
+    (committed as Record<string, unknown>)[field] = next[field];
+  }
+  return committed;
+};
+
+const saveNow = async (
+  fields?: readonly (keyof Config)[],
+): Promise<boolean> => {
   // Solid's client store applies a write when the reactive queue flushes (the next
   // microtask). A handler that patches a field and immediately calls save()/ok() in the
   // same tick (a Switch toggle, a section's save button, Ctrl+S after blur) would
@@ -328,7 +350,11 @@ const saveNow = async (): Promise<boolean> => {
 
   // Snapshot before awaiting: an edit made while the write is in flight is not in
   // the file that was sent, so it must stay dirty after the save completes.
-  const toSave = snapshot(settingsStore.config);
+  const toSave = snapshotForSave(
+    settingsStore.config,
+    settingsStore.saved,
+    fields,
+  );
 
   try {
     await writeConfigFile(toSave);
@@ -348,13 +374,13 @@ const saveNow = async (): Promise<boolean> => {
 };
 
 /**
- * Saves the draft, after every earlier configuration write has finished.
- *
- * The write itself is `saveNow`; the queue is what keeps a save from overtaking an
- * apply or a stop that was already running, and from writing a snapshot older than
- * the one the previous operation committed.
+ * Saves the draft, or only the named fields of it when a row's save button names its
+ * own. The queue is what keeps a save from overtaking an apply or a stop that was
+ * already running, and from writing a snapshot older than the one the previous
+ * operation committed.
  */
-const save = (): Promise<boolean> => queueConfigWrite(saveNow);
+const save = (fields?: readonly (keyof Config)[]): Promise<boolean> =>
+  queueConfigWrite(() => saveNow(fields));
 
 /**
  * Write wallpaper_mode and apply it to the engine (write the config file + restart the daemon).
@@ -428,6 +454,18 @@ const discard = () => {
     state.config = snapshot(saved);
     state.saveError = null;
   });
+};
+
+/**
+ * Discards the draft once every configuration write already in flight has settled.
+ *
+ * A row save or a theme apply replaces `saved` when it completes; restoring the
+ * snapshot before that would leave the page dirty with the old value after the write
+ * landed. The leave dialog awaits this before closing the window or changing views.
+ */
+const discardAfterWrites = async () => {
+  await waitForConfigWrites();
+  discard();
 };
 
 /** Moves an already-resolved directory and persists the configuration. */
@@ -579,6 +617,7 @@ export {
   save,
   applyWallpaperMode,
   discard,
+  discardAfterWrites,
   isConfigDirty,
   saveFromShortcut,
   changeThemesDirectory,

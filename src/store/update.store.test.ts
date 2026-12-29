@@ -233,4 +233,26 @@ describe("update store: install and restart", () => {
 
     expect(mocks.toastError).toHaveBeenCalledTimes(1);
   });
+
+  test("an install failure does not keep a token-bearing mirror URL", async () => {
+    const handle = updateHandle("0.3.0");
+    handle.downloadAndInstall.mockRejectedValue(
+      new Error(
+        "error sending request for url (https://user:token@ghproxy.example/https://github.com/dwall-rs/dwall/releases/download/v1/setup.exe)",
+      ),
+    );
+    mocks.checkForUpdates.mockResolvedValue(handle);
+
+    const store = await freshStore();
+    await store.check();
+    await store.install();
+
+    expect(store.updateStore.status).toBe("error");
+    expect(store.updateStore.error).toContain(
+      "error sending request for url (<url>)",
+    );
+    expect(store.updateStore.error).not.toContain("token");
+    expect(store.updateStore.error).not.toContain("ghproxy.example");
+    expect(store.updateStore.error).not.toContain("https://");
+  });
 });

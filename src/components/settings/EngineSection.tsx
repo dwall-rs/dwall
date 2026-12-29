@@ -103,7 +103,7 @@ export function EngineSection() {
     if (!path) return;
 
     patch({ battery_wallpaper: path });
-    void ok("batteryWallpaper");
+    void ok("batteryWallpaper", ["battery_wallpaper"]);
   };
 
   // `createResource` is gone in 2.0: the check is an async memo, re-asked with
@@ -188,7 +188,7 @@ export function EngineSection() {
                   )
                 }
                 onClick={() => {
-                  void ok("interval");
+                  void ok("interval", ["interval"]);
                 }}
               />
             </InputGroupAddon>
@@ -208,7 +208,7 @@ export function EngineSection() {
               // daemon applied it until the user finished typing; the row's own save
               // button is what commits coordinates.
               setPositionType(checked ? "AUTOMATIC" : "MANUAL");
-              if (checked) void ok("coord");
+              if (checked) void ok("coord", ["position_source"]);
             }}
           />
         }
@@ -225,7 +225,7 @@ export function EngineSection() {
                 value={positionCacheMode()}
                 onValueChange={(value) => {
                   setPositionCacheMode(value as PositionCacheMode);
-                  void ok("positionCache");
+                  void ok("positionCache", ["position_source"]);
                 }}
               >
                 <SelectTrigger class="min-w-38" variant="outline">
@@ -269,7 +269,7 @@ export function EngineSection() {
                         )
                       }
                       onClick={() => {
-                        void ok("positionCache");
+                        void ok("positionCache", ["position_source"]);
                       }}
                     />
                   </InputGroupAddon>
@@ -337,7 +337,7 @@ export function EngineSection() {
               <Button
                 size="sm"
                 disabled={settingsStore.saving}
-                onClick={() => void ok("manual")}
+                onClick={() => void ok("manual", ["position_source"])}
               >
                 <Save class="size-3.5" />
                 {t("settings.engine.save")}
@@ -355,7 +355,7 @@ export function EngineSection() {
             checked={settingsStore.config?.lock_screen_wallpaper_enabled}
             onCheckedChange={(checked) => {
               patch({ lock_screen_wallpaper_enabled: checked });
-              void ok("lock");
+              void ok("lock", ["lock_screen_wallpaper_enabled"]);
             }}
           />
         }
@@ -369,7 +369,7 @@ export function EngineSection() {
             checked={settingsStore.config?.auto_detect_color_scheme}
             onCheckedChange={(checked) => {
               setAutoDetectColorScheme(checked);
-              void ok("scheme");
+              void ok("scheme", ["auto_detect_color_scheme"]);
             }}
           />
         }
@@ -439,7 +439,7 @@ export function EngineSection() {
             }
             onCheckedChange={(checked) => {
               patch({ dark_on_battery: checked });
-              void ok("batteryDark");
+              void ok("batteryDark", ["dark_on_battery"]);
             }}
           />
         }
@@ -478,7 +478,7 @@ export function EngineSection() {
                   void chooseBatteryWallpaper();
                 } else {
                   patch({ battery_wallpaper: null });
-                  void ok("batteryWallpaper");
+                  void ok("batteryWallpaper", ["battery_wallpaper"]);
                 }
               }}
             />

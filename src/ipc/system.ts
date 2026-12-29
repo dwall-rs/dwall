@@ -10,4 +10,8 @@ export const requestLocationPermission = async () =>
 export const openDir = async (dirPath: string) =>
   invoke<void>("open_dir", { dirPath });
 
+/** Opens the configured custom themes directory, creating it when it is missing. */
+export const openCustomThemesDir = async () =>
+  invoke<void>("open_custom_themes_dir");
+
 export const openLogDir = async () => invoke<void>("open_log_dir");
