@@ -252,7 +252,7 @@ export const dict: RawDictionary = {
       openDir: "開啟目錄",
       customThemesDir: "自訂主題",
       customThemesDirDesc:
-        "把你的主題資料夾放在這裡，它們會直接出現在主題庫中，無需下載；Dwall 不會更新或刪除它們。",
+        "把你的主題資料夾放在這裡，重新開啟設定視窗後它們會直接出現在主題庫中，無需下載；Dwall 不會更新或刪除它們。",
       network: "網絡設定",
       networkDesc:
         "下載主題或載入縮圖失敗時可能需要設定網絡，包括 Github 鏡像模板和 SOCKS5 代理。",

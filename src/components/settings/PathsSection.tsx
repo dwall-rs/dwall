@@ -14,7 +14,7 @@ import {
 import { isSocks5 } from "@/models/config";
 import { t } from "@/i18n";
 import { toast } from "@neut/ui/components/toast";
-import { openDir, openUrl, pickDirectory } from "@/ipc";
+import { openCustomThemesDir, openDir, openUrl, pickDirectory } from "@/ipc";
 import { runExternalAction } from "@/lib/external-action";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
@@ -114,6 +114,7 @@ export function PathsSection() {
       />
 
       <SettingsRow
+        stacked
         label={t("settings.paths.customThemesDir")}
         desc={t("settings.paths.customThemesDirDesc")}
         control={
@@ -134,13 +135,10 @@ export function PathsSection() {
                 class="shadow-[inset_0_0_0_1px_var(--border-2)]"
                 disabled={!settingsStore.config?.customized_themes_directory}
                 onClick={() => {
-                  const dir = settingsStore.config?.customized_themes_directory;
-                  if (dir) {
-                    void runExternalAction(
-                      "open the custom themes directory",
-                      () => openDir(dir),
-                    );
-                  }
+                  void runExternalAction(
+                    "open the custom themes directory",
+                    () => openCustomThemesDir(),
+                  );
                 }}
               >
                 <ExternalLink class="size-3.5" />

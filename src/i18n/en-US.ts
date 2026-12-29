@@ -259,7 +259,7 @@ export const dict = {
       openDir: "Open folder",
       customThemesDir: "Custom themes",
       customThemesDirDesc:
-        "Drop your own theme folders here; they appear in the library without downloading. Dwall does not update or remove them.",
+        "Drop your own theme folders here, then reopen the settings window to see them in the library without downloading. Dwall does not update or remove them.",
       network: "Network",
       networkDesc:
         "Downloading themes or loading thumbnails may need a GitHub mirror template or a SOCKS5 proxy.",

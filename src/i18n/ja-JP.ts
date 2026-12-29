@@ -264,7 +264,7 @@ export const dict: RawDictionary = {
       openDir: "フォルダを開く",
       customThemesDir: "カスタムテーマ",
       customThemesDirDesc:
-        "自分のテーマフォルダをここに置くと、ダウンロードなしでライブラリに表示されます。Dwall は更新も削除もしません。",
+        "自分のテーマフォルダをここに置き、設定ウィンドウを開き直すと、ダウンロードなしでライブラリに表示されます。Dwall は更新も削除もしません。",
       network: "ネットワーク",
       networkDesc:
         "テーマのダウンロードやサムネイルの読み込みには GitHub ミラーテンプレートや SOCKS5 プロキシが必要な場合があります。",

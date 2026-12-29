@@ -252,7 +252,7 @@ export const dict: RawDictionary = {
       openDir: "打开目录",
       customThemesDir: "自定义主题",
       customThemesDirDesc:
-        "把你自己的主题文件夹放在这里，它们会直接出现在主题库中，无需下载；Dwall 不会更新或删除它们。",
+        "把你自己的主题文件夹放在这里，重新打开设置窗口后它们会直接出现在主题库中，无需下载；Dwall 不会更新或删除它们。",
       network: "网络设置",
       networkDesc:
         "下载主题或者加载缩略图失败时可能需要配置网络，包括 Github 镜像模板和 SOCKS5 代理。",
