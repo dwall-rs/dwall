@@ -210,7 +210,11 @@ export function RandomStage() {
   // "Active" is the saved random mode plus a running engine. A stopped daemon still
   // has the mode in config.toml, so the mode alone is not enough to claim it is live.
   const inactiveReason = (): "inactive" | "stopped" | null => {
-    if (!randomStore.applied) return "inactive";
+    // A saved random mode with an empty pool (only reachable by hand-editing
+    // config.toml) cannot draw anything: point at saving a pool, like the sidebar's
+    // theme-selection action does, rather than at an engine start that will not happen.
+    if (!randomStore.applied || randomStore.saved.length === 0)
+      return "inactive";
     // Before the first successful status read, false does not mean stopped.
     if (!engineStore.checked) return null;
     return engineStore.running ? null : "stopped";
