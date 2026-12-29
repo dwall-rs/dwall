@@ -2,7 +2,12 @@ import { describe, expect, test } from "vitest";
 
 import type { CatalogTheme } from "@/ipc";
 
-import { themeById, themeList } from "./themes";
+import {
+  duplicateThemeNames,
+  themeById,
+  themeList,
+  themeNameIsShared,
+} from "./themes";
 
 const entry = (over: Partial<CatalogTheme>): CatalogTheme => ({
   id: "Big Sur",
@@ -73,5 +78,26 @@ describe("themeById", () => {
       undefined,
     );
     expect(theme.id).toBe("Catalina");
+  });
+});
+
+describe("duplicate theme names", () => {
+  test("reports only names carried by more than one entry", () => {
+    const entries = [
+      entry({ id: "Big Sur", name: "Big Sur" }),
+      entry({ id: "MyBigSur", name: "Big Sur", source: "custom" }),
+      entry({ id: "Catalina", name: "Catalina" }),
+    ];
+
+    expect([...duplicateThemeNames(entries)]).toEqual(["Big Sur"]);
+    expect(themeNameIsShared(entries, "MyBigSur")).toBe(true);
+    expect(themeNameIsShared(entries, "Catalina")).toBe(false);
+    expect(themeNameIsShared(entries, undefined)).toBe(false);
+  });
+
+  test("does not flag a name that only appears once", () => {
+    const entries = [entry({ id: "Big Sur", name: "Big Sur" })];
+
+    expect(themeNameIsShared(entries, "Big Sur")).toBe(false);
   });
 });

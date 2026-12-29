@@ -3,7 +3,7 @@
 // selection target.
 import { Show } from "solid-js";
 import { t } from "@/i18n";
-import { themeById } from "@/store/catalog.selectors";
+import { themeById, themeNameIsShared } from "@/store/catalog.selectors";
 import { modeStore } from "@/store/mode.store";
 import {
   fixedStore,
@@ -26,6 +26,10 @@ export function ThemeCard(props: Props) {
   const theme = () => themeById(props.id);
   const fixed = () => modeStore.mode === "fixed";
   const needsDownload = () => theme().needsDownload;
+  const sharedName = () =>
+    themeNameIsShared(props.id) && theme().id !== theme().name;
+  const label = () =>
+    sharedName() ? `${theme().name} (${theme().id})` : theme().name;
 
   const selected = () =>
     fixed()
@@ -70,7 +74,7 @@ export function ThemeCard(props: Props) {
     >
       <button
         type="button"
-        aria-label={theme().name}
+        aria-label={label()}
         aria-pressed={selected() ? "true" : "false"}
         disabled={needsDownload()}
         onClick={onClick}
@@ -116,6 +120,14 @@ export function ThemeCard(props: Props) {
           <div class="truncate text-body font-semibold leading-tight">
             {theme().name}
           </div>
+          <Show when={sharedName()}>
+            <div
+              class="truncate font-mono text-caption text-muted-foreground"
+              title={theme().id}
+            >
+              {theme().id}
+            </div>
+          </Show>
           <div
             class={clsx(
               "mt-0.5 truncate font-mono text-caption",
