@@ -1,7 +1,7 @@
 // Responsibility: random-mode commit — pool size, unsaved state, and the save that
 // writes it to the engine. Only rendered while there is something to commit.
 import { Button } from "@neut/ui/components/button";
-import { t } from "@/i18n";
+import { plural, t } from "@/i18n";
 import { randomStore, isDirty, save, discard } from "@/store/random.store";
 import { availableThemes } from "@/store/catalog.selectors";
 import { createMemo, Show } from "solid-js";
@@ -19,8 +19,7 @@ export function RandomCommitRow() {
         <div class="flex items-start gap-2">
           <span class="mt-1 size-1.5 shrink-0 rounded-full bg-warning animate-bdot" />
           <p class="text-label leading-relaxed text-warning-strong">
-            {t("scope.randomDirty", {
-              n: randomStore.selected.length,
+            {plural("scope.randomDirty", randomStore.selected.length, {
               excluded: Math.max(
                 0,
                 availableThemes().length - randomStore.selected.length,

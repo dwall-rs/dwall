@@ -64,7 +64,7 @@ export const dict: RawDictionary = {
     nextFrame: "次のフレーム",
     fullSize: "拡大表示",
     frames: "フレーム",
-    frameCount: "{{ n }} フレーム",
+    frameCount: { one: "{{ n }} フレーム", other: "{{ n }} フレーム" },
     theme: "テーマ",
     randomSubtitle:
       "毎日プールから1つのテーマを選び、すべてのディスプレイに適用します。",
@@ -86,7 +86,7 @@ export const dict: RawDictionary = {
     filterAll: "すべて",
     filterInstalled: "インストール済み",
     filterDownload: "ダウンロード",
-    count: "{{ n }} 個のテーマ",
+    count: { one: "{{ n }} 個のテーマ", other: "{{ n }} 個のテーマ" },
     choosingFor: "{{ name }} 用に選択中",
     applied: "適用済み",
     selected: "選択中",
@@ -121,7 +121,10 @@ export const dict: RawDictionary = {
     noMonitors: "ディスプレイが見つかりません",
     noMonitorsDesc:
       "ディスプレイを接続し直して、ウィンドウを再度開いてください。",
-    monitorCount: "{{ n }} 台のディスプレイ",
+    monitorCount: {
+      one: "{{ n }} 台のディスプレイ",
+      other: "{{ n }} 台のディスプレイ",
+    },
     randomNote:
       "毎日ランダムではすべてのディスプレイで1つのテーマを使います。個別設定は固定モードで有効になります。",
     applyAll: "すべてのディスプレイに適用",
@@ -140,7 +143,10 @@ export const dict: RawDictionary = {
     clearAll: "選択を解除",
     randomEmpty:
       "候補プールが空です。エンジンが選べる壁紙がありません。少なくとも1つ残してください。",
-    randomDirty: "候補プール {{ n }} 件 · {{ excluded }} 件除外 · 未保存",
+    randomDirty: {
+      one: "候補プール {{ n }} 件 · {{ excluded }} 件除外 · 未保存",
+      other: "候補プール {{ n }} 件 · {{ excluded }} 件除外 · 未保存",
+    },
   },
 
   stage: {

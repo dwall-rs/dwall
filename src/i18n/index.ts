@@ -184,6 +184,27 @@ const dict = createRoot(() =>
 
 export const t = i18n.translator(dict, i18n.resolveTemplate);
 
+/** Count labels whose dictionary entries carry `one`/`other` forms. */
+export type PluralKey =
+  | "workspace.frameCount"
+  | "themes.count"
+  | "displays.monitorCount"
+  | "scope.randomDirty";
+
+/**
+ * Resolves a count label from its `one`/`other` dictionary forms. Languages without
+ * plural inflection repeat the same text under both keys, so call sites only pass the
+ * count and the base key; `n` is merged into the template parameters here.
+ */
+export const plural = (
+  key: PluralKey,
+  n: number,
+  params?: Record<string, unknown>,
+): string => {
+  const path = `${key}.${n === 1 ? "one" : "other"}`;
+  return t(path as Parameters<typeof t>[0], { ...params, n }) as string;
+};
+
 createRoot(() => {
   createEffect(
     () => locale(),

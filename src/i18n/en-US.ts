@@ -31,7 +31,7 @@ export const dict = {
     nextFrame: "Next frame",
     fullSize: "View full size",
     frames: "Frames",
-    frameCount: "{{ n }} frames",
+    frameCount: { one: "{{ n }} frame", other: "{{ n }} frames" },
     theme: "Theme",
     randomSubtitle:
       "One theme is drawn from your pool each day and applied to every display.",
@@ -54,7 +54,7 @@ export const dict = {
     filterAll: "All",
     filterInstalled: "Installed",
     filterDownload: "To download",
-    count: "{{ n }} themes",
+    count: { one: "{{ n }} theme", other: "{{ n }} themes" },
     choosingFor: "Choosing for {{ name }}",
     applied: "Applied",
     selected: "Selected",
@@ -88,7 +88,7 @@ export const dict = {
     notApplied: "Not applied",
     noMonitors: "No displays found",
     noMonitorsDesc: "Reconnect a display and reload the window.",
-    monitorCount: "{{ n }} displays",
+    monitorCount: { one: "{{ n }} display", other: "{{ n }} displays" },
     randomNote:
       "Daily random uses one theme for every display. These per-display settings take effect in fixed mode.",
     applyAll: "Apply to all displays",
@@ -137,7 +137,10 @@ export const dict = {
     clearAll: "Clear",
     randomEmpty:
       "The pool is empty — the engine has no wallpaper to pick. Keep at least one.",
-    randomDirty: "Pool {{ n }} themes · {{ excluded }} excluded · unsaved",
+    randomDirty: {
+      one: "Pool {{ n }} theme · {{ excluded }} excluded · unsaved",
+      other: "Pool {{ n }} themes · {{ excluded }} excluded · unsaved",
+    },
   },
 
   stage: {
