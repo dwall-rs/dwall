@@ -418,7 +418,7 @@ export function EngineSection() {
           }
         />
       </Show>
-      <div class="border-b border-border px-4.5 py-4">
+      <div class="border-b border-border px-[18px] py-4">
         <div class="text-subhead font-bold!">
           {t("settings.engine.onBattery")}
         </div>
