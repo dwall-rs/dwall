@@ -27,6 +27,8 @@ interface Props {
   wallpaper: Wallpaper | null;
   matchedIndex: number | null;
   onSelect: (index: number | null) => void;
+  /** True while the frame list is still loading; an empty list is not "not installed". */
+  loading?: boolean;
 }
 
 export function PreviewPlate(props: Props) {
@@ -137,7 +139,7 @@ export function PreviewPlate(props: Props) {
               {props.themeName}
             </span>
             <span class="text-body-sm text-muted-foreground">
-              {t("stage.notInstalled")}
+              {props.loading ? t("common.loading") : t("stage.notInstalled")}
             </span>
           </div>
         }

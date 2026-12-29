@@ -11,6 +11,10 @@ import {
   refresh,
   Show,
 } from "solid-js";
+import {
+  isConfiguredPoolEmpty,
+  randomInactiveReason,
+} from "@/models/random-mode";
 import type { Wallpaper } from "@/models/types";
 import { getRandomSelection, getThemeWallpapers, matchWallpaper } from "@/ipc";
 import { resourceValue } from "@/lib/resource";
@@ -19,6 +23,7 @@ import { useSolarPosition } from "@/hooks/useSolarPosition";
 import { availableThemes, themeById } from "@/store/catalog.selectors";
 import { engineStore } from "@/store/engine.store";
 import { randomStore } from "@/store/random.store";
+import { settingsStore } from "@/store/settings.store";
 import { setView } from "@/store/ui.store";
 import { Button } from "@neut/ui/components/button";
 import { clsx } from "@/utils";
@@ -208,13 +213,17 @@ export function RandomStage() {
     reset();
   };
   // "Active" is the saved random mode plus a running engine. A stopped daemon still
-  // has the mode in config.toml, so the mode alone is not enough to claim it is live.
-  const inactiveReason = (): "inactive" | "stopped" | null => {
-    if (!randomStore.applied) return "inactive";
-    // Before the first successful status read, false does not mean stopped.
-    if (!engineStore.checked) return null;
-    return engineStore.running ? null : "stopped";
-  };
+  // has the mode in config.toml, so the mode alone is not enough to claim it is live;
+  // an empty pool is only "choose a pool" when the saved config names one explicitly,
+  // not when the catalog-filtered editing pool is empty because the catalog has not
+  // loaded or does not list a theme the daemon can still apply.
+  const inactiveReason = () =>
+    randomInactiveReason({
+      applied: randomStore.applied,
+      poolIsEmpty: isConfiguredPoolEmpty(settingsStore.saved?.wallpaper_mode),
+      engineChecked: engineStore.checked,
+      engineRunning: engineStore.running,
+    });
 
   return (
     <div class="grid items-start gap-5 min-[1024px]:grid-cols-[minmax(0,1fr)_320px] min-[1360px]:grid-cols-[minmax(0,1fr)_360px]">

@@ -44,10 +44,34 @@ const scopeKey = (): string =>
 const monitorIds = (): string[] =>
   catalogStore.monitors.map((m) => m.device_path);
 
+/**
+ * Theme id → scope map. Empty ids name no theme and are dropped everywhere: the loader
+ * accepts a hand-edited mapping containing one, and keeping it made a saved mapping look
+ * configured while nothing could ever be applied.
+ */
 const toRecord = (themes: MonitorTheme[]): StrMap =>
   Object.fromEntries(
-    themes.map(({ monitorId, themeId }) => [monitorId, themeId]),
+    themes
+      .filter(({ themeId }) => themeId !== "")
+      .map(({ monitorId, themeId }) => [monitorId, themeId]),
   );
+
+/** Drop empty entries from the mode a resolve returned before writing it back. */
+const normalizeMode = (mode: MonitorThemes["mode"]): MonitorThemes["mode"] => {
+  if (mode.mode !== "fixed") return mode;
+  if (typeof mode.monitor_specific_wallpapers === "string") return mode;
+
+  const entries = Object.entries(mode.monitor_specific_wallpapers).filter(
+    ([, themeId]) => themeId !== "",
+  );
+  if (entries.length === Object.keys(mode.monitor_specific_wallpapers).length) {
+    return mode;
+  }
+  return {
+    mode: "fixed",
+    monitor_specific_wallpapers: Object.fromEntries(entries),
+  };
+};
 
 /** Whether a fixed-mode mapping contains no theme at all. */
 const mappingIsEmpty = (
@@ -108,13 +132,7 @@ const syncFromConfig = async (config: Config | null) => {
       mode,
       monitorIds(),
     );
-    // A theme id can only name a theme when it is non-empty. The loader accepts a
-    // hand-edited `monitor_specific_wallpapers = ""`; treating the resulting empty
-    // ids as entries made the draft dirty and the Displays view offer an apply that
-    // could never succeed. Drop them so an empty mapping really is empty.
-    const resolved = Object.fromEntries(
-      Object.entries(toRecord(themes)).filter(([, themeId]) => themeId !== ""),
-    );
+    const resolved = toRecord(themes);
     // An empty fixed mapping has no shape to preserve: the resolver reports it as an
     // individual empty map. Treat the draft as an empty unified selection instead,
     // otherwise simply opening the picker after a stop looked like a pending change
@@ -216,8 +234,9 @@ const commitScope = async (
       return;
     }
 
+    const nextMode = normalizeMode(next.mode);
     try {
-      await applyWallpaperMode(next.mode);
+      await applyWallpaperMode(nextMode);
     } catch {
       // applyWallpaperMode has already reported the failure to the user; the callers are
       // fire-and-forget, so the rejection must not escape as an unhandled one.
@@ -228,7 +247,8 @@ const commitScope = async (
     // the apply failed, the old mapping stays visible and the draft stays retryable.
     setFixedStore((state) => {
       state.configThemes = toRecord(next.themes);
-      state.configUnified = next.unified;
+      state.configUnified =
+        next.unified && Object.keys(state.configThemes).length > 0;
     });
   } finally {
     setFixedStore((state) => {
@@ -284,6 +304,47 @@ const discardFixed = () => {
       : Object.fromEntries(
           Object.entries(baseline).filter(([id]) => id !== "all"),
         );
+  });
+};
+
+/**
+ * Restores one scope's draft to the live baseline.
+ *
+ * The library bar applies only the scope it names, so its Discard must not throw away
+ * pending picks for another monitor either. A shape change (unified ↔ per-monitor) is
+ * global, so that case falls back to restoring the whole draft and its baseline shape.
+ */
+const discardScope = (key: string) => {
+  const hasLive = hasLiveMapping();
+  const baseline = hasLive ? fixedStore.configThemes : {};
+  const baselineUnified = hasLive ? fixedStore.configUnified : true;
+
+  if (fixedStore.allUnified !== baselineUnified) {
+    discardFixed();
+    return;
+  }
+
+  setFixedStore((state) => {
+    if (baselineUnified) {
+      // A unified baseline has no per-monitor entries. Keys left over from toggling the
+      // shape off and back on are stale drafts, not pending picks; drop them with the
+      // scope so they cannot resurface when unified is turned off again.
+      for (const id of Object.keys(state.monitorThemes)) {
+        if (id !== "all") delete state.monitorThemes[id];
+      }
+      if (baseline.all === undefined) delete state.monitorThemes.all;
+      else state.monitorThemes.all = baseline.all;
+    } else {
+      // An individual baseline has no "all" entry; a stale one from a unified draft is
+      // dropped, while other monitors' pending picks stay untouched.
+      delete state.monitorThemes.all;
+      if (key !== "all") {
+        const base = baseline[key];
+        if (base === undefined) delete state.monitorThemes[key];
+        else state.monitorThemes[key] = base;
+      }
+    }
+    state.selIndex = null;
   });
 };
 
@@ -368,6 +429,7 @@ export {
   applyScope,
   stopScope,
   discardFixed,
+  discardScope,
   toggleUnified,
   selectMon,
   selectWallpaper,

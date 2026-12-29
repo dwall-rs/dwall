@@ -6,9 +6,11 @@ import { ModeToggle } from "@/layout/ModeToggle";
 import { Button } from "@neut/ui/components/button";
 import { Switch } from "@neut/ui/components/switch";
 import { plural, t } from "@/i18n";
+import { useRandomToday } from "@/hooks/useRandomToday";
 import { reloadCatalog } from "@/store/bootstrap";
 import { catalogStore } from "@/store/catalog.store";
 import { monitorList, themeById } from "@/store/catalog.selectors";
+import { engineStore } from "@/store/engine.store";
 import {
   applyScope,
   fixedStore,
@@ -20,6 +22,7 @@ import {
   toggleUnified,
 } from "@/store/fixed.store";
 import { modeStore } from "@/store/mode.store";
+import { randomStore } from "@/store/random.store";
 import { setView } from "@/store/ui.store";
 import { ThemeThumbnail } from "@/scene/ThemeThumbnail";
 import { clsx } from "@/utils";
@@ -36,12 +39,31 @@ export function DisplaysView() {
     monitorList().filter((monitor) => monitor.id !== "all"),
   );
   const fixedMode = () => modeStore.mode === "fixed";
-  const unifiedLiveId = () => liveThemeForMon("all");
+  // Daily random applies one theme to every display. While the engine is running
+  // random mode, the cards should show that drawn theme rather than "no theme".
+  const liveRandom = () =>
+    randomStore.applied && engineStore.checked && engineStore.running;
+  const today = useRandomToday();
+  const showingRandom = () => liveRandom() && !!today.themeId();
+  const randomPending = () => today.loading();
+  const unifiedFixedId = () => liveThemeForMon("all");
+  const unifiedDisplayId = () =>
+    liveRandom() ? today.themeId() : unifiedFixedId();
   const unifiedTheme = createMemo(() => {
-    const id = unifiedLiveId();
+    const id = unifiedDisplayId();
+    return id ? themeById(id) : undefined;
+  });
+  const unifiedFixedTheme = createMemo(() => {
+    const id = unifiedFixedId();
     return id ? themeById(id) : undefined;
   });
   const appliedAll = () => isApplied("all");
+  const unifiedName = () => {
+    if (unifiedTheme()) return unifiedTheme()?.name ?? "";
+    if (randomPending()) return t("common.loading");
+    if (liveRandom()) return t("workspace.noThemeYet");
+    return t("displays.noTheme");
+  };
 
   const choose = (id: string) => {
     if (fixedStore.allUnified) toggleUnified();
@@ -104,9 +126,11 @@ export function DisplaysView() {
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2">
               <h2 class="text-body font-semibold">{t("displays.unified")}</h2>
-              <Show when={appliedAll()}>
+              <Show when={appliedAll() || showingRandom()}>
                 <span class="rounded-full bg-success-dim px-2 py-0.5 font-mono text-caption text-success-strong">
-                  {t("displays.applied")}
+                  {showingRandom()
+                    ? t("workspace.today")
+                    : t("displays.applied")}
                 </span>
               </Show>
             </div>
@@ -125,7 +149,7 @@ export function DisplaysView() {
         <div class="flex flex-wrap items-center gap-3 border-t border-border bg-muted/30 px-4 py-3">
           <div class="h-9 w-16 shrink-0 overflow-hidden rounded-md border border-border">
             <ThemeThumbnail
-              themeId={unifiedLiveId() ?? ""}
+              themeId={unifiedDisplayId() ?? ""}
               fallback={
                 <div class="grid h-full w-full place-items-center bg-card">
                   <Monitor class="size-4 text-muted-foreground" />
@@ -134,15 +158,19 @@ export function DisplaysView() {
             />
           </div>
           <div class="min-w-0 flex-1">
-            <div class="text-body-sm font-medium">
-              {unifiedTheme()?.name ?? t("displays.noTheme")}
-            </div>
+            <div class="text-body-sm font-medium">{unifiedName()}</div>
             <div class="mt-0.5 font-mono text-caption text-muted-foreground">
-              {appliedAll()
-                ? t("displays.applied")
-                : isConfiguredTheme("all")
-                  ? t("workspace.readyOn", { name: t("workspace.allDisplays") })
-                  : t("displays.notApplied")}
+              {randomPending()
+                ? t("common.loading")
+                : showingRandom()
+                  ? t("displays.applied")
+                  : appliedAll()
+                    ? t("displays.applied")
+                    : isConfiguredTheme("all")
+                      ? t("workspace.readyOn", {
+                          name: t("workspace.allDisplays"),
+                        })
+                      : t("displays.notApplied")}
             </div>
           </div>
           <Button
@@ -164,13 +192,13 @@ export function DisplaysView() {
               !fixedMode() ||
               !fixedStore.allUnified ||
               fixedStore.applying ||
-              !unifiedLiveId() ||
-              (!appliedAll() && !!unifiedTheme()?.needsDownload)
+              !unifiedFixedId() ||
+              (!appliedAll() && !!unifiedFixedTheme()?.needsDownload)
             }
             onClick={() =>
               void (appliedAll()
                 ? stopScope("all")
-                : applyScope("all", unifiedLiveId()))
+                : applyScope("all", unifiedFixedId()))
             }
           >
             <Show
@@ -221,12 +249,24 @@ export function DisplaysView() {
         >
           <For each={monitors()}>
             {(monitor) => {
-              const liveThemeId = createMemo(() => liveThemeForMon(monitor.id));
+              const fixedThemeId = createMemo(() =>
+                liveThemeForMon(monitor.id),
+              );
+              const liveThemeId = createMemo(() =>
+                liveRandom() ? today.themeId() : fixedThemeId(),
+              );
               const liveTheme = createMemo(() => {
                 const id = liveThemeId();
                 return id ? themeById(id) : undefined;
               });
-              const applied = createMemo(() => isApplied(monitor.id));
+              const fixedTheme = createMemo(() => {
+                const id = fixedThemeId();
+                return id ? themeById(id) : undefined;
+              });
+              const fixedApplied = createMemo(() => isApplied(monitor.id));
+              const applied = createMemo(() =>
+                liveRandom() ? !!today.themeId() : fixedApplied(),
+              );
               const configured = createMemo(() =>
                 isConfiguredTheme(monitor.id),
               );
@@ -256,10 +296,17 @@ export function DisplaysView() {
                   <div class="flex flex-wrap items-center gap-3 px-3.5 py-3">
                     <div class="min-w-0 flex-1">
                       <div class="font-mono text-caption text-muted-foreground">
-                        {t("displays.currentTheme")}
+                        {liveRandom()
+                          ? t("workspace.today")
+                          : t("displays.currentTheme")}
                       </div>
                       <div class="mt-0.5 truncate text-body font-medium">
-                        {liveTheme()?.name ?? t("displays.noTheme")}
+                        {liveTheme()?.name ??
+                          (randomPending()
+                            ? t("common.loading")
+                            : liveRandom()
+                              ? t("workspace.noThemeYet")
+                              : t("displays.noTheme"))}
                       </div>
                       <div
                         class={clsx(
@@ -269,11 +316,17 @@ export function DisplaysView() {
                             : "text-muted-foreground",
                         )}
                       >
-                        {applied()
-                          ? t("displays.applied")
-                          : configured()
-                            ? t("workspace.readyOn", { name: monitor.name })
-                            : t("displays.notApplied")}
+                        {randomPending()
+                          ? t("common.loading")
+                          : applied()
+                            ? t("displays.applied")
+                            : liveRandom()
+                              ? t("displays.notApplied")
+                              : configured()
+                                ? t("workspace.readyOn", {
+                                    name: monitor.name,
+                                  })
+                                : t("displays.notApplied")}
                       </div>
                     </div>
 
@@ -290,19 +343,19 @@ export function DisplaysView() {
                       {t("displays.chooseTheme")}
                     </Button>
 
-                    <Show when={!fixedStore.allUnified}>
+                    <Show when={!fixedStore.allUnified && !liveRandom()}>
                       <Switch
                         aria-label={monitor.name}
-                        checked={applied()}
+                        checked={fixedApplied()}
                         disabled={
                           !fixedMode() ||
                           fixedStore.applying ||
-                          !liveThemeId() ||
-                          (!applied() && !!liveTheme()?.needsDownload)
+                          !fixedThemeId() ||
+                          (!fixedApplied() && !!fixedTheme()?.needsDownload)
                         }
                         onCheckedChange={(checked) =>
                           void (checked
-                            ? applyScope(monitor.id, liveThemeId())
+                            ? applyScope(monitor.id, fixedThemeId())
                             : stopScope(monitor.id))
                         }
                       />

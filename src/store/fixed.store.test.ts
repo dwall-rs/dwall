@@ -390,4 +390,209 @@ describe("fixed store: live state versus the draft", () => {
       );
     }
   });
+
+  test("stopping the last valid monitor drops empty theme ids before writing", async () => {
+    const mixed = {
+      wallpaper_mode: {
+        mode: "fixed",
+        monitor_specific_wallpapers: { MON: "", GHOST: "Sunrise" },
+      },
+    } as unknown as Config;
+    mocks.settingsStore.config = mixed;
+    mocks.settingsStore.saved = mixed;
+    mocks.availableThemeIds.mockReturnValue(["Sunrise"]);
+    mocks.resolveMonitorThemes.mockResolvedValueOnce({
+      unified: false,
+      themes: [
+        { monitorId: "all", themeId: "Sunrise" },
+        { monitorId: "MON", themeId: "" },
+        { monitorId: "GHOST", themeId: "Sunrise" },
+      ],
+      configured: ["MON", "GHOST"],
+      mode: mixed.wallpaper_mode,
+    });
+    const store = await freshFixedStore();
+    await store.syncFromConfig(mixed);
+    flush();
+    expect(store.isConfiguredTheme("GHOST")).toBe(true);
+
+    // Stopping GHOST leaves only the hand-edited empty MON entry behind; that is no
+    // mapping at all, and the empty id must not be written back or shown as live.
+    mocks.resolveMonitorThemes.mockResolvedValueOnce({
+      unified: false,
+      themes: [
+        { monitorId: "all", themeId: "" },
+        { monitorId: "MON", themeId: "" },
+      ],
+      configured: ["MON"],
+      mode: {
+        mode: "fixed",
+        monitor_specific_wallpapers: { MON: "" } as Record<string, string>,
+      },
+    });
+    await store.stopScope("GHOST");
+    flush();
+
+    expect(mocks.applyWallpaperMode).toHaveBeenLastCalledWith({
+      mode: "fixed",
+      monitor_specific_wallpapers: {},
+    });
+    expect(store.fixedStore.configThemes).toEqual({});
+    expect(store.fixedStore.configUnified).toBe(false);
+    expect(store.isConfiguredTheme("GHOST")).toBe(false);
+    expect(store.liveThemeForMon("GHOST")).toBeUndefined();
+  });
+
+  test("discarding a scope leaves other monitors' pending picks alone", async () => {
+    const catalog = await import("./catalog.store");
+    const originalMonitors = [...catalog.catalogStore.monitors];
+    catalog.catalogStore.monitors.push({
+      device_path: "MON2",
+      friendly_name: "Second display",
+      position_index: 1,
+    } as (typeof catalog.catalogStore.monitors)[number]);
+    try {
+      const individual = {
+        wallpaper_mode: {
+          mode: "fixed",
+          monitor_specific_wallpapers: { MON: "Sunrise", MON2: "Sunrise" },
+        },
+      } as unknown as Config;
+      mocks.settingsStore.config = individual;
+      mocks.settingsStore.saved = individual;
+      mocks.resolveMonitorThemes.mockResolvedValue({
+        unified: false,
+        themes: [
+          { monitorId: "all", themeId: "Sunrise" },
+          { monitorId: "MON", themeId: "Sunrise" },
+          { monitorId: "MON2", themeId: "Sunrise" },
+        ],
+        configured: ["MON", "MON2"],
+        mode: individual.wallpaper_mode,
+      });
+      const store = await freshFixedStore();
+      await store.syncFromConfig(individual);
+      flush();
+
+      store.selectMon("MON");
+      store.setMonitorTheme("MON", "Draft");
+      store.setMonitorTheme("MON2", "Draft2");
+      flush();
+
+      store.discardScope("MON");
+      flush();
+
+      expect(store.fixedStore.monitorThemes).toEqual({
+        MON: "Sunrise",
+        MON2: "Draft2",
+      });
+      expect(store.fixedStore.curMon).toBe("MON");
+      expect(store.isDraftDirty("MON")).toBe(false);
+      expect(store.isDraftDirty("MON2")).toBe(true);
+    } finally {
+      catalog.catalogStore.monitors.splice(
+        0,
+        catalog.catalogStore.monitors.length,
+        ...originalMonitors,
+      );
+    }
+  });
+
+  test("discarding a unified scope drops stale per-monitor picks from a shape toggle", async () => {
+    const unified = fixedConfig("Sunrise");
+    mocks.settingsStore.config = unified;
+    mocks.settingsStore.saved = unified;
+    mocks.resolveMonitorThemes.mockResolvedValue({
+      unified: true,
+      themes: [
+        { monitorId: "all", themeId: "Sunrise" },
+        { monitorId: "MON", themeId: "Sunrise" },
+      ],
+      configured: ["all", "MON"],
+      mode: unified.wallpaper_mode,
+    });
+    const store = await freshFixedStore();
+    await store.syncFromConfig(unified);
+    flush();
+
+    // Toggle the shape off, pick a per-monitor draft, toggle back and pick a unified
+    // draft; the per-monitor pick is stale once the baseline is unified again.
+    store.toggleUnified();
+    store.setMonitorTheme("MON", "Draft");
+    flush();
+    store.toggleUnified();
+    store.setMonitorTheme("all", "Draft2");
+    flush();
+    expect(store.fixedStore.monitorThemes).toEqual({
+      all: "Draft2",
+      MON: "Draft",
+    });
+
+    store.discardScope("all");
+    flush();
+
+    expect(store.fixedStore.monitorThemes).toEqual({ all: "Sunrise" });
+    expect(store.fixedStore.allUnified).toBe(true);
+    expect(store.isDraftDirty("all")).toBe(false);
+  });
+
+  test("normalizing a partial empty mapping keeps the valid monitors", async () => {
+    const mixed = {
+      wallpaper_mode: {
+        mode: "fixed",
+        monitor_specific_wallpapers: {
+          MON: "",
+          GHOST: "Sunrise",
+          KEEP: "Sunrise",
+        },
+      },
+    } as unknown as Config;
+    mocks.settingsStore.config = mixed;
+    mocks.settingsStore.saved = mixed;
+    mocks.resolveMonitorThemes.mockResolvedValueOnce({
+      unified: false,
+      themes: [
+        { monitorId: "all", themeId: "Sunrise" },
+        { monitorId: "MON", themeId: "" },
+        { monitorId: "GHOST", themeId: "Sunrise" },
+        { monitorId: "KEEP", themeId: "Sunrise" },
+      ],
+      configured: ["MON", "GHOST", "KEEP"],
+      mode: mixed.wallpaper_mode,
+    });
+    const store = await freshFixedStore();
+    await store.syncFromConfig(mixed);
+    flush();
+
+    // Stopping GHOST leaves the empty MON sibling and the valid KEEP monitor behind:
+    // only the empty id is dropped from the mode and the resolved map.
+    mocks.resolveMonitorThemes.mockResolvedValueOnce({
+      unified: false,
+      themes: [
+        { monitorId: "all", themeId: "Sunrise" },
+        { monitorId: "MON", themeId: "" },
+        { monitorId: "KEEP", themeId: "Sunrise" },
+      ],
+      configured: ["MON", "KEEP"],
+      mode: {
+        mode: "fixed",
+        monitor_specific_wallpapers: {
+          MON: "",
+          KEEP: "Sunrise",
+        } as Record<string, string>,
+      },
+    });
+    await store.stopScope("GHOST");
+    flush();
+
+    expect(mocks.applyWallpaperMode).toHaveBeenLastCalledWith({
+      mode: "fixed",
+      monitor_specific_wallpapers: { KEEP: "Sunrise" },
+    });
+    expect(store.fixedStore.configThemes).toEqual({
+      all: "Sunrise",
+      KEEP: "Sunrise",
+    });
+    expect(store.isConfiguredTheme("MON")).toBe(false);
+  });
 });
