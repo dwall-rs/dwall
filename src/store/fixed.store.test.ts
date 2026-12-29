@@ -390,4 +390,56 @@ describe("fixed store: live state versus the draft", () => {
       );
     }
   });
+
+  test("stopping the last valid monitor drops empty theme ids before writing", async () => {
+    const mixed = {
+      wallpaper_mode: {
+        mode: "fixed",
+        monitor_specific_wallpapers: { MON: "", GHOST: "Sunrise" },
+      },
+    } as unknown as Config;
+    mocks.settingsStore.config = mixed;
+    mocks.settingsStore.saved = mixed;
+    mocks.availableThemeIds.mockReturnValue(["Sunrise"]);
+    mocks.resolveMonitorThemes.mockResolvedValueOnce({
+      unified: false,
+      themes: [
+        { monitorId: "all", themeId: "Sunrise" },
+        { monitorId: "MON", themeId: "" },
+        { monitorId: "GHOST", themeId: "Sunrise" },
+      ],
+      configured: ["MON", "GHOST"],
+      mode: mixed.wallpaper_mode,
+    });
+    const store = await freshFixedStore();
+    await store.syncFromConfig(mixed);
+    flush();
+    expect(store.isConfiguredTheme("GHOST")).toBe(true);
+
+    // Stopping GHOST leaves only the hand-edited empty MON entry behind; that is no
+    // mapping at all, and the empty id must not be written back or shown as live.
+    mocks.resolveMonitorThemes.mockResolvedValueOnce({
+      unified: false,
+      themes: [
+        { monitorId: "all", themeId: "" },
+        { monitorId: "MON", themeId: "" },
+      ],
+      configured: ["MON"],
+      mode: {
+        mode: "fixed",
+        monitor_specific_wallpapers: { MON: "" } as Record<string, string>,
+      },
+    });
+    await store.stopScope("GHOST");
+    flush();
+
+    expect(mocks.applyWallpaperMode).toHaveBeenLastCalledWith({
+      mode: "fixed",
+      monitor_specific_wallpapers: {},
+    });
+    expect(store.fixedStore.configThemes).toEqual({});
+    expect(store.fixedStore.configUnified).toBe(false);
+    expect(store.isConfiguredTheme("GHOST")).toBe(false);
+    expect(store.liveThemeForMon("GHOST")).toBeUndefined();
+  });
 });
