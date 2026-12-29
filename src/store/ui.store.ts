@@ -113,9 +113,10 @@ const promptClose = () =>
 /** Opens the unsaved-changes dialog for an app restart request (an installed update). */
 const promptRestart = () =>
   setUiStore((state) => {
+    // A pending navigation/close choice already owns the dialog; do not silently
+    // replace its action. The update stays ready and can be restarted afterwards.
+    if (state.pendingView !== null || state.pendingClose) return;
     state.pendingRestart = true;
-    state.pendingView = null;
-    state.pendingClose = false;
   });
 
 /** Dismisses the dialog and leaves the user where they are. */

@@ -5,6 +5,7 @@ import { createStore } from "solid-js";
 import { toast } from "@neut/ui/components/toast";
 import { t } from "@/i18n";
 import { checkForUpdates, type Update, relaunchApp } from "@/ipc";
+import { commitFocusedField } from "@/lib/commit-focused-field";
 import { redactUrls } from "@/lib/redact-urls";
 import { logger } from "@/utils";
 import { settingsStore } from "./settings.store";
@@ -48,6 +49,8 @@ const [updateStore, setUpdateStore] = createStore<UpdateState>({
 
 /** Handle of the update that can be installed right now; non-reactive — its derived fields are synced into the store. */
 let pending: Update | null = null;
+/** Whether `pending` has been downloaded and is ready for `install()`. */
+let downloaded = false;
 let totalBytes = 0;
 let receivedBytes = 0;
 
@@ -63,6 +66,7 @@ const releasePending = () => {
     log.warn("Failed to release the update resource", e);
   });
   pending = null;
+  downloaded = false;
 };
 
 /**
@@ -127,6 +131,7 @@ const runCheck = async (automatic: boolean) => {
     }
 
     pending = update;
+    downloaded = false;
     setUpdateStore((state) => {
       state.status = "available";
       state.version = update.version;
@@ -188,7 +193,7 @@ const install = async () => {
   });
 
   try {
-    await pending.downloadAndInstall((event) => {
+    await pending.download((event) => {
       if (event.event === "Started") {
         totalBytes = event.data.contentLength ?? 0;
         const progress = totalBytes ? 0 : null;
@@ -210,29 +215,57 @@ const install = async () => {
       }
     });
   } catch (e) {
-    // The updater plugin downloads the installer directly and reports its raw
-    // reqwest-style error, including the mirror URL that may embed a private token.
-    const message = redactUrls(String(e));
-    log.error("Failed to install update", message);
-    releasePending();
-    setUpdateStore((state) => {
-      state.status = "error";
-      state.error = message;
-    });
+    failUpdate("Failed to download update", e);
     return;
   }
 
-  // The install itself succeeded; a relaunch that fails is a separate problem and must
-  // not report the new version as a failed install.
+  // The bytes are on disk, but installing is what launches the installer and, on
+  // Windows, exits this app. Guard the install itself, not a relaunch that never runs.
+  downloaded = true;
   setUpdateStore((state) => {
     state.status = "ready";
   });
+  // Fields commit their draft on blur; flush a focused field before checking, or typed
+  // text could look like a clean draft and be lost when the installer exits the app.
+  commitFocusedField();
   if (hasPendingSettingsWork()) {
-    // The install is done; hold the relaunch until the user decides what to do
-    // with unsaved settings instead of closing the window over their draft.
     promptRestart();
     return;
   }
+  await launchInstaller();
+};
+
+/** Reports a download/install failure without exposing a token-bearing mirror URL. */
+const failUpdate = (action: string, error: unknown) => {
+  const message = redactUrls(String(error));
+  log.error(action, message);
+  releasePending();
+  setUpdateStore((state) => {
+    state.status = "error";
+    state.error = message;
+  });
+};
+
+/**
+ * Installs the already-downloaded update.
+ *
+ * On Windows `install()` launches the installer and exits this process, so the promise
+ * may never resolve; if it does return, the update is installed and needs a relaunch.
+ */
+const launchInstaller = async () => {
+  if (!pending || !downloaded) return;
+
+  try {
+    await pending.install();
+  } catch (e) {
+    failUpdate("Failed to install update", e);
+    return;
+  }
+
+  downloaded = false;
+  setUpdateStore((state) => {
+    state.status = "ready";
+  });
   await relaunchAfterInstall();
 };
 
@@ -246,12 +279,19 @@ const relaunchAfterInstall = async () => {
   }
 };
 
-const restart = () => {
+/** Continues the update after the leave dialog's Save/Discard choice. */
+const completePendingUpdate = async () => {
+  if (downloaded) await launchInstaller();
+  else await relaunchAfterInstall();
+};
+
+const restart = async () => {
+  commitFocusedField();
   if (hasPendingSettingsWork()) {
     promptRestart();
-    return Promise.resolve();
+    return;
   }
-  return relaunchAfterInstall();
+  await completePendingUpdate();
 };
 
 export {
@@ -260,5 +300,5 @@ export {
   checkOnStartup,
   install,
   restart,
-  relaunchAfterInstall,
+  completePendingUpdate,
 };

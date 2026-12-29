@@ -185,6 +185,9 @@ export const dict = {
     leaveStay: "Keep editing",
     leaveDiscard: "Discard and leave",
     leaveSave: "Save and leave",
+    restartTitle: "Restart to finish the update",
+    restartBody:
+      "Dwall needs to restart to finish the update. Save or discard your unsaved settings first.",
 
     appearance: {
       title: "Appearance & language",

@@ -20,7 +20,7 @@ import {
   settingsStore,
 } from "@/store/settings.store";
 import { cancelLeave, finishLeave, uiStore } from "@/store/ui.store";
-import { relaunchAfterInstall } from "@/store/update.store";
+import { completePendingUpdate } from "@/store/update.store";
 
 export function UnsavedChangesDialog() {
   const [active, setActive] = createSignal<"save" | "discard" | null>(null);
@@ -30,6 +30,7 @@ export function UnsavedChangesDialog() {
     uiStore.pendingClose ||
     uiStore.pendingRestart;
   const busy = () => active() !== null;
+  const restarting = () => uiStore.pendingRestart;
 
   // The dialog shows only the failure of the save it just attempted, not an error an
   // earlier apply or directory move left on the page; opening it starts from clean.
@@ -66,7 +67,7 @@ export function UnsavedChangesDialog() {
             });
           }
         } else if (action === "restart") {
-          await relaunchAfterInstall();
+          await completePendingUpdate();
         }
       } finally {
         setActive(null);
@@ -83,8 +84,14 @@ export function UnsavedChangesDialog() {
     >
       <DialogContent class="max-w-105">
         <DialogHeader>
-          <DialogTitle>{t("settings.leaveTitle")}</DialogTitle>
-          <DialogDescription>{t("settings.leaveBody")}</DialogDescription>
+          <DialogTitle>
+            {restarting()
+              ? t("settings.restartTitle")
+              : t("settings.leaveTitle")}
+          </DialogTitle>
+          <DialogDescription>
+            {restarting() ? t("settings.restartBody") : t("settings.leaveBody")}
+          </DialogDescription>
         </DialogHeader>
 
         <Show when={failure()}>
