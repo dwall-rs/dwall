@@ -5,6 +5,9 @@ const mocks = vi.hoisted(() => ({
   relaunchApp: vi.fn(),
   toastInfo: vi.fn(),
   toastError: vi.fn(),
+  hasPendingSettingsWork: vi.fn(() => false),
+  promptRestart: vi.fn(),
+  commitFocusedField: vi.fn(),
 }));
 
 vi.mock("@/ipc", () => ({
@@ -29,13 +32,25 @@ vi.mock("./settings.store", () => ({
   settingsStore: { config: { network: { host: "127.0.0.1", port: 1086 } } },
 }));
 
+vi.mock("./ui.store", () => ({
+  hasPendingSettingsWork: mocks.hasPendingSettingsWork,
+  promptRestart: mocks.promptRestart,
+  toggleView: vi.fn(),
+  uiStore: { view: "settings" },
+}));
+
+vi.mock("@/lib/commit-focused-field", () => ({
+  commitFocusedField: mocks.commitFocusedField,
+}));
+
 /** An update handle as the updater plugin hands it over. */
 function updateHandle(version: string, body?: string) {
   return {
     version,
     body,
     close: vi.fn().mockResolvedValue(undefined),
-    downloadAndInstall: vi.fn().mockResolvedValue(undefined),
+    download: vi.fn().mockResolvedValue(undefined),
+    install: vi.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -48,6 +63,7 @@ async function freshStore() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.hasPendingSettingsWork.mockReturnValue(false);
 });
 
 describe("update store: checking on start-up", () => {
@@ -206,7 +222,8 @@ describe("update store: install and restart", () => {
     await store.check();
     await store.install();
 
-    expect(handle.downloadAndInstall).toHaveBeenCalledTimes(1);
+    expect(handle.download).toHaveBeenCalledTimes(1);
+    expect(handle.install).toHaveBeenCalledTimes(1);
     expect(store.updateStore.status).toBe("ready");
     expect(mocks.relaunchApp).toHaveBeenCalledTimes(1);
   });
@@ -234,9 +251,9 @@ describe("update store: install and restart", () => {
     expect(mocks.toastError).toHaveBeenCalledTimes(1);
   });
 
-  test("an install failure does not keep a token-bearing mirror URL", async () => {
+  test("a download failure does not keep a token-bearing mirror URL", async () => {
     const handle = updateHandle("0.3.0");
-    handle.downloadAndInstall.mockRejectedValue(
+    handle.download.mockRejectedValue(
       new Error(
         "error sending request for url (https://user:token@ghproxy.example/https://github.com/dwall-rs/dwall/releases/download/v1/setup.exe)",
       ),
@@ -254,5 +271,119 @@ describe("update store: install and restart", () => {
     expect(store.updateStore.error).not.toContain("token");
     expect(store.updateStore.error).not.toContain("ghproxy.example");
     expect(store.updateStore.error).not.toContain("https://");
+    expect(store.updateStore.installing).toBe(false);
+  });
+
+  test("an install failure does not keep a token-bearing mirror URL", async () => {
+    const handle = updateHandle("0.3.0");
+    handle.install.mockRejectedValue(
+      new Error(
+        "failed to install for url (https://user:token@ghproxy.example/setup.exe)",
+      ),
+    );
+    mocks.checkForUpdates.mockResolvedValue(handle);
+
+    const store = await freshStore();
+    await store.check();
+    await store.install();
+
+    expect(store.updateStore.status).toBe("error");
+    expect(store.updateStore.error).toContain(
+      "failed to install for url (<url>)",
+    );
+    expect(store.updateStore.error).not.toContain("token");
+    expect(store.updateStore.error).not.toContain("ghproxy.example");
+    expect(store.updateStore.installing).toBe(false);
+  });
+
+  test("a downloaded update asks before installing when settings have unsaved work", async () => {
+    const handle = updateHandle("0.3.0");
+    mocks.checkForUpdates.mockResolvedValue(handle);
+    mocks.hasPendingSettingsWork.mockReturnValue(true);
+
+    const store = await freshStore();
+    await store.check();
+    await store.install();
+
+    expect(store.updateStore.status).toBe("ready");
+    expect(handle.download).toHaveBeenCalledTimes(1);
+    // On Windows install() launches the installer and exits the app, so the guard must
+    // run before it, not after a promise that never resolves.
+    expect(handle.install).not.toHaveBeenCalled();
+    expect(mocks.commitFocusedField).toHaveBeenCalledTimes(1);
+    expect(mocks.commitFocusedField.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.hasPendingSettingsWork.mock.invocationCallOrder[0],
+    );
+    expect(mocks.promptRestart).toHaveBeenCalledTimes(1);
+    expect(mocks.relaunchApp).not.toHaveBeenCalled();
+  });
+
+  test("after the leave choice the downloaded update installs and relaunches", async () => {
+    const handle = updateHandle("0.3.0");
+    mocks.checkForUpdates.mockResolvedValue(handle);
+    mocks.hasPendingSettingsWork.mockReturnValue(true);
+    mocks.relaunchApp.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.check();
+    await store.install();
+    expect(handle.install).not.toHaveBeenCalled();
+
+    mocks.hasPendingSettingsWork.mockReturnValue(false);
+    await store.completePendingUpdate();
+
+    expect(handle.install).toHaveBeenCalledTimes(1);
+    expect(mocks.relaunchApp).toHaveBeenCalledTimes(1);
+    expect(mocks.promptRestart).toHaveBeenCalledTimes(1);
+  });
+
+  test("a restart request with unsaved settings opens the leave guard", async () => {
+    mocks.hasPendingSettingsWork.mockReturnValue(true);
+
+    const store = await freshStore();
+    await store.restart();
+
+    expect(mocks.commitFocusedField).toHaveBeenCalledTimes(1);
+    expect(mocks.promptRestart).toHaveBeenCalledTimes(1);
+    expect(mocks.relaunchApp).not.toHaveBeenCalled();
+  });
+
+  test("the relaunch after the leave choice bypasses the guard", async () => {
+    mocks.hasPendingSettingsWork.mockReturnValue(true);
+    mocks.relaunchApp.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.completePendingUpdate();
+
+    expect(mocks.relaunchApp).toHaveBeenCalledTimes(1);
+    expect(mocks.promptRestart).not.toHaveBeenCalled();
+  });
+
+  test("a second restart while the installer is launching does not install twice", async () => {
+    let finishInstall!: () => void;
+    const handle = updateHandle("0.3.0");
+    handle.install.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishInstall = resolve;
+        }),
+    );
+    mocks.checkForUpdates.mockResolvedValue(handle);
+    mocks.relaunchApp.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.check();
+    const installing = store.install();
+    await vi.waitFor(() => expect(handle.install).toHaveBeenCalledTimes(1));
+    expect(store.updateStore.installing).toBe(true);
+
+    await store.restart();
+    await store.completePendingUpdate();
+    expect(handle.install).toHaveBeenCalledTimes(1);
+
+    finishInstall();
+    await installing;
+    expect(mocks.relaunchApp).toHaveBeenCalledTimes(1);
+    expect(store.updateStore.installing).toBe(false);
   });
 });

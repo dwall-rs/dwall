@@ -1,5 +1,6 @@
-// Responsibility: guard leaving Settings or closing the window while the settings draft
-// has unsaved changes, and offer the three honest ways out: stay, discard, or save first.
+// Responsibility: guard leaving Settings, closing the window or restarting the app while
+// the settings draft has unsaved changes, and offer the three honest ways out: stay,
+// discard, or save first.
 import { Show, createEffect, createSignal } from "solid-js";
 import { Button } from "@neut/ui/components/button";
 import {
@@ -20,12 +21,17 @@ import {
   settingsStore,
 } from "@/store/settings.store";
 import { cancelLeave, finishLeave, uiStore } from "@/store/ui.store";
+import { completePendingUpdate } from "@/store/update.store";
 
 export function UnsavedChangesDialog() {
   const [active, setActive] = createSignal<"save" | "discard" | null>(null);
   const [failure, setFailure] = createSignal<string | null>(null);
-  const open = () => uiStore.pendingView !== null || uiStore.pendingClose;
+  const open = () =>
+    uiStore.pendingView !== null ||
+    uiStore.pendingClose ||
+    uiStore.pendingRestart;
   const busy = () => active() !== null;
+  const restarting = () => uiStore.pendingRestart;
 
   // The dialog shows only the failure of the save it just attempted, not an error an
   // earlier apply or directory move left on the page; opening it starts from clean.
@@ -52,8 +58,8 @@ export function UnsavedChangesDialog() {
           return;
         }
 
-        const closing = finishLeave();
-        if (closing) {
+        const action = finishLeave();
+        if (action === "close") {
           try {
             await destroyWindow();
           } catch (e) {
@@ -61,6 +67,8 @@ export function UnsavedChangesDialog() {
               description: String(e),
             });
           }
+        } else if (action === "restart") {
+          await completePendingUpdate();
         }
       } finally {
         setActive(null);
@@ -77,8 +85,14 @@ export function UnsavedChangesDialog() {
     >
       <DialogContent class="max-w-105">
         <DialogHeader>
-          <DialogTitle>{t("settings.leaveTitle")}</DialogTitle>
-          <DialogDescription>{t("settings.leaveBody")}</DialogDescription>
+          <DialogTitle>
+            {restarting()
+              ? t("settings.restartTitle")
+              : t("settings.leaveTitle")}
+          </DialogTitle>
+          <DialogDescription>
+            {restarting() ? t("settings.restartBody") : t("settings.leaveBody")}
+          </DialogDescription>
         </DialogHeader>
 
         <Show when={failure()}>

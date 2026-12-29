@@ -1,7 +1,7 @@
 // Responsibility: the window shell — one persistent sidebar, one scrollable work
 // surface, global navigation shortcuts, and the overlays that belong to the window
 // rather than to a page.
-import { Match, Switch, createEffect, flush, onSettled } from "solid-js";
+import { Match, Switch, createEffect, onSettled } from "solid-js";
 import { TooltipProvider } from "@neut/ui/components/tooltip";
 import { Toaster } from "@neut/ui/components/toast";
 import { useThemeEngine } from "@/hooks/useThemeEngine";
@@ -16,6 +16,7 @@ import {
 import { settingsStore } from "@/store/settings.store";
 import { setApplied as setRandomApplied } from "@/store/random.store";
 import { clsx, logger } from "@/utils";
+import { commitFocusedField } from "@/lib/commit-focused-field";
 import { focusWhenReady } from "@/lib/focus-when-ready";
 import { Sidebar } from "./Sidebar";
 import { SettingsSaveBar } from "./SettingsSaveBar";
@@ -31,21 +32,6 @@ export function AppShell() {
   useThemeEngine();
   let main: HTMLElement | undefined;
   let focusThemeSearch = false;
-
-  // Fields patch the draft on blur/change. Commit the focused field before a shortcut
-  // navigates or closes, so typed text cannot slip past the unsaved-changes guard.
-  const commitFocusedField = () => {
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement) {
-      focused.blur();
-      flush();
-      // The value is committed now; put focus back before a dialog can mount so its
-      // focus trap captures this control and returns focus to it on Keep editing.
-      if (focused.isConnected) focused.focus({ preventScroll: true });
-      return;
-    }
-    flush();
-  };
 
   // Focus the theme search once Themes has painted. The leave dialog keeps the app
   // inert through its exit animation, so retry for a time window rather than a fixed
@@ -81,7 +67,12 @@ export function AppShell() {
     const onKeyDown = (event: KeyboardEvent) => {
       // The leave dialog is modal: navigation shortcuts must not change the view or
       // replace the pending leave choice while it is open.
-      if (uiStore.pendingView !== null || uiStore.pendingClose) return;
+      if (
+        uiStore.pendingView !== null ||
+        uiStore.pendingClose ||
+        uiStore.pendingRestart
+      )
+        return;
       const mod = event.ctrlKey || event.metaKey;
 
       if (mod && event.key.toLowerCase() === "k") {

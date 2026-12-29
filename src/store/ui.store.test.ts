@@ -184,7 +184,7 @@ describe("ui store: unsaved settings guard", () => {
 
     store.setView("displays");
     flush();
-    expect(store.finishLeave()).toBe(false);
+    expect(store.finishLeave()).toBe("view");
     flush();
 
     expect(store.uiStore.view).toBe("displays");
@@ -231,10 +231,78 @@ describe("ui store: unsaved settings guard", () => {
     flush();
     expect(store.uiStore.pendingClose).toBe(true);
 
-    expect(store.finishLeave()).toBe(true);
+    expect(store.finishLeave()).toBe("close");
     flush();
     expect(store.uiStore.pendingClose).toBe(false);
     expect(store.uiStore.view).toBe("settings");
+  });
+
+  test("promptRestart opens the guard and finishLeave reports that the app should restart", async () => {
+    mocks.isConfigDirty.mockReturnValue(true);
+    const store = await freshStore(fakeStorage());
+    store.setView("settings");
+    flush();
+
+    store.promptRestart();
+    flush();
+    expect(store.uiStore.pendingRestart).toBe(true);
+    expect(store.uiStore.pendingView).toBeNull();
+    expect(store.uiStore.pendingClose).toBe(false);
+
+    expect(store.finishLeave()).toBe("restart");
+    flush();
+    expect(store.uiStore.pendingRestart).toBe(false);
+    expect(store.uiStore.view).toBe("settings");
+  });
+
+  test("a pending restart is cleared by cancelling or another leave request", async () => {
+    mocks.isConfigDirty.mockReturnValue(true);
+    const store = await freshStore(fakeStorage());
+    store.setView("settings");
+    flush();
+
+    store.promptRestart();
+    flush();
+    store.cancelLeave();
+    flush();
+    expect(store.uiStore.pendingRestart).toBe(false);
+
+    store.promptRestart();
+    flush();
+    store.promptClose();
+    flush();
+    expect(store.uiStore.pendingRestart).toBe(false);
+    expect(store.uiStore.pendingClose).toBe(true);
+  });
+
+  test("promptRestart does not replace an already-open leave choice", async () => {
+    mocks.isConfigDirty.mockReturnValue(true);
+    const store = await freshStore(fakeStorage());
+    store.setView("settings");
+    flush();
+    store.setView("themes");
+    flush();
+
+    store.promptRestart();
+    flush();
+
+    expect(store.uiStore.pendingRestart).toBe(false);
+    expect(store.uiStore.pendingView).toBe("themes");
+  });
+
+  test("promptRestart does not replace a pending window close", async () => {
+    mocks.isConfigDirty.mockReturnValue(true);
+    const store = await freshStore(fakeStorage());
+    store.setView("settings");
+    flush();
+    store.promptClose();
+    flush();
+
+    store.promptRestart();
+    flush();
+
+    expect(store.uiStore.pendingRestart).toBe(false);
+    expect(store.uiStore.pendingClose).toBe(true);
   });
 
   test("toggleView from a dirty settings page also waits", async () => {

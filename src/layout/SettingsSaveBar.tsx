@@ -55,7 +55,12 @@ export function SettingsSaveBar() {
       const onKeyDown = (event: KeyboardEvent) => {
         // The leave dialog owns the keyboard while it is open; Ctrl+S behind it would
         // clear the dirty state the dialog is still asking about.
-        if (uiStore.pendingView !== null || uiStore.pendingClose) return;
+        if (
+          uiStore.pendingView !== null ||
+          uiStore.pendingClose ||
+          uiStore.pendingRestart
+        )
+          return;
         if (
           (event.ctrlKey || event.metaKey) &&
           event.key.toLowerCase() === "s"

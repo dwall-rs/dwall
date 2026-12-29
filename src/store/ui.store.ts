@@ -13,7 +13,12 @@ interface UiState {
   pendingView: View | null;
   /** Whether the window close was requested while Settings had unsaved changes. */
   pendingClose: boolean;
+  /** Whether an app restart was requested while settings still had pending work. */
+  pendingRestart: boolean;
 }
+
+/** What the dialog should do after the user has saved or discarded. */
+export type LeaveAction = "close" | "restart" | "view" | null;
 
 /**
  * Where the window's own preferences are remembered.
@@ -43,6 +48,7 @@ const [uiStore, setUiStore] = createStore<UiState>({
   titlebarBorder: readTitlebarBorder(),
   pendingView: null,
   pendingClose: false,
+  pendingRestart: false,
 });
 
 /**
@@ -86,6 +92,7 @@ const setView = (view: View) => {
     setUiStore((state) => {
       state.pendingView = view;
       state.pendingClose = false;
+      state.pendingRestart = false;
     });
     return;
   }
@@ -100,6 +107,16 @@ const promptClose = () =>
   setUiStore((state) => {
     state.pendingClose = true;
     state.pendingView = null;
+    state.pendingRestart = false;
+  });
+
+/** Opens the unsaved-changes dialog for an app restart request (install or relaunch). */
+const promptRestart = () =>
+  setUiStore((state) => {
+    // A pending navigation/close choice already owns the dialog; do not silently
+    // replace its action. The update stays ready and can be restarted afterwards.
+    if (state.pendingView !== null || state.pendingClose) return;
+    state.pendingRestart = true;
   });
 
 /** Dismisses the dialog and leaves the user where they are. */
@@ -107,21 +124,27 @@ const cancelLeave = () =>
   setUiStore((state) => {
     state.pendingView = null;
     state.pendingClose = false;
+    state.pendingRestart = false;
   });
 
 /**
  * Applies the choice made in the unsaved-changes dialog, after the caller has saved or
- * discarded. Returns true when the window should now be destroyed.
+ * discarded. Tells the caller whether to destroy the window, relaunch the app, just
+ * switch views, or do nothing.
  */
-const finishLeave = (): boolean => {
+const finishLeave = (): LeaveAction => {
   const target = uiStore.pendingView;
   const close = uiStore.pendingClose;
+  const restart = uiStore.pendingRestart;
   setUiStore((state) => {
     state.pendingView = null;
     state.pendingClose = false;
+    state.pendingRestart = false;
   });
   if (target) commitView(target);
-  return close;
+  if (restart) return "restart";
+  if (close) return "close";
+  return target ? "view" : null;
 };
 
 /**
@@ -154,4 +177,5 @@ export {
   cancelLeave,
   finishLeave,
   hasPendingSettingsWork,
+  promptRestart,
 };

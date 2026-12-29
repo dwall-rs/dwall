@@ -189,6 +189,9 @@ export const dict: RawDictionary = {
     leaveStay: "계속 편집",
     leaveDiscard: "버리고 떠나기",
     leaveSave: "저장하고 떠나기",
+    restartTitle: "업데이트를 마치려면 다시 시작",
+    restartBody:
+      "업데이트를 마치려면 Dwall을 다시 시작해야 합니다. 저장하지 않은 설정을 먼저 저장하거나 버리세요.",
 
     appearance: {
       title: "모양 및 언어",

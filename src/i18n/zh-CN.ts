@@ -181,6 +181,8 @@ export const dict: RawDictionary = {
     leaveStay: "继续编辑",
     leaveDiscard: "放弃并离开",
     leaveSave: "保存并离开",
+    restartTitle: "重启以完成更新",
+    restartBody: "Dwall 需要重启以完成更新。请先保存或放弃尚未保存的设置。",
 
     appearance: {
       title: "外观与语言",
