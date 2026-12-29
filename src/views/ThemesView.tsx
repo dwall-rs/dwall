@@ -200,7 +200,7 @@ export function ThemesView() {
         </div>
 
         <span class="ml-auto font-mono text-label text-muted-foreground">
-          {plural("themes.count", list().length, { n: list().length })}
+          {plural("themes.count", list().length)}
         </span>
       </div>
 

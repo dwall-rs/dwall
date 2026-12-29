@@ -125,11 +125,7 @@ export function ThemePanel(props: Props) {
       </div>
 
       <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-label text-muted-foreground">
-        <span>
-          {plural("workspace.frameCount", props.frameCount, {
-            n: props.frameCount,
-          })}
-        </span>
+        <span>{plural("workspace.frameCount", props.frameCount)}</span>
         <span class="text-border-2">·</span>
         <span>
           {installed() ? t("themes.installed") : t("themes.notInstalled")}

@@ -51,9 +51,7 @@ export function WallpaperRail(props: Props) {
           {t("workspace.frames")}
         </h2>
         <span class="font-mono text-label text-muted-foreground">
-          {plural("workspace.frameCount", props.wallpapers.length, {
-            n: props.wallpapers.length,
-          })}
+          {plural("workspace.frameCount", props.wallpapers.length)}
         </span>
       </div>
 

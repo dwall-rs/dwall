@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { matchLocale, plural, setLocale } from "./index";
@@ -30,16 +31,57 @@ describe("matchLocale", () => {
 });
 
 describe("plural count labels", () => {
+  afterEach(() => {
+    setLocale("en-US");
+    flush();
+  });
+
   it("English picks the one form only for a count of one", () => {
     setLocale("en-US");
+    flush();
 
-    expect(plural("themes.count", 1, { n: 1 })).toBe("1 theme");
-    expect(plural("themes.count", 2, { n: 2 })).toBe("2 themes");
-    expect(plural("themes.count", 0, { n: 0 })).toBe("0 themes");
-    expect(plural("workspace.frameCount", 1, { n: 1 })).toBe("1 frame");
-    expect(plural("displays.monitorCount", 1, { n: 1 })).toBe("1 display");
-    expect(plural("scope.randomDirty", 1, { n: 1, excluded: 3 })).toBe(
+    expect(plural("themes.count", 1)).toBe("1 theme");
+    expect(plural("themes.count", 2)).toBe("2 themes");
+    expect(plural("themes.count", 0)).toBe("0 themes");
+
+    expect(plural("workspace.frameCount", 1)).toBe("1 frame");
+    expect(plural("workspace.frameCount", 2)).toBe("2 frames");
+    expect(plural("workspace.frameCount", 0)).toBe("0 frames");
+
+    expect(plural("displays.monitorCount", 1)).toBe("1 display");
+    expect(plural("displays.monitorCount", 2)).toBe("2 displays");
+    expect(plural("displays.monitorCount", 0)).toBe("0 displays");
+
+    expect(plural("scope.randomDirty", 1, { excluded: 3 })).toBe(
       "Pool 1 theme · 3 excluded · unsaved",
+    );
+    expect(plural("scope.randomDirty", 2, { excluded: 3 })).toBe(
+      "Pool 2 themes · 3 excluded · unsaved",
+    );
+    expect(plural("scope.randomDirty", 0, { excluded: 0 })).toBe(
+      "Pool 0 themes · 0 excluded · unsaved",
+    );
+  });
+
+  it("languages without plural inflection repeat the same text", () => {
+    setLocale("zh-CN");
+    flush();
+
+    expect(plural("themes.count", 1)).toBe("1 套主题");
+    expect(plural("themes.count", 2)).toBe("2 套主题");
+    expect(plural("themes.count", 0)).toBe("0 套主题");
+    expect(plural("workspace.frameCount", 1)).toBe("1 帧");
+    expect(plural("workspace.frameCount", 2)).toBe("2 帧");
+    expect(plural("displays.monitorCount", 1)).toBe("1 台显示器");
+    expect(plural("displays.monitorCount", 2)).toBe("2 台显示器");
+    expect(plural("scope.randomDirty", 1, { excluded: 3 })).toBe(
+      "候选池 1 套 · 已排除 3 · 未保存",
+    );
+    expect(plural("scope.randomDirty", 2, { excluded: 3 })).toBe(
+      "候选池 2 套 · 已排除 3 · 未保存",
+    );
+    expect(plural("scope.randomDirty", 0, { excluded: 0 })).toBe(
+      "候选池 0 套 · 已排除 0 · 未保存",
     );
   });
 });

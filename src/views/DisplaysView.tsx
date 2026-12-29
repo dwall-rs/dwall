@@ -191,9 +191,7 @@ export function DisplaysView() {
       >
         <h2 class="text-body-sm font-semibold">{t("displays.individual")}</h2>
         <span class="font-mono text-caption text-muted-foreground">
-          {plural("displays.monitorCount", monitors().length, {
-            n: monitors().length,
-          })}
+          {plural("displays.monitorCount", monitors().length)}
         </span>
       </div>
 

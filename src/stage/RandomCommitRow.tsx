@@ -20,7 +20,6 @@ export function RandomCommitRow() {
           <span class="mt-1 size-1.5 shrink-0 rounded-full bg-warning animate-bdot" />
           <p class="text-label leading-relaxed text-warning-strong">
             {plural("scope.randomDirty", randomStore.selected.length, {
-              n: randomStore.selected.length,
               excluded: Math.max(
                 0,
                 availableThemes().length - randomStore.selected.length,
