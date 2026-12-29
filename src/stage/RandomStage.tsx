@@ -21,7 +21,11 @@ import { getRandomSelection, getThemeWallpapers, matchWallpaper } from "@/ipc";
 import { resourceValue } from "@/lib/resource";
 import { t } from "@/i18n";
 import { useSolarPosition } from "@/hooks/useSolarPosition";
-import { availableThemes, themeById } from "@/store/catalog.selectors";
+import {
+  availableThemes,
+  themeById,
+  themeLabel,
+} from "@/store/catalog.selectors";
 import { engineStore } from "@/store/engine.store";
 import { randomStore } from "@/store/random.store";
 import { settingsStore } from "@/store/settings.store";
@@ -195,7 +199,7 @@ export function RandomStage() {
   // The pool card sits outside the stage's loading boundary, so it reads a settled
   // snapshot of today's theme instead of suspending on the drawing.
   const [todayName, setTodayName] = createSignal<string | null>(null);
-  createEffect(() => theme()?.name ?? null, {
+  createEffect(() => (theme() ? themeLabel(theme()) : null), {
     effect: (name) => {
       setTodayName(name);
     },
@@ -254,7 +258,7 @@ export function RandomStage() {
               {(today) => (
                 <PreviewPlate
                   themeId={today().id}
-                  themeName={today().name}
+                  themeName={themeLabel(today())}
                   scopeName={t("workspace.today")}
                   wallpapers={unique()}
                   wallpaper={active()}
@@ -302,7 +306,7 @@ export function RandomStage() {
                       class="transition-transform duration-300 group-hover:scale-[1.03]"
                     />
                     <div class="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 to-transparent px-2 pb-1.5 pt-5 text-label font-medium text-white">
-                      {item.name}
+                      {themeLabel(item)}
                     </div>
                   </div>
                 )}

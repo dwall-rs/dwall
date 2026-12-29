@@ -7,6 +7,7 @@ import {
   monitorList as buildMonitorList,
 } from "@/models/monitors";
 import {
+  themeDisplayLabel as buildThemeLabel,
   themeNameIsShared as isSharedThemeName,
   themeById as findTheme,
   themeList as buildThemeList,
@@ -30,6 +31,10 @@ export const themeById = (id: string | undefined) =>
 /** Whether the library should show this entry's id to tell it apart by name. */
 export const themeNameIsShared = (id: string | undefined): boolean =>
   isSharedThemeName(catalogStore.themes, id);
+
+/** The theme's name, with its id appended when another entry shares the name. */
+export const themeLabel = (theme: { id: string; name: string } | undefined) =>
+  buildThemeLabel(catalogStore.themes, theme);
 
 /**
  * Themes whose frames are on disk, so they can actually be applied.

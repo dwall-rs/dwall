@@ -53,8 +53,8 @@ export const duplicateThemeNames = (
 };
 
 /**
- * Whether the entry's display name is shared with another entry. The library then
- * shows its id, so two different themes with the same name can be told apart.
+ * Whether the entry's display name is shared with another entry. The UI then shows its
+ * id, so two different themes with the same name can be told apart.
  */
 export const themeNameIsShared = (
   themes: ReadonlyArray<{ id: string; name: string }>,
@@ -63,6 +63,38 @@ export const themeNameIsShared = (
   if (!id) return false;
   const entry = themes.find((theme) => theme.id === id);
   return !!entry && duplicateThemeNames(themes).has(entry.name);
+};
+
+/**
+ * The label the UI uses for a theme. When another catalog entry shares its display
+ * name and the id differs from the name, include the id so the two choices can be
+ * told apart.
+ */
+export const themeDisplayLabel = (
+  themes: ReadonlyArray<{ id: string; name: string }>,
+  theme: { id: string; name: string } | undefined,
+): string => {
+  if (!theme) return "";
+  return themeNameIsShared(themes, theme.id) && theme.id !== theme.name
+    ? `${theme.name} (${theme.id})`
+    : theme.name;
+};
+
+/**
+ * Whether a theme matches the library search query. Both the display name and the id
+ * (the custom directory name) match, case-insensitively; an empty or whitespace-only
+ * query matches everything.
+ */
+export const themeMatchesQuery = (
+  theme: { id: string; name: string },
+  query: string,
+): boolean => {
+  const q = query.trim().toLowerCase();
+  return (
+    q === "" ||
+    theme.name.toLowerCase().includes(q) ||
+    theme.id.toLowerCase().includes(q)
+  );
 };
 
 /**

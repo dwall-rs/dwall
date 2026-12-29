@@ -5,7 +5,9 @@ import type { CatalogTheme } from "@/ipc";
 import {
   duplicateThemeNames,
   themeById,
+  themeDisplayLabel,
   themeList,
+  themeMatchesQuery,
   themeNameIsShared,
 } from "./themes";
 
@@ -99,5 +101,38 @@ describe("duplicate theme names", () => {
     const entries = [entry({ id: "Big Sur", name: "Big Sur" })];
 
     expect(themeNameIsShared(entries, "Big Sur")).toBe(false);
+  });
+
+  test("labels a shared name with its id, and leaves unique names alone", () => {
+    const entries = [
+      entry({ id: "Big Sur", name: "Big Sur" }),
+      entry({ id: "MyBigSur", name: "Big Sur", source: "custom" }),
+      entry({ id: "Catalina", name: "Catalina" }),
+    ];
+
+    expect(themeDisplayLabel(entries, entries[1])).toBe("Big Sur (MyBigSur)");
+    // The built-in entry keeps its plain name: its id is already the name.
+    expect(themeDisplayLabel(entries, entries[0])).toBe("Big Sur");
+    expect(themeDisplayLabel(entries, entries[2])).toBe("Catalina");
+    expect(themeDisplayLabel(entries, undefined)).toBe("");
+    expect(themeDisplayLabel(entries, { id: "Missing", name: "Missing" })).toBe(
+      "Missing",
+    );
+  });
+});
+
+describe("themeMatchesQuery", () => {
+  const custom = { id: "MyBigSur", name: "Big Sur" };
+
+  test("matches the display name and the id case-insensitively", () => {
+    expect(themeMatchesQuery(custom, "big sur")).toBe(true);
+    expect(themeMatchesQuery(custom, "BIG")).toBe(true);
+    expect(themeMatchesQuery(custom, "mybigsur")).toBe(true);
+    expect(themeMatchesQuery(custom, "Custom")).toBe(false);
+  });
+
+  test("an empty or whitespace-only query matches everything", () => {
+    expect(themeMatchesQuery(custom, "")).toBe(true);
+    expect(themeMatchesQuery(custom, "   ")).toBe(true);
   });
 });

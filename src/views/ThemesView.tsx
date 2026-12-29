@@ -6,11 +6,13 @@ import { ModeToggle } from "@/layout/ModeToggle";
 import { Button } from "@neut/ui/components/button";
 import { Input } from "@neut/ui/components/input";
 import { plural, t } from "@/i18n";
+import { themeMatchesQuery } from "@/models/themes";
 import { reloadCatalog } from "@/store/bootstrap";
 import { catalogStore } from "@/store/catalog.store";
 import {
   availableThemes,
   monitorById,
+  themeLabel,
   themeList,
 } from "@/store/catalog.selectors";
 import {
@@ -59,17 +61,9 @@ export function ThemesView() {
   );
 
   const list = createMemo(() => {
-    const q = query().trim().toLowerCase();
+    const q = query();
     return all().filter((theme) => {
-      // A shared name is disambiguated on the card by its id, so the search box has
-      // to find the id as well.
-      if (
-        q &&
-        !theme.name.toLowerCase().includes(q) &&
-        !theme.id.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
+      if (!themeMatchesQuery(theme, q)) return false;
       if (filter() === "installed" && theme.needsDownload) return false;
       if (filter() === "download" && !theme.needsDownload) return false;
       return true;
@@ -135,7 +129,7 @@ export function ThemesView() {
           <span>{t("themes.choosingFor", { name: scopeName() })}</span>
           <span class="text-border-2">·</span>
           <span class="font-mono text-label">
-            {selectedTheme()?.name ?? "—"}
+            {selectedTheme() ? themeLabel(selectedTheme()) : "—"}
           </span>
         </div>
       </Show>
@@ -307,7 +301,7 @@ export function ThemesView() {
               {t("themes.choosingFor", { name: scopeName() })}
             </span>
             <span class="truncate text-foreground">
-              {selectedTheme()?.name ?? "—"}
+              {selectedTheme() ? themeLabel(selectedTheme()) : "—"}
             </span>
           </span>
           <div class="ml-auto flex items-center gap-2">
