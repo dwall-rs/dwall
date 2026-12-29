@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import type { ColorScheme } from "./types";
 
@@ -22,3 +23,17 @@ export const setTitlebarColorMode = async (
     colorMode,
     followWindowsTheme,
   });
+
+/**
+ * Registers the window close-requested guard. Prevent the event to keep the window open
+ * while the unsaved-changes dialog is answered; otherwise Tauri destroys it as usual.
+ */
+export const onCloseRequested = (
+  handler: (event: { preventDefault: () => void }) => void | Promise<void>,
+): Promise<() => void> =>
+  getCurrentWindow().onCloseRequested((event) =>
+    handler({ preventDefault: () => event.preventDefault() }),
+  );
+
+/** Force-closes the window once the unsaved-changes dialog has been answered. */
+export const destroyWindow = (): Promise<void> => getCurrentWindow().destroy();

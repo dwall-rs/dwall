@@ -1,6 +1,15 @@
 import { flush } from "solid-js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+const mocks = vi.hoisted(() => ({
+  isConfigDirty: vi.fn(() => false),
+}));
+
+vi.mock("./settings.store", () => ({
+  settingsStore: {},
+  isConfigDirty: mocks.isConfigDirty,
+}));
+
 /**
  * A stand-in for the webview's storage. The store reads it at module load, so each test
  * resets the modules and installs its own before importing.
@@ -26,6 +35,7 @@ async function freshStore(storage: unknown) {
 
 beforeEach(() => {
   vi.unstubAllGlobals();
+  mocks.isConfigDirty.mockReturnValue(false);
 });
 
 describe("ui store: the title bar separator", () => {
@@ -141,5 +151,84 @@ describe("ui store: view switching", () => {
     flush();
 
     expect(store.uiStore.view).toBe("displays");
+  });
+});
+
+describe("ui store: unsaved settings guard", () => {
+  test("leaving settings with unsaved changes waits for a choice", async () => {
+    mocks.isConfigDirty.mockReturnValue(true);
+    const store = await freshStore(fakeStorage());
+    store.setView("settings");
+    flush();
+
+    store.setView("themes");
+    flush();
+
+    expect(store.uiStore.view).toBe("settings");
+    expect(store.uiStore.pendingView).toBe("themes");
+    expect(store.uiStore.pendingClose).toBe(false);
+
+    store.cancelLeave();
+    flush();
+    expect(store.uiStore.pendingView).toBeNull();
+    expect(store.uiStore.view).toBe("settings");
+  });
+
+  test("finishLeave navigates to the requested view", async () => {
+    mocks.isConfigDirty.mockReturnValue(true);
+    const store = await freshStore(fakeStorage());
+    store.setView("settings");
+    flush();
+
+    store.setView("displays");
+    flush();
+    expect(store.finishLeave()).toBe(false);
+    flush();
+
+    expect(store.uiStore.view).toBe("displays");
+    expect(store.uiStore.pendingView).toBeNull();
+  });
+
+  test("a clean settings page leaves without a prompt", async () => {
+    const store = await freshStore(fakeStorage());
+    store.setView("settings");
+    flush();
+
+    store.setView("themes");
+    flush();
+
+    expect(store.uiStore.view).toBe("themes");
+    expect(store.uiStore.pendingView).toBeNull();
+  });
+
+  test("promptClose opens the guard and finishLeave reports that the window should close", async () => {
+    mocks.isConfigDirty.mockReturnValue(true);
+    const store = await freshStore(fakeStorage());
+    store.setView("settings");
+    flush();
+
+    store.promptClose();
+    flush();
+    expect(store.uiStore.pendingClose).toBe(true);
+
+    expect(store.finishLeave()).toBe(true);
+    flush();
+    expect(store.uiStore.pendingClose).toBe(false);
+    expect(store.uiStore.view).toBe("settings");
+  });
+
+  test("toggleView from a dirty settings page also waits", async () => {
+    mocks.isConfigDirty.mockReturnValue(true);
+    const store = await freshStore(fakeStorage());
+    store.setView("themes");
+    flush();
+    store.setView("settings");
+    flush();
+
+    store.toggleView();
+    flush();
+
+    expect(store.uiStore.view).toBe("settings");
+    expect(store.uiStore.pendingView).toBe("themes");
   });
 });

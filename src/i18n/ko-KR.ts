@@ -183,6 +183,12 @@ export const dict: RawDictionary = {
     discard: "취소",
     save: "설정 저장",
     saving: "저장 중…",
+    leaveTitle: "저장되지 않은 설정",
+    leaveBody:
+      "저장되지 않은 설정 변경 사항이 있습니다. 떠나기 전에 저장하거나 변경 사항을 버리세요.",
+    leaveStay: "계속 편집",
+    leaveDiscard: "버리고 떠나기",
+    leaveSave: "저장하고 떠나기",
 
     appearance: {
       title: "모양 및 언어",

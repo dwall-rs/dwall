@@ -3,11 +3,16 @@
 // place that knows which surface is showing.
 import type { View } from "@/models/types";
 import { createStore } from "solid-js";
+import { isConfigDirty, settingsStore } from "./settings.store";
 
 interface UiState {
   view: View;
   /** Whether the content area draws a border under the title bar. */
   titlebarBorder: boolean;
+  /** A view requested while Settings had unsaved changes, awaiting the leave choice. */
+  pendingView: View | null;
+  /** Whether the window close was requested while Settings had unsaved changes. */
+  pendingClose: boolean;
 }
 
 /**
@@ -36,6 +41,8 @@ const readTitlebarBorder = () => {
 const [uiStore, setUiStore] = createStore<UiState>({
   view: "wallpaper",
   titlebarBorder: readTitlebarBorder(),
+  pendingView: null,
+  pendingClose: false,
 });
 
 /**
@@ -47,7 +54,7 @@ const [uiStore, setUiStore] = createStore<UiState>({
  */
 let lastWorkingView: Exclude<View, "settings"> = "wallpaper";
 
-const setView = (view: View) => {
+const commitView = (view: View) => {
   if (uiStore.view !== "settings" && uiStore.view !== view) {
     lastWorkingView = uiStore.view;
   }
@@ -56,8 +63,57 @@ const setView = (view: View) => {
   });
 };
 
+/**
+ * Switches the surface, but stops at a confirmation when leaving Settings would hide
+ * unsaved edits. The unsaved-changes dialog owns the follow-up (save, discard or stay);
+ * the shell's window close handler feeds the same dialog through promptClose.
+ */
+const setView = (view: View) => {
+  if (
+    uiStore.view === "settings" &&
+    view !== "settings" &&
+    isConfigDirty(settingsStore)
+  ) {
+    setUiStore((state) => {
+      state.pendingView = view;
+      state.pendingClose = false;
+    });
+    return;
+  }
+  commitView(view);
+};
+
 const toggleView = () =>
   setView(uiStore.view === "settings" ? lastWorkingView : "settings");
+
+/** Opens the unsaved-changes dialog for a window close request. */
+const promptClose = () =>
+  setUiStore((state) => {
+    state.pendingClose = true;
+    state.pendingView = null;
+  });
+
+/** Dismisses the dialog and leaves the user where they are. */
+const cancelLeave = () =>
+  setUiStore((state) => {
+    state.pendingView = null;
+    state.pendingClose = false;
+  });
+
+/**
+ * Applies the choice made in the unsaved-changes dialog, after the caller has saved or
+ * discarded. Returns true when the window should now be destroyed.
+ */
+const finishLeave = (): boolean => {
+  const target = uiStore.pendingView;
+  const close = uiStore.pendingClose;
+  setUiStore((state) => {
+    state.pendingView = null;
+    state.pendingClose = false;
+  });
+  if (target) commitView(target);
+  return close;
+};
 
 /**
  * Turns the border on or off and remembers the choice.
@@ -80,4 +136,12 @@ const setTitlebarBorder = (titlebarBorder: boolean) => {
   }
 };
 
-export { uiStore, setView, toggleView, setTitlebarBorder };
+export {
+  uiStore,
+  setView,
+  toggleView,
+  setTitlebarBorder,
+  promptClose,
+  cancelLeave,
+  finishLeave,
+};

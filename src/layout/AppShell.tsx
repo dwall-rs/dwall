@@ -5,13 +5,15 @@ import { Match, Switch, createEffect, onSettled } from "solid-js";
 import { TooltipProvider } from "@neut/ui/components/tooltip";
 import { Toaster } from "@neut/ui/components/toast";
 import { useThemeEngine } from "@/hooks/useThemeEngine";
+import { onCloseRequested } from "@/ipc";
 import { showsTitlebarBorder } from "@/store/ui.selectors";
-import { setView, uiStore } from "@/store/ui.store";
-import { settingsStore } from "@/store/settings.store";
+import { promptClose, setView, uiStore } from "@/store/ui.store";
+import { isConfigDirty, settingsStore } from "@/store/settings.store";
 import { setApplied as setRandomApplied } from "@/store/random.store";
 import { clsx } from "@/utils";
 import { Sidebar } from "./Sidebar";
 import { SettingsSaveBar } from "./SettingsSaveBar";
+import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { WallpaperView } from "@/views/WallpaperView";
 import { ThemesView } from "@/views/ThemesView";
 import { DisplaysView } from "@/views/DisplaysView";
@@ -75,6 +77,32 @@ export function AppShell() {
     return () => document.removeEventListener("keydown", onKeyDown);
   });
 
+  // The window's own close button gets the same guard as leaving Settings: a close
+  // with unsaved settings opens the dialog instead of dropping the draft silently.
+  onSettled(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    void onCloseRequested((event) => {
+      if (!isConfigDirty(settingsStore)) return;
+      event.preventDefault();
+      promptClose();
+    }).then(
+      (stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      },
+      () => {
+        // Without the listener the window still closes normally, just unguarded.
+      },
+    );
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
+
   return (
     <TooltipProvider delay={300}>
       <div
@@ -110,6 +138,7 @@ export function AppShell() {
         </main>
       </div>
       <SettingsSaveBar />
+      <UnsavedChangesDialog />
       <Toaster position="bottom-right" offset={{ bottom: 88, right: 24 }} />
     </TooltipProvider>
   );

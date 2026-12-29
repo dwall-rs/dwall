@@ -179,6 +179,12 @@ export const dict = {
     discard: "Discard",
     save: "Save configuration",
     saving: "Saving…",
+    leaveTitle: "Unsaved settings changes",
+    leaveBody:
+      "You have unsaved settings changes. Save them before leaving, or discard them.",
+    leaveStay: "Keep editing",
+    leaveDiscard: "Discard and leave",
+    leaveSave: "Save and leave",
 
     appearance: {
       title: "Appearance & language",

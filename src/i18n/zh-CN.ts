@@ -176,6 +176,11 @@ export const dict: RawDictionary = {
     discard: "放弃",
     save: "保存配置",
     saving: "写入中…",
+    leaveTitle: "设置尚未保存",
+    leaveBody: "你有尚未保存的设置更改。离开前请保存，或放弃这些更改。",
+    leaveStay: "继续编辑",
+    leaveDiscard: "放弃并离开",
+    leaveSave: "保存并离开",
 
     appearance: {
       title: "外观与语言",
