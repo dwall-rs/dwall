@@ -315,13 +315,10 @@ describe("fixed store: live state versus the draft", () => {
     mocks.settingsStore.config = empty;
     mocks.settingsStore.saved = empty;
     mocks.resolveMonitorThemes.mockResolvedValue({
-      unified: true,
-      themes: [
-        { monitorId: "all", themeId: "" },
-        { monitorId: "MON", themeId: "" },
-      ],
-      configured: ["all", "MON"],
-      mode: empty.wallpaper_mode,
+      unified: false,
+      themes: [],
+      configured: [],
+      mode: { mode: "fixed", monitor_specific_wallpapers: {} },
     });
     const store = await freshFixedStore();
 
@@ -391,7 +388,7 @@ describe("fixed store: live state versus the draft", () => {
     }
   });
 
-  test("stopping the last valid monitor drops empty theme ids before writing", async () => {
+  test("stopping the last valid monitor applies the resolver's empty mapping", async () => {
     const mixed = {
       wallpaper_mode: {
         mode: "fixed",
@@ -405,30 +402,26 @@ describe("fixed store: live state versus the draft", () => {
       unified: false,
       themes: [
         { monitorId: "all", themeId: "Sunrise" },
-        { monitorId: "MON", themeId: "" },
         { monitorId: "GHOST", themeId: "Sunrise" },
       ],
-      configured: ["MON", "GHOST"],
-      mode: mixed.wallpaper_mode,
+      configured: ["GHOST"],
+      mode: {
+        mode: "fixed",
+        monitor_specific_wallpapers: { GHOST: "Sunrise" },
+      },
     });
     const store = await freshFixedStore();
     await store.syncFromConfig(mixed);
     flush();
     expect(store.isConfiguredTheme("GHOST")).toBe(true);
 
-    // Stopping GHOST leaves only the hand-edited empty MON entry behind; that is no
-    // mapping at all, and the empty id must not be written back or shown as live.
+    // The resolver has already dropped the hand-edited empty MON entry; stopping GHOST
+    // leaves no mapping, and the empty mapping it returns is what gets written.
     mocks.resolveMonitorThemes.mockResolvedValueOnce({
       unified: false,
-      themes: [
-        { monitorId: "all", themeId: "" },
-        { monitorId: "MON", themeId: "" },
-      ],
-      configured: ["MON"],
-      mode: {
-        mode: "fixed",
-        monitor_specific_wallpapers: { MON: "" } as Record<string, string>,
-      },
+      themes: [],
+      configured: [],
+      mode: { mode: "fixed", monitor_specific_wallpapers: {} },
     });
     await store.stopScope("GHOST");
     flush();
@@ -536,7 +529,7 @@ describe("fixed store: live state versus the draft", () => {
     expect(store.isDraftDirty("all")).toBe(false);
   });
 
-  test("normalizing a partial empty mapping keeps the valid monitors", async () => {
+  test("a resolver result without the empty monitor keeps the valid monitors", async () => {
     const mixed = {
       wallpaper_mode: {
         mode: "fixed",
@@ -553,33 +546,34 @@ describe("fixed store: live state versus the draft", () => {
       unified: false,
       themes: [
         { monitorId: "all", themeId: "Sunrise" },
-        { monitorId: "MON", themeId: "" },
         { monitorId: "GHOST", themeId: "Sunrise" },
         { monitorId: "KEEP", themeId: "Sunrise" },
       ],
-      configured: ["MON", "GHOST", "KEEP"],
-      mode: mixed.wallpaper_mode,
+      configured: ["GHOST", "KEEP"],
+      mode: {
+        mode: "fixed",
+        monitor_specific_wallpapers: {
+          GHOST: "Sunrise",
+          KEEP: "Sunrise",
+        },
+      },
     });
     const store = await freshFixedStore();
     await store.syncFromConfig(mixed);
     flush();
 
-    // Stopping GHOST leaves the empty MON sibling and the valid KEEP monitor behind:
-    // only the empty id is dropped from the mode and the resolved map.
+    // The resolver dropped the hand-edited empty MON entry before returning these
+    // results; stopping GHOST leaves KEEP as the valid monitor to keep.
     mocks.resolveMonitorThemes.mockResolvedValueOnce({
       unified: false,
       themes: [
         { monitorId: "all", themeId: "Sunrise" },
-        { monitorId: "MON", themeId: "" },
         { monitorId: "KEEP", themeId: "Sunrise" },
       ],
-      configured: ["MON", "KEEP"],
+      configured: ["KEEP"],
       mode: {
         mode: "fixed",
-        monitor_specific_wallpapers: {
-          MON: "",
-          KEEP: "Sunrise",
-        } as Record<string, string>,
+        monitor_specific_wallpapers: { KEEP: "Sunrise" },
       },
     });
     await store.stopScope("GHOST");
