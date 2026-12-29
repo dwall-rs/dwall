@@ -5,12 +5,16 @@ import { useRandomToday, type RandomTodayState } from "./useRandomToday";
 
 const mocks = vi.hoisted(() => ({
   getRandomSelection: vi.fn(),
+  catalog: {
+    known: [] as string[],
+    available: [] as string[],
+  },
   signals: {
     setApplied: (_value: boolean) => {},
     setSavedAt: (_value: number | null) => {},
     setChecked: (_value: boolean) => {},
     setRunning: (_value: boolean) => {},
-    setSaved: (_value: string[]) => {},
+    setSavedPool: (_value: string[] | null) => {},
     setCatalogStatus: (_value: "ready" | "loading" | "error") => {},
   },
 }));
@@ -23,10 +27,8 @@ vi.mock("@/store/random.store", async () => {
   const { createSignal } = await import("solid-js");
   const [applied, setApplied] = createSignal(true);
   const [savedAt, setSavedAt] = createSignal<number | null>(null);
-  const [saved, setSaved] = createSignal<string[]>(["Big Sur", "Catalina"]);
   mocks.signals.setApplied = setApplied;
   mocks.signals.setSavedAt = setSavedAt;
-  mocks.signals.setSaved = setSaved;
   return {
     randomStore: {
       get applied() {
@@ -35,8 +37,23 @@ vi.mock("@/store/random.store", async () => {
       get savedAt() {
         return savedAt();
       },
-      get saved() {
-        return saved();
+    },
+  };
+});
+
+vi.mock("@/store/engine.store", async () => {
+  const { createSignal } = await import("solid-js");
+  const [checked, setChecked] = createSignal(true);
+  const [running, setRunning] = createSignal(true);
+  mocks.signals.setChecked = setChecked;
+  mocks.signals.setRunning = setRunning;
+  return {
+    engineStore: {
+      get checked() {
+        return checked();
+      },
+      get running() {
+        return running();
       },
     },
   };
@@ -57,19 +74,19 @@ vi.mock("@/store/catalog.store", async () => {
   };
 });
 
-vi.mock("@/store/engine.store", async () => {
+vi.mock("@/store/catalog.selectors", () => ({
+  availableThemeIds: () => mocks.catalog.available,
+  themeList: () => mocks.catalog.known.map((id) => ({ id })),
+}));
+
+vi.mock("@/store/settings.store", async () => {
   const { createSignal } = await import("solid-js");
-  const [checked, setChecked] = createSignal(true);
-  const [running, setRunning] = createSignal(true);
-  mocks.signals.setChecked = setChecked;
-  mocks.signals.setRunning = setRunning;
+  const [pool, setPool] = createSignal<string[] | null>(null);
+  mocks.signals.setSavedPool = setPool;
   return {
-    engineStore: {
-      get checked() {
-        return checked();
-      },
-      get running() {
-        return running();
+    settingsStore: {
+      get saved() {
+        return { wallpaper_mode: { mode: "random", pool: pool() } };
       },
     },
   };
@@ -144,8 +161,10 @@ beforeEach(() => {
   mocks.signals.setSavedAt(null);
   mocks.signals.setChecked(true);
   mocks.signals.setRunning(true);
-  mocks.signals.setSaved(["Big Sur", "Catalina"]);
+  mocks.signals.setSavedPool(null);
   mocks.signals.setCatalogStatus("ready");
+  mocks.catalog.known = ["Big Sur", "Catalina"];
+  mocks.catalog.available = ["Big Sur", "Catalina"];
   doc = fakeDocument();
   vi.stubGlobal("document", doc);
 });
@@ -257,7 +276,7 @@ describe("useRandomToday", () => {
 
     // Saving a pool without Big Sur restarts the daemon; its first read can still see
     // the old same-day selection before the redraw is written.
-    mocks.signals.setSaved(["Catalina"]);
+    mocks.signals.setSavedPool(["Catalina"]);
     mocks.signals.setSavedAt(Date.now());
     flush();
     await settle();
@@ -272,7 +291,7 @@ describe("useRandomToday", () => {
     expect(state.loading()).toBe(false);
   });
 
-  test("keeps a same-day draw that is still in the pool after a restart", async () => {
+  test("keeps a same-day draw that is still in the saved pool after a restart", async () => {
     mocks.getRandomSelection.mockResolvedValue(draw("2026-12-29", "Big Sur"));
 
     const { state } = mount();
@@ -281,7 +300,7 @@ describe("useRandomToday", () => {
 
     // The daemon restores a persisted draw whose theme is still a candidate instead of
     // re-rolling it, so the same selection is the settled answer.
-    mocks.signals.setSaved(["Big Sur", "Catalina"]);
+    mocks.signals.setSavedPool(["Big Sur", "Catalina"]);
     mocks.signals.setSavedAt(Date.now());
     flush();
     await settle();
@@ -291,9 +310,65 @@ describe("useRandomToday", () => {
     expect(state.loading()).toBe(false);
   });
 
-  test("does not reject a draw against an unloaded catalog's empty pool", async () => {
+  test("accepts a draw from a daemon-available theme the catalog does not list", async () => {
+    mocks.signals.setSavedPool(["Curated Legacy"]);
+    mocks.catalog.known = ["Big Sur", "Catalina"];
+    mocks.catalog.available = ["Big Sur", "Catalina"];
+    mocks.getRandomSelection.mockResolvedValue(
+      draw("2026-12-29", "Curated Legacy"),
+    );
+
+    const { state } = mount();
+    await settle();
+
+    expect(state.themeId()).toBe("Curated Legacy");
+    expect(state.loading()).toBe(false);
+  });
+
+  test("accepts a newly installed theme when the saved pool is null", async () => {
+    mocks.getRandomSelection
+      .mockResolvedValueOnce(draw("2026-12-29", "Big Sur"))
+      .mockResolvedValueOnce(draw("2026-12-29", "New Theme"));
+
+    const { state } = mount();
+    await settle();
+    expect(state.themeId()).toBe("Big Sur");
+
+    // Downloading marks the theme installed in the catalog without re-deriving the
+    // random store; the hook reads the live catalog on each read.
+    mocks.catalog.known.push("New Theme");
+    mocks.catalog.available.push("New Theme");
+    mocks.signals.setSavedAt(Date.now());
+    flush();
+    await settle();
+
+    expect(mocks.getRandomSelection).toHaveBeenCalledTimes(2);
+    expect(state.themeId()).toBe("New Theme");
+    expect(state.loading()).toBe(false);
+  });
+
+  test("rejects every draw when the saved pool is explicitly empty", async () => {
+    mocks.signals.setSavedPool([]);
+    mocks.getRandomSelection.mockResolvedValue(draw("2026-12-29", "Big Sur"));
+
+    const { state } = mount();
+    await settle();
+    expect(state.themeId()).toBeNull();
+    expect(state.loading()).toBe(true);
+
+    for (const delay of [500, 1000, 2000, 4000, 8000, 16000]) {
+      await settle(delay);
+    }
+
+    expect(mocks.getRandomSelection).toHaveBeenCalledTimes(7);
+    expect(state.themeId()).toBeNull();
+    expect(state.loading()).toBe(false);
+  });
+
+  test("does not reject a draw while the catalog has not loaded", async () => {
     mocks.signals.setCatalogStatus("loading");
-    mocks.signals.setSaved([]);
+    mocks.catalog.known = [];
+    mocks.catalog.available = [];
     mocks.getRandomSelection.mockResolvedValue(draw("2026-12-29", "Big Sur"));
 
     const { state } = mount();

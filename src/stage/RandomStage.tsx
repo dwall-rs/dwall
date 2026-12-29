@@ -11,16 +11,19 @@ import {
   refresh,
   Show,
 } from "solid-js";
-import { randomInactiveReason } from "@/models/random-mode";
+import {
+  isConfiguredPoolEmpty,
+  randomInactiveReason,
+} from "@/models/random-mode";
 import type { Wallpaper } from "@/models/types";
 import { getRandomSelection, getThemeWallpapers, matchWallpaper } from "@/ipc";
 import { resourceValue } from "@/lib/resource";
 import { t } from "@/i18n";
 import { useSolarPosition } from "@/hooks/useSolarPosition";
 import { availableThemes, themeById } from "@/store/catalog.selectors";
-import { catalogStore } from "@/store/catalog.store";
 import { engineStore } from "@/store/engine.store";
 import { randomStore } from "@/store/random.store";
+import { settingsStore } from "@/store/settings.store";
 import { setView } from "@/store/ui.store";
 import { Button } from "@neut/ui/components/button";
 import { clsx } from "@/utils";
@@ -211,12 +214,13 @@ export function RandomStage() {
   };
   // "Active" is the saved random mode plus a running engine. A stopped daemon still
   // has the mode in config.toml, so the mode alone is not enough to claim it is live;
-  // an empty pool is only "choose a pool" once the catalog can say what is available.
+  // an empty pool is only "choose a pool" when the saved config names one explicitly,
+  // not when the catalog-filtered editing pool is empty because the catalog has not
+  // loaded or does not list a theme the daemon can still apply.
   const inactiveReason = () =>
     randomInactiveReason({
       applied: randomStore.applied,
-      savedCount: randomStore.saved.length,
-      catalogReady: catalogStore.status === "ready",
+      poolIsEmpty: isConfiguredPoolEmpty(settingsStore.saved?.wallpaper_mode),
       engineChecked: engineStore.checked,
       engineRunning: engineStore.running,
     });

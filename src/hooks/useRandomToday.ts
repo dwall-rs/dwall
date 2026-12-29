@@ -4,10 +4,16 @@
 import { type Accessor, createEffect, createSignal } from "solid-js";
 
 import { getRandomSelection } from "@/ipc";
-import { isTodaySelection, localDateKey } from "@/models/random-mode";
+import {
+  isRandomCandidate,
+  isTodaySelection,
+  localDateKey,
+} from "@/models/random-mode";
+import { availableThemeIds, themeList } from "@/store/catalog.selectors";
 import { catalogStore } from "@/store/catalog.store";
 import { engineStore } from "@/store/engine.store";
 import { randomStore } from "@/store/random.store";
+import { settingsStore } from "@/store/settings.store";
 
 export interface RandomTodayState {
   /** Theme id of today's draw, or null while it is not known. */
@@ -30,22 +36,29 @@ const POLL_MS = 10 * 60_000;
  * Reads today's random draw while live random mode is active in the background.
  *
  * The draw is only shown when the daemon is running random mode, its persisted date
- * matches the local date, and — once the catalog is ready — its theme is still in the
- * saved pool. The daemon restores a valid same-day draw on restart and redraws one that
- * left the pool, so a same-day file that is no longer a candidate is stale; it and a
- * missing draw stay in the loading state while the hook retries.
+ * matches the local date, and it is a candidate for the saved configuration: an explicit
+ * saved pool must include it, and a theme the catalog lists as not installed is rejected
+ * once the catalog is ready. The raw saved pool and current catalog are used rather than
+ * the catalog-filtered editing snapshot, so an unloaded catalog or a daemon-available
+ * legacy theme cannot reject a valid draw. After a pool save the saved pool rejects a
+ * stale same-day file that the daemon is about to redraw; it and a missing draw stay in
+ * the loading state while the hook retries.
  */
 export function useRandomToday(): RandomTodayState {
   const [themeId, setThemeId] = createSignal<string | null>(null);
   const [settled, setSettled] = createSignal(false);
   const live = () =>
     randomStore.applied && engineStore.checked && engineStore.running;
+  const savedPool = (): string[] | null => {
+    const mode = settingsStore.saved?.wallpaper_mode;
+    return mode?.mode === "random" ? mode.pool : null;
+  };
 
   createEffect(
     () => ({
       live: live(),
       savedAt: randomStore.savedAt,
-      pool: [...randomStore.saved],
+      pool: savedPool(),
       catalogReady: catalogStore.status === "ready",
     }),
     (query) => {
@@ -94,11 +107,15 @@ export function useRandomToday(): RandomTodayState {
         if (disposed || current !== seq) return;
 
         const today = localDateKey();
-        // The saved pool is filtered by available themes, so before the catalog is ready
-        // an empty list says nothing about whether the persisted draw is still valid.
         if (
           isTodaySelection(selection, today) &&
-          (!query.catalogReady || query.pool.includes(selection.theme_id))
+          isRandomCandidate({
+            themeId: selection.theme_id,
+            pool: query.pool,
+            catalogReady: query.catalogReady,
+            knownIds: new Set(themeList().map((theme) => theme.id)),
+            availableIds: new Set(availableThemeIds()),
+          })
         ) {
           hasTheme = true;
           seenDate = today;

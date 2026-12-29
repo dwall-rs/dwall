@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  isConfiguredPoolEmpty,
+  isRandomCandidate,
   isTodaySelection,
   localDateKey,
   randomInactiveReason,
@@ -41,36 +43,101 @@ describe("isTodaySelection", () => {
   });
 });
 
+describe("isConfiguredPoolEmpty", () => {
+  test("only an explicitly empty random pool is empty", () => {
+    expect(isConfiguredPoolEmpty({ mode: "random", pool: [] })).toBe(true);
+    expect(isConfiguredPoolEmpty({ mode: "random", pool: ["Big Sur"] })).toBe(
+      false,
+    );
+    expect(isConfiguredPoolEmpty({ mode: "random", pool: null })).toBe(false);
+    expect(
+      isConfiguredPoolEmpty({ mode: "fixed", monitor_specific_wallpapers: {} }),
+    ).toBe(false);
+    expect(isConfiguredPoolEmpty(null)).toBe(false);
+    expect(isConfiguredPoolEmpty(undefined)).toBe(false);
+  });
+});
+
+describe("isRandomCandidate", () => {
+  const catalog = {
+    catalogReady: true,
+    knownIds: new Set(["Big Sur", "Catalina", "Missing"]),
+    availableIds: new Set(["Big Sur", "Catalina"]),
+  };
+
+  test("a null pool accepts available themes and catalog-unknown themes", () => {
+    expect(
+      isRandomCandidate({ ...catalog, themeId: "Big Sur", pool: null }),
+    ).toBe(true);
+    expect(
+      isRandomCandidate({ ...catalog, themeId: "Curated Legacy", pool: null }),
+    ).toBe(true);
+  });
+
+  test("a ready catalog rejects a listed theme that is not installed", () => {
+    expect(
+      isRandomCandidate({ ...catalog, themeId: "Missing", pool: null }),
+    ).toBe(false);
+  });
+
+  test("an explicit pool restricts the draw and still allows catalog-unknown themes", () => {
+    expect(
+      isRandomCandidate({
+        ...catalog,
+        themeId: "Catalina",
+        pool: ["Catalina"],
+      }),
+    ).toBe(true);
+    expect(
+      isRandomCandidate({ ...catalog, themeId: "Big Sur", pool: ["Catalina"] }),
+    ).toBe(false);
+    expect(
+      isRandomCandidate({
+        ...catalog,
+        themeId: "Curated Legacy",
+        pool: ["Curated Legacy"],
+      }),
+    ).toBe(true);
+    expect(
+      isRandomCandidate({ ...catalog, themeId: "Big Sur", pool: [] }),
+    ).toBe(false);
+  });
+
+  test("an unloaded catalog only enforces the raw pool", () => {
+    const loading = {
+      catalogReady: false,
+      knownIds: new Set<string>(),
+      availableIds: new Set<string>(),
+    };
+    expect(
+      isRandomCandidate({ ...loading, themeId: "Big Sur", pool: null }),
+    ).toBe(true);
+    expect(
+      isRandomCandidate({ ...loading, themeId: "Big Sur", pool: ["Catalina"] }),
+    ).toBe(false);
+    expect(
+      isRandomCandidate({
+        ...loading,
+        themeId: "Catalina",
+        pool: ["Catalina"],
+      }),
+    ).toBe(true);
+  });
+});
+
 describe("randomInactiveReason", () => {
   const live = {
     applied: true,
-    savedCount: 2,
-    catalogReady: true,
+    poolIsEmpty: false,
     engineChecked: true,
     engineRunning: true,
   };
 
-  test("an unsaved or empty pool points at saving a pool", () => {
+  test("an unsaved mode or explicitly empty pool points at saving a pool", () => {
     expect(randomInactiveReason({ ...live, applied: false })).toBe("inactive");
-    expect(randomInactiveReason({ ...live, savedCount: 0 })).toBe("inactive");
-  });
-
-  test("an unloaded catalog does not turn its empty filtered pool into an inactive mode", () => {
-    expect(
-      randomInactiveReason({
-        ...live,
-        savedCount: 0,
-        catalogReady: false,
-      }),
-    ).toBeNull();
-    expect(
-      randomInactiveReason({
-        ...live,
-        savedCount: 0,
-        catalogReady: false,
-        engineRunning: false,
-      }),
-    ).toBe("stopped");
+    expect(randomInactiveReason({ ...live, poolIsEmpty: true })).toBe(
+      "inactive",
+    );
   });
 
   test("an unchecked engine status is still unknown, not stopped", () => {
