@@ -25,28 +25,28 @@
   },
   "license": "AGPL-3.0-only",
   "dependencies": {
-    "@lucide/solid": "^1.91.0",
+    "@lucide/solid": "^1.96.0",
     "@neut/ui": "^0.1.4",
-    "@solid-primitives/i18n": "^3.0.1",
-    "@solidjs/web": "^2.0.5",
+    "@solid-primitives/i18n": "^3.0.2",
+    "@solidjs/web": "^2.0.6",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-process": "~2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
-    "solid-js": "^2.0.5"
+    "solid-js": "^2.0.6"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@solidjs/vite-plugin": "^3.0.1",
     "@tailwindcss/vite": "^4.3.5",
-    "@tauri-apps/cli": "^2.13.0",
-    "@types/node": "^26.6.11",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
     "@typescript/native-preview": "^7.0.0-dev.20260707.2",
     "cross-env": "^10.1.0",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.3.8",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   }
 }
