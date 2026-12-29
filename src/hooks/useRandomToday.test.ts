@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     setRunning: (_value: boolean) => {},
     setSavedPool: (_value: string[] | null) => {},
     setCatalogStatus: (_value: "ready" | "loading" | "error") => {},
+    setInstalledRevision: (_value: number) => {},
   },
 }));
 
@@ -64,11 +65,16 @@ vi.mock("@/store/catalog.store", async () => {
   const [status, setStatus] = createSignal<"ready" | "loading" | "error">(
     "ready",
   );
+  const [installedRevision, setInstalledRevision] = createSignal(0);
   mocks.signals.setCatalogStatus = setStatus;
+  mocks.signals.setInstalledRevision = setInstalledRevision;
   return {
     catalogStore: {
       get status() {
         return status();
+      },
+      get installedRevision() {
+        return installedRevision();
       },
     },
   };
@@ -163,6 +169,7 @@ beforeEach(() => {
   mocks.signals.setRunning(true);
   mocks.signals.setSavedPool(null);
   mocks.signals.setCatalogStatus("ready");
+  mocks.signals.setInstalledRevision(0);
   mocks.catalog.known = ["Big Sur", "Catalina"];
   mocks.catalog.available = ["Big Sur", "Catalina"];
   doc = fakeDocument();
@@ -344,6 +351,56 @@ describe("useRandomToday", () => {
 
     expect(mocks.getRandomSelection).toHaveBeenCalledTimes(2);
     expect(state.themeId()).toBe("New Theme");
+    expect(state.loading()).toBe(false);
+  });
+
+  test("re-reads a known theme as soon as its download finishes", async () => {
+    mocks.catalog.known = ["Big Sur", "Catalina", "New Theme"];
+    mocks.catalog.available = ["Big Sur", "Catalina"];
+    mocks.getRandomSelection.mockResolvedValue(draw("2026-12-29", "New Theme"));
+
+    const { state } = mount();
+    await settle();
+    // The catalog knows the theme but has not marked it installed yet.
+    expect(state.themeId()).toBeNull();
+    expect(state.loading()).toBe(true);
+
+    // Downloading moves it into the available set and bumps the installed revision.
+    mocks.catalog.available.push("New Theme");
+    mocks.signals.setInstalledRevision(1);
+    flush();
+    await settle();
+
+    expect(mocks.getRandomSelection).toHaveBeenCalledTimes(2);
+    expect(state.themeId()).toBe("New Theme");
+    expect(state.loading()).toBe(false);
+  });
+
+  test("a slow poll after settling retries without showing loading again", async () => {
+    mocks.getRandomSelection.mockResolvedValue(draw("2026-12-28", "Big Sur"));
+
+    const { state } = mount();
+    await settle();
+    for (const delay of [500, 1000, 2000, 4000, 8000, 16000]) {
+      await settle(delay);
+    }
+    expect(mocks.getRandomSelection).toHaveBeenCalledTimes(7);
+    expect(state.themeId()).toBeNull();
+    expect(state.loading()).toBe(false);
+
+    mocks.getRandomSelection
+      .mockResolvedValueOnce(draw("2026-12-28", "Big Sur"))
+      .mockResolvedValueOnce(draw("2026-12-29", "Catalina"));
+    // Reach the 10-minute poll without advancing into its 500 ms retry.
+    await settle(10 * 60_000 - 31_500);
+    expect(mocks.getRandomSelection).toHaveBeenCalledTimes(8);
+    // The poll's first read is still stale; the retry stays silent while loading.
+    expect(state.themeId()).toBeNull();
+    expect(state.loading()).toBe(false);
+
+    await settle(500);
+    expect(mocks.getRandomSelection).toHaveBeenCalledTimes(9);
+    expect(state.themeId()).toBe("Catalina");
     expect(state.loading()).toBe(false);
   });
 
