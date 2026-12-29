@@ -5,6 +5,7 @@ import type { CatalogTheme } from "@/ipc";
 import {
   duplicateThemeNames,
   themeById,
+  themeDisplayLabel,
   themeList,
   themeNameIsShared,
 } from "./themes";
@@ -99,5 +100,20 @@ describe("duplicate theme names", () => {
     const entries = [entry({ id: "Big Sur", name: "Big Sur" })];
 
     expect(themeNameIsShared(entries, "Big Sur")).toBe(false);
+  });
+
+  test("labels a shared name with its id, and leaves unique names alone", () => {
+    const entries = [
+      entry({ id: "Big Sur", name: "Big Sur" }),
+      entry({ id: "MyBigSur", name: "Big Sur", source: "custom" }),
+      entry({ id: "Catalina", name: "Catalina" }),
+    ];
+
+    expect(themeDisplayLabel(entries, entries[1])).toBe("Big Sur (MyBigSur)");
+    expect(themeDisplayLabel(entries, entries[2])).toBe("Catalina");
+    expect(themeDisplayLabel(entries, undefined)).toBe("");
+    expect(themeDisplayLabel(entries, { id: "Missing", name: "Missing" })).toBe(
+      "Missing",
+    );
   });
 });

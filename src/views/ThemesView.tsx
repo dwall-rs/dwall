@@ -11,6 +11,7 @@ import { catalogStore } from "@/store/catalog.store";
 import {
   availableThemes,
   monitorById,
+  themeLabel,
   themeList,
 } from "@/store/catalog.selectors";
 import {
@@ -135,7 +136,7 @@ export function ThemesView() {
           <span>{t("themes.choosingFor", { name: scopeName() })}</span>
           <span class="text-border-2">·</span>
           <span class="font-mono text-label">
-            {selectedTheme()?.name ?? "—"}
+            {selectedTheme() ? themeLabel(selectedTheme()) : "—"}
           </span>
         </div>
       </Show>
@@ -307,7 +308,7 @@ export function ThemesView() {
               {t("themes.choosingFor", { name: scopeName() })}
             </span>
             <span class="truncate text-foreground">
-              {selectedTheme()?.name ?? "—"}
+              {selectedTheme() ? themeLabel(selectedTheme()) : "—"}
             </span>
           </span>
           <div class="ml-auto flex items-center gap-2">

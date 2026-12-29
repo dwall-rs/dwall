@@ -13,7 +13,7 @@ import {
   scopeKey,
   stopScope,
 } from "@/store/fixed.store";
-import { monitorById, themeById } from "@/store/catalog.selectors";
+import { monitorById, themeById, themeLabel } from "@/store/catalog.selectors";
 import { clsx } from "@/utils";
 import {
   ArrowRight,
@@ -41,7 +41,7 @@ export function ThemePanel(props: Props) {
   const liveThemeId = () => liveThemeForMon(scope());
   const liveThemeName = () => {
     const id = liveThemeId();
-    return id ? themeById(id).name : undefined;
+    return id ? themeLabel(themeById(id)) : undefined;
   };
   const viewingLive = () => liveThemeId() === props.theme.id;
   // A stop applies to the live mapping, so it is only offered when the previewed
@@ -99,7 +99,7 @@ export function ThemePanel(props: Props) {
           applied() ? "workspace.livePreview" : "workspace.readyPreview",
           {
             live: liveThemeName() ?? "",
-            preview: props.theme.name,
+            preview: themeLabel(props.theme),
           },
         ),
       };
@@ -124,7 +124,7 @@ export function ThemePanel(props: Props) {
       </div>
 
       <div class="mt-2.5 font-display text-title font-semibold leading-tight tracking-[-0.02em]">
-        {props.theme.name}
+        {themeLabel(props.theme)}
       </div>
 
       <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-label text-muted-foreground">

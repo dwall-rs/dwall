@@ -66,6 +66,20 @@ export const themeNameIsShared = (
 };
 
 /**
+ * The label the UI uses for a theme. When another catalog entry shares its display
+ * name and the ids differ, include the id so the two choices can be told apart.
+ */
+export const themeDisplayLabel = (
+  themes: ReadonlyArray<{ id: string; name: string }>,
+  theme: { id: string; name: string } | undefined,
+): string => {
+  if (!theme) return "";
+  return themeNameIsShared(themes, theme.id) && theme.id !== theme.name
+    ? `${theme.name} (${theme.id})`
+    : theme.name;
+};
+
+/**
  * Look up a theme by id:
  * - present in the catalog → return the catalog entry;
  * - id set but not in the catalog → use the id as the name (possibly a custom/installed theme);

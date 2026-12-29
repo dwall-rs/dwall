@@ -9,7 +9,7 @@ import {
   refresh,
   Show,
 } from "solid-js";
-import { themeById } from "@/store/catalog.selectors";
+import { themeById, themeLabel } from "@/store/catalog.selectors";
 import { catalogStore } from "@/store/catalog.store";
 import type { Wallpaper } from "@/models/types";
 import { getThemeWallpapers, matchWallpaper } from "@/ipc";
@@ -155,7 +155,7 @@ export function FixedStage() {
             fallback={
               <PreviewPlate
                 themeId={themeId()}
-                themeName={theme().name}
+                themeName={themeLabel(theme())}
                 scopeName={scopeName()}
                 wallpapers={[]}
                 wallpaper={null}
@@ -167,7 +167,7 @@ export function FixedStage() {
           >
             <PreviewPlate
               themeId={themeId()}
-              themeName={theme().name}
+              themeName={themeLabel(theme())}
               scopeName={scopeName()}
               wallpapers={unique()}
               wallpaper={active()}
@@ -183,7 +183,7 @@ export function FixedStage() {
                     {t("stage.notInstalled")}
                   </div>
                   <div class="mt-0.5 font-mono text-label text-muted-foreground">
-                    {theme().name}
+                    {themeLabel(theme())}
                   </div>
                 </div>
                 <ThemeDownload themeId={themeId()} />

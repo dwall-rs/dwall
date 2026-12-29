@@ -20,7 +20,11 @@ import { getRandomSelection, getThemeWallpapers, matchWallpaper } from "@/ipc";
 import { resourceValue } from "@/lib/resource";
 import { t } from "@/i18n";
 import { useSolarPosition } from "@/hooks/useSolarPosition";
-import { availableThemes, themeById } from "@/store/catalog.selectors";
+import {
+  availableThemes,
+  themeById,
+  themeLabel,
+} from "@/store/catalog.selectors";
 import { engineStore } from "@/store/engine.store";
 import { randomStore } from "@/store/random.store";
 import { settingsStore } from "@/store/settings.store";
@@ -251,7 +255,7 @@ export function RandomStage() {
               {(today) => (
                 <PreviewPlate
                   themeId={today().id}
-                  themeName={today().name}
+                  themeName={themeLabel(today())}
                   scopeName={t("workspace.today")}
                   wallpapers={unique()}
                   wallpaper={active()}

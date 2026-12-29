@@ -3,7 +3,11 @@
 // selection target.
 import { Show } from "solid-js";
 import { t } from "@/i18n";
-import { themeById, themeNameIsShared } from "@/store/catalog.selectors";
+import {
+  themeById,
+  themeLabel,
+  themeNameIsShared,
+} from "@/store/catalog.selectors";
 import { modeStore } from "@/store/mode.store";
 import {
   fixedStore,
@@ -28,8 +32,7 @@ export function ThemeCard(props: Props) {
   const needsDownload = () => theme().needsDownload;
   const sharedName = () =>
     themeNameIsShared(props.id) && theme().id !== theme().name;
-  const label = () =>
-    sharedName() ? `${theme().name} (${theme().id})` : theme().name;
+  const label = () => themeLabel(theme());
 
   const selected = () =>
     fixed()

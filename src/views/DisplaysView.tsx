@@ -9,7 +9,7 @@ import { plural, t } from "@/i18n";
 import { useRandomToday } from "@/hooks/useRandomToday";
 import { reloadCatalog } from "@/store/bootstrap";
 import { catalogStore } from "@/store/catalog.store";
-import { monitorList, themeById } from "@/store/catalog.selectors";
+import { monitorList, themeById, themeLabel } from "@/store/catalog.selectors";
 import { engineStore } from "@/store/engine.store";
 import {
   applyScope,
@@ -59,7 +59,7 @@ export function DisplaysView() {
   });
   const appliedAll = () => isApplied("all");
   const unifiedName = () => {
-    if (unifiedTheme()) return unifiedTheme()?.name ?? "";
+    if (unifiedTheme()) return themeLabel(unifiedTheme());
     if (randomPending()) return t("common.loading");
     if (liveRandom()) return t("workspace.noThemeYet");
     return t("displays.noTheme");
@@ -301,7 +301,7 @@ export function DisplaysView() {
                           : t("displays.currentTheme")}
                       </div>
                       <div class="mt-0.5 truncate text-body font-medium">
-                        {liveTheme()?.name ??
+                        {(liveTheme() ? themeLabel(liveTheme()) : undefined) ??
                           (randomPending()
                             ? t("common.loading")
                             : liveRandom()
