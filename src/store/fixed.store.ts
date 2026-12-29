@@ -325,11 +325,24 @@ const discardScope = (key: string) => {
   }
 
   setFixedStore((state) => {
-    const base = baseline[key];
-    if (base === undefined) {
-      delete state.monitorThemes[key];
+    if (baselineUnified) {
+      // A unified baseline has no per-monitor entries. Keys left over from toggling the
+      // shape off and back on are stale drafts, not pending picks; drop them with the
+      // scope so they cannot resurface when unified is turned off again.
+      for (const id of Object.keys(state.monitorThemes)) {
+        if (id !== "all") delete state.monitorThemes[id];
+      }
+      if (baseline.all === undefined) delete state.monitorThemes.all;
+      else state.monitorThemes.all = baseline.all;
     } else {
-      state.monitorThemes[key] = base;
+      // An individual baseline has no "all" entry; a stale one from a unified draft is
+      // dropped, while other monitors' pending picks stay untouched.
+      delete state.monitorThemes.all;
+      if (key !== "all") {
+        const base = baseline[key];
+        if (base === undefined) delete state.monitorThemes[key];
+        else state.monitorThemes[key] = base;
+      }
     }
     state.selIndex = null;
   });
