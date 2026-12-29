@@ -1,11 +1,11 @@
 // Responsibility: keeps unsaved settings visible from anywhere on the settings page and
 // gives the page the standard Ctrl+S shortcut. Rendered by the shell so it does not
 // scroll away with the section that was edited.
-import { createEffect, createMemo, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { Button } from "@neut/ui/components/button";
 import { t } from "@/i18n";
 import {
-  discard,
+  discardAfterWrites,
   isConfigDirty,
   saveFromShortcut,
   settingsStore,
@@ -15,6 +15,7 @@ import { LoaderCircle, Save, TriangleAlert } from "@lucide/solid";
 
 export function SettingsSaveBar() {
   const dirty = createMemo(() => isConfigDirty(settingsStore));
+  const [discarding, setDiscarding] = createSignal(false);
   const visible = createMemo(
     () =>
       uiStore.view === "settings" &&
@@ -31,6 +32,19 @@ export function SettingsSaveBar() {
         document.activeElement.blur();
       }
     });
+  };
+
+  const discardNow = async () => {
+    if (discarding() || settingsStore.saving || settingsStore.movingDirectory)
+      return;
+    setDiscarding(true);
+    try {
+      // A row save or theme apply in flight updates `saved` when it lands; wait for it
+      // so discarding restores the committed snapshot, not a stale one.
+      await discardAfterWrites();
+    } finally {
+      setDiscarding(false);
+    }
   };
 
   createEffect(
@@ -79,15 +93,20 @@ export function SettingsSaveBar() {
             variant="ghost"
             size="sm"
             disabled={
-              (!dirty() && !settingsStore.saveError) || settingsStore.saving
+              (!dirty() && !settingsStore.saveError) ||
+              settingsStore.saving ||
+              settingsStore.movingDirectory ||
+              discarding()
             }
-            onClick={discard}
+            onClick={() => void discardNow()}
           >
             {t("settings.discard")}
           </Button>
           <Button
             size="sm"
-            disabled={!dirty() || settingsStore.saving}
+            disabled={
+              !dirty() || settingsStore.saving || settingsStore.movingDirectory
+            }
             onClick={saveNow}
           >
             <Show

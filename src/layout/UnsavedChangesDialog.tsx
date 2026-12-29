@@ -37,7 +37,7 @@ export function UnsavedChangesDialog() {
   );
 
   const visit = (mode: "save" | "discard") => {
-    if (busy()) return;
+    if (busy() || settingsStore.saving || settingsStore.movingDirectory) return;
     setActive(mode);
     setFailure(null);
     void (async () => {
@@ -113,7 +113,9 @@ export function UnsavedChangesDialog() {
             {t("settings.leaveDiscard")}
           </Button>
           <Button
-            disabled={busy() || settingsStore.saving}
+            disabled={
+              busy() || settingsStore.saving || settingsStore.movingDirectory
+            }
             onClick={() => visit("save")}
           >
             <Show

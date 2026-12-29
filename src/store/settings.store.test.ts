@@ -844,6 +844,39 @@ describe("settings store: moving the themes directory", () => {
     expect(store.settingsStore.movingDirectory).toBe(false);
   });
 
+  test("a save is refused while the themes directory is moving", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    let release: (() => void) | undefined;
+    mocks.moveDirectory.mockReturnValue(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    mocks.writeConfigFile.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.load();
+    store.patch({ interval: 30 });
+    flush();
+
+    const moving = store.changeThemesDirectory("D:\\themes");
+    flush();
+    expect(store.settingsStore.movingDirectory).toBe(true);
+    await expect(store.save()).resolves.toBe(false);
+    expect(mocks.writeConfigFile).not.toHaveBeenCalled();
+
+    release?.();
+    await moving;
+    flush();
+
+    expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1);
+    const written = mocks.writeConfigFile.mock.calls[0][0] as Config;
+    expect(written.themes_directory).toBe("D:\\themes");
+    expect(written.interval).toBe(15);
+    expect(store.settingsStore.config?.interval).toBe(30);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(true);
+  });
+
   test("a failed save moves the themes directory back", async () => {
     mocks.readConfigFile.mockResolvedValue(config());
     mocks.moveDirectory.mockResolvedValue(undefined);
