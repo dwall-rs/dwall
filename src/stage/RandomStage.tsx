@@ -11,6 +11,7 @@ import {
   refresh,
   Show,
 } from "solid-js";
+import { randomInactiveReason } from "@/models/random-mode";
 import type { Wallpaper } from "@/models/types";
 import { getRandomSelection, getThemeWallpapers, matchWallpaper } from "@/ipc";
 import { resourceValue } from "@/lib/resource";
@@ -209,16 +210,13 @@ export function RandomStage() {
   };
   // "Active" is the saved random mode plus a running engine. A stopped daemon still
   // has the mode in config.toml, so the mode alone is not enough to claim it is live.
-  const inactiveReason = (): "inactive" | "stopped" | null => {
-    // A saved random mode with an empty pool (only reachable by hand-editing
-    // config.toml) cannot draw anything: point at saving a pool, like the sidebar's
-    // theme-selection action does, rather than at an engine start that will not happen.
-    if (!randomStore.applied || randomStore.saved.length === 0)
-      return "inactive";
-    // Before the first successful status read, false does not mean stopped.
-    if (!engineStore.checked) return null;
-    return engineStore.running ? null : "stopped";
-  };
+  const inactiveReason = () =>
+    randomInactiveReason({
+      applied: randomStore.applied,
+      savedCount: randomStore.saved.length,
+      engineChecked: engineStore.checked,
+      engineRunning: engineStore.running,
+    });
 
   return (
     <div class="grid items-start gap-5 min-[1024px]:grid-cols-[minmax(0,1fr)_320px] min-[1360px]:grid-cols-[minmax(0,1fr)_360px]">

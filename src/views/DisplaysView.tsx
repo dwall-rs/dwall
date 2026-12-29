@@ -1,12 +1,12 @@
 // Responsibility: display scope — one shared theme or a theme per screen, with each
 // display's applied state and a direct route to pick its wallpaper.
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import { PageHeader } from "@/layout/PageHeader";
 import { ModeToggle } from "@/layout/ModeToggle";
 import { Button } from "@neut/ui/components/button";
 import { Switch } from "@neut/ui/components/switch";
 import { plural, t } from "@/i18n";
-import { getRandomSelection } from "@/ipc";
+import { useRandomToday } from "@/hooks/useRandomToday";
 import { reloadCatalog } from "@/store/bootstrap";
 import { catalogStore } from "@/store/catalog.store";
 import { monitorList, themeById } from "@/store/catalog.selectors";
@@ -43,40 +43,12 @@ export function DisplaysView() {
   // random mode, the cards should show that drawn theme rather than "no theme".
   const liveRandom = () =>
     randomStore.applied && engineStore.checked && engineStore.running;
-  const [todayThemeId, setTodayThemeId] = createSignal<string | null>(null);
-  const [todayLoading, setTodayLoading] = createSignal(false);
-  createEffect(
-    () => ({ live: liveRandom(), savedAt: randomStore.savedAt }),
-    (query) => {
-      if (!query.live) {
-        setTodayThemeId(null);
-        setTodayLoading(false);
-        return;
-      }
-      let cancelled = false;
-      setTodayLoading(true);
-      getRandomSelection().then(
-        (selection) => {
-          if (cancelled) return;
-          setTodayThemeId(selection?.theme_id ?? null);
-          setTodayLoading(false);
-        },
-        () => {
-          if (cancelled) return;
-          setTodayThemeId(null);
-          setTodayLoading(false);
-        },
-      );
-      return () => {
-        cancelled = true;
-      };
-    },
-  );
-  const showingRandom = () => liveRandom() && !!todayThemeId();
-  const randomPending = () => liveRandom() && todayLoading();
+  const today = useRandomToday();
+  const showingRandom = () => liveRandom() && !!today.themeId();
+  const randomPending = () => today.loading();
   const unifiedFixedId = () => liveThemeForMon("all");
   const unifiedDisplayId = () =>
-    liveRandom() ? todayThemeId() : unifiedFixedId();
+    liveRandom() ? today.themeId() : unifiedFixedId();
   const unifiedTheme = createMemo(() => {
     const id = unifiedDisplayId();
     return id ? themeById(id) : undefined;
@@ -281,7 +253,7 @@ export function DisplaysView() {
                 liveThemeForMon(monitor.id),
               );
               const liveThemeId = createMemo(() =>
-                liveRandom() ? todayThemeId() : fixedThemeId(),
+                liveRandom() ? today.themeId() : fixedThemeId(),
               );
               const liveTheme = createMemo(() => {
                 const id = liveThemeId();
@@ -293,7 +265,7 @@ export function DisplaysView() {
               });
               const fixedApplied = createMemo(() => isApplied(monitor.id));
               const applied = createMemo(() =>
-                liveRandom() ? !!todayThemeId() : fixedApplied(),
+                liveRandom() ? !!today.themeId() : fixedApplied(),
               );
               const configured = createMemo(() =>
                 isConfiguredTheme(monitor.id),
@@ -344,15 +316,17 @@ export function DisplaysView() {
                             : "text-muted-foreground",
                         )}
                       >
-                        {applied()
-                          ? t("displays.applied")
-                          : liveRandom()
-                            ? t("displays.notApplied")
-                            : configured()
-                              ? t("workspace.readyOn", {
-                                  name: monitor.name,
-                                })
-                              : t("displays.notApplied")}
+                        {randomPending()
+                          ? t("common.loading")
+                          : applied()
+                            ? t("displays.applied")
+                            : liveRandom()
+                              ? t("displays.notApplied")
+                              : configured()
+                                ? t("workspace.readyOn", {
+                                    name: monitor.name,
+                                  })
+                                : t("displays.notApplied")}
                       </div>
                     </div>
 
