@@ -35,3 +35,21 @@ export const queueConfigWrite = <T>(task: () => Promise<T>): Promise<T> => {
   tail = settled;
   return settled;
 };
+
+/**
+ * Resolves once every configuration write queued so far has settled.
+ *
+ * Used when leaving Settings must act on the committed snapshot: a write that is still
+ * in flight will update `saved` when it lands, so discarding before it finishes would
+ * restore the old snapshot and leave the page dirty again. A failed write settles the
+ * wait too — the task reports its own failure to the user, and the queue keeps going.
+ */
+export const waitForConfigWrites = async (): Promise<void> => {
+  while (tail) {
+    try {
+      await tail;
+    } catch {
+      // The write's caller handles the failure; this wait only needs the queue to drain.
+    }
+  }
+};

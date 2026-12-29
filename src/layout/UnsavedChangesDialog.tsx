@@ -1,6 +1,6 @@
 // Responsibility: guard leaving Settings or closing the window while the settings draft
 // has unsaved changes, and offer the three honest ways out: stay, discard, or save first.
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import { Button } from "@neut/ui/components/button";
 import {
   Dialog,
@@ -14,22 +14,41 @@ import { toast } from "@neut/ui/components/toast";
 import { LoaderCircle, Save, TriangleAlert } from "@lucide/solid";
 import { t } from "@/i18n";
 import { destroyWindow } from "@/ipc";
-import { discard, save, settingsStore } from "@/store/settings.store";
+import {
+  discardAfterWrites,
+  save,
+  settingsStore,
+} from "@/store/settings.store";
 import { cancelLeave, finishLeave, uiStore } from "@/store/ui.store";
 
 export function UnsavedChangesDialog() {
-  const [busy, setBusy] = createSignal(false);
+  const [active, setActive] = createSignal<"save" | "discard" | null>(null);
+  const [failure, setFailure] = createSignal<string | null>(null);
   const open = () => uiStore.pendingView !== null || uiStore.pendingClose;
+  const busy = () => active() !== null;
+
+  // The dialog shows only the failure of the save it just attempted, not an error an
+  // earlier apply or directory move left on the page; opening it starts from clean.
+  createEffect(
+    () => open(),
+    (isOpen) => {
+      if (isOpen) setFailure(null);
+    },
+  );
 
   const visit = (mode: "save" | "discard") => {
     if (busy()) return;
-    setBusy(true);
+    setActive(mode);
+    setFailure(null);
     void (async () => {
       try {
         if (mode === "discard") {
-          discard();
+          // A row save or theme apply in flight updates `saved` when it lands; wait
+          // for it so discarding restores the committed snapshot, not the stale one.
+          await discardAfterWrites();
         } else if (!(await save())) {
           // The failed write is shown in the dialog and the user is still on the page.
+          setFailure(settingsStore.saveError ?? t("common.operationFailed"));
           return;
         }
 
@@ -44,7 +63,7 @@ export function UnsavedChangesDialog() {
           }
         }
       } finally {
-        setBusy(false);
+        setActive(null);
       }
     })();
   };
@@ -62,7 +81,7 @@ export function UnsavedChangesDialog() {
           <DialogDescription>{t("settings.leaveBody")}</DialogDescription>
         </DialogHeader>
 
-        <Show when={settingsStore.saveError}>
+        <Show when={failure()}>
           {(error) => (
             <div class="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive-dim px-3 py-2 text-label leading-relaxed text-destructive">
               <TriangleAlert class="mt-0.5 size-3.5 shrink-0" />
@@ -83,16 +102,24 @@ export function UnsavedChangesDialog() {
           </Button>
           <Button
             variant="outline"
-            disabled={busy()}
+            disabled={
+              busy() || settingsStore.saving || settingsStore.movingDirectory
+            }
             onClick={() => visit("discard")}
           >
+            <Show when={active() === "discard"} fallback={null}>
+              <LoaderCircle class="size-3.5 animate-spin" />
+            </Show>
             {t("settings.leaveDiscard")}
           </Button>
           <Button
             disabled={busy() || settingsStore.saving}
             onClick={() => visit("save")}
           >
-            <Show when={busy()} fallback={<Save class="size-3.5" />}>
+            <Show
+              when={active() === "save"}
+              fallback={<Save class="size-3.5" />}
+            >
               <LoaderCircle class="size-3.5 animate-spin" />
             </Show>
             {t("settings.leaveSave")}

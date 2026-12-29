@@ -20,7 +20,7 @@ import {
 import { toast } from "@neut/ui/components/toast";
 import { t } from "@/i18n";
 import { logger } from "@/utils";
-import { queueConfigWrite } from "./config-write-queue";
+import { queueConfigWrite, waitForConfigWrites } from "./config-write-queue";
 import { refresh as refreshEngine } from "./engine.store";
 import { setMode } from "./mode.store";
 import { registerStoppedSync } from "./settings-refresh";
@@ -374,13 +374,6 @@ const saveNow = async (
 };
 
 /**
- * Saves the draft, after every earlier configuration write has finished.
- *
- * The write itself is `saveNow`; the queue is what keeps a save from overtaking an
- * apply or a stop that was already running, and from writing a snapshot older than
- * the one the previous operation committed.
- */
-/**
  * Saves the draft, or only the named fields of it when a row's save button names its
  * own. The queue is what keeps a save from overtaking an apply or a stop that was
  * already running, and from writing a snapshot older than the one the previous
@@ -461,6 +454,18 @@ const discard = () => {
     state.config = snapshot(saved);
     state.saveError = null;
   });
+};
+
+/**
+ * Discards the draft once every configuration write already in flight has settled.
+ *
+ * A row save or a theme apply replaces `saved` when it completes; restoring the
+ * snapshot before that would leave the page dirty with the old value after the write
+ * landed. The leave dialog awaits this before closing the window or changing views.
+ */
+const discardAfterWrites = async () => {
+  await waitForConfigWrites();
+  discard();
 };
 
 /** Moves an already-resolved directory and persists the configuration. */
@@ -612,6 +617,7 @@ export {
   save,
   applyWallpaperMode,
   discard,
+  discardAfterWrites,
   isConfigDirty,
   saveFromShortcut,
   changeThemesDirectory,

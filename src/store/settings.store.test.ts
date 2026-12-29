@@ -296,6 +296,80 @@ describe("settings store: the draft", () => {
     expect(store.isConfigDirty(store.settingsStore)).toBe(false);
     expect(store.settingsStore.config?.interval).toBe(15);
   });
+
+  test("discarding after an in-flight save waits and restores the committed snapshot", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    let finishWrite!: () => void;
+    mocks.writeConfigFile.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishWrite = resolve;
+        }),
+    );
+
+    const store = await freshStore();
+    await store.load();
+    store.patch({ interval: 30 });
+    flush();
+
+    const saving = store.save();
+    await vi.waitFor(() =>
+      expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1),
+    );
+    const discarding = store.discardAfterWrites();
+    await Promise.resolve();
+
+    // The write has not landed yet, so the discard must not restore the stale snapshot.
+    expect(store.isConfigDirty(store.settingsStore)).toBe(true);
+    expect(store.settingsStore.config?.interval).toBe(30);
+
+    finishWrite();
+    await saving;
+    await discarding;
+    flush();
+
+    expect(store.settingsStore.config?.interval).toBe(30);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(false);
+  });
+
+  test("discarding after an in-flight apply waits and restores the applied mode", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    let finishApply!: () => void;
+    mocks.applyTheme.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishApply = resolve;
+        }),
+    );
+
+    const store = await freshStore();
+    await store.load();
+
+    const applying = store.applyWallpaperMode({
+      mode: "random",
+      pool: ["Big Sur"],
+    });
+    await vi.waitFor(() => expect(mocks.applyTheme).toHaveBeenCalledTimes(1));
+    store.patch({ interval: 60 });
+    flush();
+    expect(store.settingsStore.config?.interval).toBe(60);
+
+    const discarding = store.discardAfterWrites();
+    await Promise.resolve();
+    expect(store.settingsStore.config?.interval).toBe(60);
+
+    finishApply();
+    await applying;
+    await discarding;
+    flush();
+
+    expect(store.settingsStore.config?.wallpaper_mode).toEqual({
+      mode: "random",
+      pool: ["Big Sur"],
+    });
+    expect(store.settingsStore.config?.interval).toBe(15);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(false);
+  });
 });
 
 describe("settings store: writing", () => {
