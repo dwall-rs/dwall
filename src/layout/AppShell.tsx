@@ -16,6 +16,7 @@ import {
 import { settingsStore } from "@/store/settings.store";
 import { setApplied as setRandomApplied } from "@/store/random.store";
 import { clsx, logger } from "@/utils";
+import { focusWhenReady } from "@/lib/focus-when-ready";
 import { Sidebar } from "./Sidebar";
 import { SettingsSaveBar } from "./SettingsSaveBar";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
@@ -46,18 +47,16 @@ export function AppShell() {
     flush();
   };
 
-  // Focus the theme search once Themes has painted. Retry across a few frames: the
-  // leave dialog's focus-trap cleanup and the Settings unmount can land after the first
-  // frame and move focus back to the old control or the body.
-  const focusThemeSearchNow = (attempts = 8) => {
-    requestAnimationFrame(() => {
-      const search = document.getElementById("theme-search");
-      search?.focus();
-      if (document.activeElement !== search && attempts > 0) {
-        focusThemeSearchNow(attempts - 1);
-      }
+  // Focus the theme search once Themes has painted. The leave dialog keeps the app
+  // inert through its exit animation, so retry for a time window rather than a fixed
+  // number of frames (which expires sooner on high-refresh displays).
+  const focusThemeSearchNow = () =>
+    focusWhenReady({
+      find: () => document.getElementById("theme-search"),
+      isFocused: (target) => document.activeElement === target,
+      schedule: (callback) => requestAnimationFrame(callback),
+      now: () => performance.now(),
     });
-  };
 
   // The shell owns one scroll container, so a surface would otherwise open at the
   // scroll offset the previous one left behind.

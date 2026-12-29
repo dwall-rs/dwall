@@ -116,14 +116,11 @@ const cancelLeave = () =>
 const finishLeave = (): boolean => {
   const target = uiStore.pendingView;
   const close = uiStore.pendingClose;
-  // Commit the view first so an effect watching the view sees it land while the
-  // leave is still marked pending; clearing both in one write made an intermediate
-  // run look like a cancel and drop a deferred Ctrl+K focus request.
-  if (target) commitView(target);
   setUiStore((state) => {
     state.pendingView = null;
     state.pendingClose = false;
   });
+  if (target) commitView(target);
   return close;
 };
 
