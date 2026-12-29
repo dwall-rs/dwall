@@ -271,6 +271,7 @@ describe("update store: install and restart", () => {
     expect(store.updateStore.error).not.toContain("token");
     expect(store.updateStore.error).not.toContain("ghproxy.example");
     expect(store.updateStore.error).not.toContain("https://");
+    expect(store.updateStore.installing).toBe(false);
   });
 
   test("an install failure does not keep a token-bearing mirror URL", async () => {
@@ -292,6 +293,7 @@ describe("update store: install and restart", () => {
     );
     expect(store.updateStore.error).not.toContain("token");
     expect(store.updateStore.error).not.toContain("ghproxy.example");
+    expect(store.updateStore.installing).toBe(false);
   });
 
   test("a downloaded update asks before installing when settings have unsaved work", async () => {
@@ -355,5 +357,33 @@ describe("update store: install and restart", () => {
 
     expect(mocks.relaunchApp).toHaveBeenCalledTimes(1);
     expect(mocks.promptRestart).not.toHaveBeenCalled();
+  });
+
+  test("a second restart while the installer is launching does not install twice", async () => {
+    let finishInstall!: () => void;
+    const handle = updateHandle("0.3.0");
+    handle.install.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishInstall = resolve;
+        }),
+    );
+    mocks.checkForUpdates.mockResolvedValue(handle);
+    mocks.relaunchApp.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.check();
+    const installing = store.install();
+    await vi.waitFor(() => expect(handle.install).toHaveBeenCalledTimes(1));
+    expect(store.updateStore.installing).toBe(true);
+
+    await store.restart();
+    await store.completePendingUpdate();
+    expect(handle.install).toHaveBeenCalledTimes(1);
+
+    finishInstall();
+    await installing;
+    expect(mocks.relaunchApp).toHaveBeenCalledTimes(1);
+    expect(store.updateStore.installing).toBe(false);
   });
 });

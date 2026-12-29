@@ -290,6 +290,21 @@ describe("ui store: unsaved settings guard", () => {
     expect(store.uiStore.pendingView).toBe("themes");
   });
 
+  test("promptRestart does not replace a pending window close", async () => {
+    mocks.isConfigDirty.mockReturnValue(true);
+    const store = await freshStore(fakeStorage());
+    store.setView("settings");
+    flush();
+    store.promptClose();
+    flush();
+
+    store.promptRestart();
+    flush();
+
+    expect(store.uiStore.pendingRestart).toBe(false);
+    expect(store.uiStore.pendingClose).toBe(true);
+  });
+
   test("toggleView from a dirty settings page also waits", async () => {
     mocks.isConfigDirty.mockReturnValue(true);
     const store = await freshStore(fakeStorage());

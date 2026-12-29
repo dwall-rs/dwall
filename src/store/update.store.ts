@@ -35,6 +35,8 @@ interface UpdateState {
   version: string | null;
   progress: number | null;
   error: string | null;
+  /** True while the downloaded installer is being launched. */
+  installing: boolean;
   /** Release notes of the offered version, when the manifest carried them. */
   notes: string | null;
 }
@@ -44,6 +46,7 @@ const [updateStore, setUpdateStore] = createStore<UpdateState>({
   version: null,
   progress: null,
   error: null,
+  installing: false,
   notes: null,
 });
 
@@ -51,6 +54,8 @@ const [updateStore, setUpdateStore] = createStore<UpdateState>({
 let pending: Update | null = null;
 /** Whether `pending` has been downloaded and is ready for `install()`. */
 let downloaded = false;
+/** Synchronous re-entry guard: `install()` may never resolve on Windows. */
+let installing = false;
 let totalBytes = 0;
 let receivedBytes = 0;
 
@@ -67,6 +72,7 @@ const releasePending = () => {
   });
   pending = null;
   downloaded = false;
+  installing = false;
 };
 
 /**
@@ -116,6 +122,7 @@ const runCheck = async (automatic: boolean) => {
     state.version = null;
     state.progress = null;
     state.error = null;
+    state.installing = false;
     state.notes = null;
   });
 
@@ -182,7 +189,7 @@ const checkOnStartup = async () => {
 };
 
 const install = async () => {
-  if (!pending || updateStore.status !== "available") return;
+  if (!pending || updateStore.status !== "available" || installing) return;
 
   totalBytes = 0;
   receivedBytes = 0;
@@ -190,6 +197,7 @@ const install = async () => {
     state.status = "downloading";
     state.progress = null;
     state.error = null;
+    state.installing = false;
   });
 
   try {
@@ -219,7 +227,7 @@ const install = async () => {
     return;
   }
 
-  // The bytes are on disk, but installing is what launches the installer and, on
+  // The download is complete, but installing is what launches the installer and, on
   // Windows, exits this app. Guard the install itself, not a relaunch that never runs.
   downloaded = true;
   setUpdateStore((state) => {
@@ -243,6 +251,7 @@ const failUpdate = (action: string, error: unknown) => {
   setUpdateStore((state) => {
     state.status = "error";
     state.error = message;
+    state.installing = false;
   });
 };
 
@@ -253,7 +262,15 @@ const failUpdate = (action: string, error: unknown) => {
  * may never resolve; if it does return, the update is installed and needs a relaunch.
  */
 const launchInstaller = async () => {
-  if (!pending || !downloaded) return;
+  if (!pending || !downloaded || installing) return;
+
+  // Set synchronously before awaiting: `install()` launches the installer and exits
+  // the process on Windows, so its promise may never resolve. A second click on
+  // Restart or a re-entrant completion must not launch the installer again.
+  installing = true;
+  setUpdateStore((state) => {
+    state.installing = true;
+  });
 
   try {
     await pending.install();
@@ -262,9 +279,11 @@ const launchInstaller = async () => {
     return;
   }
 
+  installing = false;
   downloaded = false;
   setUpdateStore((state) => {
     state.status = "ready";
+    state.installing = false;
   });
   await relaunchAfterInstall();
 };
@@ -281,11 +300,13 @@ const relaunchAfterInstall = async () => {
 
 /** Continues the update after the leave dialog's Save/Discard choice. */
 const completePendingUpdate = async () => {
+  if (installing) return;
   if (downloaded) await launchInstaller();
   else await relaunchAfterInstall();
 };
 
 const restart = async () => {
+  if (installing) return;
   commitFocusedField();
   if (hasPendingSettingsWork()) {
     promptRestart();

@@ -1,5 +1,6 @@
-// Responsibility: guard leaving Settings or closing the window while the settings draft
-// has unsaved changes, and offer the three honest ways out: stay, discard, or save first.
+// Responsibility: guard leaving Settings, closing the window or restarting the app while
+// the settings draft has unsaved changes, and offer the three honest ways out: stay,
+// discard, or save first.
 import { Show, createEffect, createSignal } from "solid-js";
 import { Button } from "@neut/ui/components/button";
 import {

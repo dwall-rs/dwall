@@ -123,7 +123,14 @@ export function UpdateCheck() {
               variant="ghost"
               size="xs"
               class="ml-auto"
-              icon={<RefreshCw class="size-3.5" />}
+              disabled={updateStore.installing}
+              icon={
+                updateStore.installing ? (
+                  <LoaderCircle class="size-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw class="size-3.5" />
+                )
+              }
               aria-label={t("settings.about.ready")}
               onClick={() => void restart()}
             />
