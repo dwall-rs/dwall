@@ -1,16 +1,21 @@
 // Responsibility: the window shell — one persistent sidebar, one scrollable work
 // surface, global navigation shortcuts, and the overlays that belong to the window
 // rather than to a page.
-import { Match, Switch, createEffect, onSettled } from "solid-js";
+import { Match, Switch, createEffect, flush, onSettled } from "solid-js";
 import { TooltipProvider } from "@neut/ui/components/tooltip";
 import { Toaster } from "@neut/ui/components/toast";
 import { useThemeEngine } from "@/hooks/useThemeEngine";
 import { onCloseRequested } from "@/ipc";
 import { showsTitlebarBorder } from "@/store/ui.selectors";
-import { promptClose, setView, uiStore } from "@/store/ui.store";
-import { isConfigDirty, settingsStore } from "@/store/settings.store";
+import {
+  hasPendingSettingsWork,
+  promptClose,
+  setView,
+  uiStore,
+} from "@/store/ui.store";
+import { settingsStore } from "@/store/settings.store";
 import { setApplied as setRandomApplied } from "@/store/random.store";
-import { clsx } from "@/utils";
+import { clsx, logger } from "@/utils";
 import { Sidebar } from "./Sidebar";
 import { SettingsSaveBar } from "./SettingsSaveBar";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
@@ -19,9 +24,21 @@ import { ThemesView } from "@/views/ThemesView";
 import { DisplaysView } from "@/views/DisplaysView";
 import { SettingsView } from "@/views/SettingsView";
 
+const log = logger.child("shell");
+
 export function AppShell() {
   useThemeEngine();
   let main: HTMLElement | undefined;
+  let focusThemeSearch = false;
+
+  // Fields patch the draft on blur/change. Commit the focused field before a shortcut
+  // navigates or closes, so typed text cannot slip past the unsaved-changes guard.
+  const commitFocusedField = () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    flush();
+  };
 
   // The shell owns one scroll container, so a surface would otherwise open at the
   // scroll offset the previous one left behind.
@@ -51,15 +68,21 @@ export function AppShell() {
 
       if (mod && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        commitFocusedField();
+        if (uiStore.view === "themes") {
+          requestAnimationFrame(() =>
+            document.getElementById("theme-search")?.focus(),
+          );
+          return;
+        }
+        focusThemeSearch = true;
         setView("themes");
-        requestAnimationFrame(() =>
-          document.getElementById("theme-search")?.focus(),
-        );
         return;
       }
 
       if (mod && event.key === ",") {
         event.preventDefault();
+        commitFocusedField();
         setView("settings");
         return;
       }
@@ -68,6 +91,7 @@ export function AppShell() {
       // browser shortcuts the webview may still handle.
       if (event.altKey && ["1", "2", "3", "4"].includes(event.key)) {
         event.preventDefault();
+        commitFocusedField();
         setView(
           (["wallpaper", "themes", "displays", "settings"] as const)[
             Number(event.key) - 1
@@ -87,7 +111,8 @@ export function AppShell() {
     let unlisten: (() => void) | undefined;
 
     void onCloseRequested((event) => {
-      if (!isConfigDirty(settingsStore)) return;
+      commitFocusedField();
+      if (!hasPendingSettingsWork()) return;
       event.preventDefault();
       promptClose();
     }).then(
@@ -95,8 +120,10 @@ export function AppShell() {
         if (disposed) stop();
         else unlisten = stop;
       },
-      () => {
-        // Without the listener the window still closes normally, just unguarded.
+      (error) => {
+        // Without the listener the window still closes normally, just unguarded; the
+        // log is the only trace that the guard could not be installed.
+        log.warn("Failed to register the window close guard", error);
       },
     );
 
@@ -105,6 +132,22 @@ export function AppShell() {
       unlisten?.();
     };
   });
+
+  // Ctrl+K asks for the theme search once Themes is actually on screen; when unsaved
+  // settings hold the navigation in the dialog, wait for the choice that commits it.
+  createEffect(
+    () => ({ view: uiStore.view, pendingView: uiStore.pendingView }),
+    ({ view, pendingView }) => {
+      if (view === "themes" && focusThemeSearch) {
+        focusThemeSearch = false;
+        requestAnimationFrame(() =>
+          document.getElementById("theme-search")?.focus(),
+        );
+      } else if (pendingView !== "themes") {
+        focusThemeSearch = false;
+      }
+    },
+  );
 
   return (
     <TooltipProvider delay={300}>

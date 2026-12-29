@@ -46,10 +46,16 @@ export function UnsavedChangesDialog() {
           // A row save or theme apply in flight updates `saved` when it lands; wait
           // for it so discarding restores the committed snapshot, not the stale one.
           await discardAfterWrites();
-        } else if (!(await save())) {
-          // The failed write is shown in the dialog and the user is still on the page.
-          setFailure(settingsStore.saveError ?? t("common.operationFailed"));
-          return;
+        } else {
+          // Commit a field that still has focus before the whole-draft save snapshots it.
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+          if (!(await save())) {
+            // The failed write is shown in the dialog and the user is still on the page.
+            setFailure(settingsStore.saveError ?? t("common.operationFailed"));
+            return;
+          }
         }
 
         const closing = finishLeave();

@@ -341,12 +341,7 @@ const saveNow = async (
   // changed. Do this before reading `saving` too: a queued flag has the same lag.
   flush();
 
-  if (
-    !settingsStore.config ||
-    settingsStore.saving ||
-    settingsStore.movingDirectory
-  )
-    return false;
+  if (!settingsStore.config || settingsStore.saving) return false;
 
   setSettingsStore((state) => {
     state.saving = true;
@@ -572,7 +567,7 @@ const isConfigDirty = (s: SettingsState): boolean =>
  */
 const saveFromShortcut = (commitFocusedField: () => void) => {
   flush();
-  if (settingsStore.saving || settingsStore.movingDirectory) return;
+  if (settingsStore.saving) return;
   commitFocusedField();
   flush();
   if (!isConfigDirty(settingsStore)) return;

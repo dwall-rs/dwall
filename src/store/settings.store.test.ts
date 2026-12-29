@@ -844,7 +844,7 @@ describe("settings store: moving the themes directory", () => {
     expect(store.settingsStore.movingDirectory).toBe(false);
   });
 
-  test("a save is refused while the themes directory is moving", async () => {
+  test("a save during a directory move is not dropped and the move's path wins", async () => {
     mocks.readConfigFile.mockResolvedValue(config());
     let release: (() => void) | undefined;
     mocks.moveDirectory.mockReturnValue(
@@ -862,19 +862,27 @@ describe("settings store: moving the themes directory", () => {
     const moving = store.changeThemesDirectory("D:\\themes");
     flush();
     expect(store.settingsStore.movingDirectory).toBe(true);
-    await expect(store.save()).resolves.toBe(false);
-    expect(mocks.writeConfigFile).not.toHaveBeenCalled();
+    await expect(store.save()).resolves.toBe(true);
+    expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1);
+    const duringMove = mocks.writeConfigFile.mock.calls[0][0] as Config;
+    expect(duringMove.interval).toBe(30);
+    expect(duringMove.themes_directory).toBe(
+      "C:\\Users\\test\\AppData\\Roaming\\dwall\\themes",
+    );
 
     release?.();
     await moving;
     flush();
 
-    expect(mocks.writeConfigFile).toHaveBeenCalledTimes(1);
-    const written = mocks.writeConfigFile.mock.calls[0][0] as Config;
-    expect(written.themes_directory).toBe("D:\\themes");
-    expect(written.interval).toBe(15);
-    expect(store.settingsStore.config?.interval).toBe(30);
-    expect(store.isConfigDirty(store.settingsStore)).toBe(true);
+    // The move persists its new path after the save; its snapshot carries the saved
+    // interval and overwrites the old directory the save still saw.
+    expect(mocks.writeConfigFile).toHaveBeenCalledTimes(2);
+    const afterMove = mocks.writeConfigFile.mock.calls[1][0] as Config;
+    expect(afterMove.themes_directory).toBe("D:\\themes");
+    expect(afterMove.interval).toBe(30);
+    expect(store.settingsStore.saved?.themes_directory).toBe("D:\\themes");
+    expect(store.settingsStore.saved?.interval).toBe(30);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(false);
   });
 
   test("a failed save moves the themes directory back", async () => {

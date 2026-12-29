@@ -104,9 +104,7 @@ export function SettingsSaveBar() {
           </Button>
           <Button
             size="sm"
-            disabled={
-              !dirty() || settingsStore.saving || settingsStore.movingDirectory
-            }
+            disabled={!dirty() || settingsStore.saving}
             onClick={saveNow}
           >
             <Show

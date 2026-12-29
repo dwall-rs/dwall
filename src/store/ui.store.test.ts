@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   isConfigDirty: vi.fn(() => false),
+  settingsStore: { movingDirectory: false },
 }));
 
 vi.mock("./settings.store", () => ({
-  settingsStore: {},
+  settingsStore: mocks.settingsStore,
   isConfigDirty: mocks.isConfigDirty,
 }));
 
@@ -36,6 +37,7 @@ async function freshStore(storage: unknown) {
 beforeEach(() => {
   vi.unstubAllGlobals();
   mocks.isConfigDirty.mockReturnValue(false);
+  mocks.settingsStore.movingDirectory = false;
 });
 
 describe("ui store: the title bar separator", () => {
@@ -199,6 +201,24 @@ describe("ui store: unsaved settings guard", () => {
 
     expect(store.uiStore.view).toBe("themes");
     expect(store.uiStore.pendingView).toBeNull();
+  });
+
+  test("a directory move guards leaving and closing even when the draft is clean", async () => {
+    mocks.settingsStore.movingDirectory = true;
+    const store = await freshStore(fakeStorage());
+
+    expect(store.hasPendingSettingsWork()).toBe(true);
+    store.setView("settings");
+    flush();
+    store.setView("themes");
+    flush();
+
+    expect(store.uiStore.view).toBe("settings");
+    expect(store.uiStore.pendingView).toBe("themes");
+
+    store.cancelLeave();
+    mocks.settingsStore.movingDirectory = false;
+    expect(store.hasPendingSettingsWork()).toBe(false);
   });
 
   test("promptClose opens the guard and finishLeave reports that the window should close", async () => {

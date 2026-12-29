@@ -64,6 +64,15 @@ const commitView = (view: View) => {
 };
 
 /**
+ * Whether leaving or closing would interrupt settings work that still has to land:
+ * unsaved edits, or a theme-directory move whose new path has not been persisted yet.
+ * The move patches the draft and writes the configuration only after the filesystem
+ * work finishes, so the draft can still look clean while the move is in flight.
+ */
+const hasPendingSettingsWork = (): boolean =>
+  isConfigDirty(settingsStore) || settingsStore.movingDirectory;
+
+/**
  * Switches the surface, but stops at a confirmation when leaving Settings would hide
  * unsaved edits. The unsaved-changes dialog owns the follow-up (save, discard or stay);
  * the shell's window close handler feeds the same dialog through promptClose.
@@ -72,7 +81,7 @@ const setView = (view: View) => {
   if (
     uiStore.view === "settings" &&
     view !== "settings" &&
-    isConfigDirty(settingsStore)
+    hasPendingSettingsWork()
   ) {
     setUiStore((state) => {
       state.pendingView = view;
@@ -144,4 +153,5 @@ export {
   promptClose,
   cancelLeave,
   finishLeave,
+  hasPendingSettingsWork,
 };
