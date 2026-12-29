@@ -196,7 +196,7 @@ export function RandomStage() {
   // The pool card sits outside the stage's loading boundary, so it reads a settled
   // snapshot of today's theme instead of suspending on the drawing.
   const [todayName, setTodayName] = createSignal<string | null>(null);
-  createEffect(() => theme()?.name ?? null, {
+  createEffect(() => (theme() ? themeLabel(theme()) : null), {
     effect: (name) => {
       setTodayName(name);
     },
@@ -303,7 +303,7 @@ export function RandomStage() {
                       class="transition-transform duration-300 group-hover:scale-[1.03]"
                     />
                     <div class="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 to-transparent px-2 pb-1.5 pt-5 text-label font-medium text-white">
-                      {item.name}
+                      {themeLabel(item)}
                     </div>
                   </div>
                 )}

@@ -111,6 +111,8 @@ describe("duplicate theme names", () => {
     ];
 
     expect(themeDisplayLabel(entries, entries[1])).toBe("Big Sur (MyBigSur)");
+    // The built-in entry keeps its plain name: its id is already the name.
+    expect(themeDisplayLabel(entries, entries[0])).toBe("Big Sur");
     expect(themeDisplayLabel(entries, entries[2])).toBe("Catalina");
     expect(themeDisplayLabel(entries, undefined)).toBe("");
     expect(themeDisplayLabel(entries, { id: "Missing", name: "Missing" })).toBe(

@@ -53,8 +53,8 @@ export const duplicateThemeNames = (
 };
 
 /**
- * Whether the entry's display name is shared with another entry. The library then
- * shows its id, so two different themes with the same name can be told apart.
+ * Whether the entry's display name is shared with another entry. The UI then shows its
+ * id, so two different themes with the same name can be told apart.
  */
 export const themeNameIsShared = (
   themes: ReadonlyArray<{ id: string; name: string }>,
@@ -67,7 +67,8 @@ export const themeNameIsShared = (
 
 /**
  * The label the UI uses for a theme. When another catalog entry shares its display
- * name and the ids differ, include the id so the two choices can be told apart.
+ * name and the id differs from the name, include the id so the two choices can be
+ * told apart.
  */
 export const themeDisplayLabel = (
   themes: ReadonlyArray<{ id: string; name: string }>,
