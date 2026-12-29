@@ -175,7 +175,7 @@ export function PathsSection() {
                         <Save class="size-3.75" />
                       )
                     }
-                    onClick={() => void save()}
+                    onClick={() => void save(["network"])}
                   />
                 </InputGroupAddon>
               </InputGroup>
@@ -217,7 +217,7 @@ export function PathsSection() {
                 <Button
                   size="sm"
                   disabled={settingsStore.saving}
-                  onClick={() => void save()}
+                  onClick={() => void save(["network"])}
                 >
                   <Save class="size-3.5" />
                   {t("settings.paths.save")}

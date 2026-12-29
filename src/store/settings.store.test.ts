@@ -316,6 +316,38 @@ describe("settings store: writing", () => {
     expect(store.isConfigDirty(store.settingsStore)).toBe(false);
   });
 
+  test("a row save writes only its field and leaves other pending edits dirty", async () => {
+    mocks.readConfigFile.mockResolvedValue(config());
+    mocks.writeConfigFile.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.load();
+    // Two edits are pending; saving the interval row must not commit the lock-screen
+    // switch the user has not confirmed.
+    store.patch({ interval: 30, lock_screen_wallpaper_enabled: false });
+    await store.save(["interval"]);
+    flush();
+
+    const written = mocks.writeConfigFile.mock.calls[0][0] as Config;
+    expect(written.interval).toBe(30);
+    expect(written.lock_screen_wallpaper_enabled).toBe(true);
+    expect(store.settingsStore.saved?.interval).toBe(30);
+    expect(store.settingsStore.saved?.lock_screen_wallpaper_enabled).toBe(true);
+    expect(store.settingsStore.config?.lock_screen_wallpaper_enabled).toBe(
+      false,
+    );
+    expect(store.isConfigDirty(store.settingsStore)).toBe(true);
+
+    // The page-level save still commits the whole draft.
+    await store.save();
+    flush();
+    expect(
+      (mocks.writeConfigFile.mock.calls[1][0] as Config)
+        .lock_screen_wallpaper_enabled,
+    ).toBe(false);
+    expect(store.isConfigDirty(store.settingsStore)).toBe(false);
+  });
+
   /**
    * Solid's client store applies a write on the next reactive flush. A handler that
    * patches and then calls save()/ok() in the same tick must still write what the user

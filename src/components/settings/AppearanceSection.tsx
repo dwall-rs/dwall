@@ -37,7 +37,7 @@ export function AppearanceSection() {
             }
             onCheckedChange={(checked) => {
               patch({ title_bar_color_follows_windows_theme: checked });
-              void ok("titleBar");
+              void ok("titleBar", ["title_bar_color_follows_windows_theme"]);
             }}
           />
         }
