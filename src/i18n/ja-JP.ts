@@ -187,10 +187,10 @@ export const dict: RawDictionary = {
     saving: "保存中…",
     leaveTitle: "未保存の設定があります",
     leaveBody:
-      "保存されていない設定の変更があります。移動する前に保存するか、破棄してください。",
+      "保存されていない設定の変更があります。離れる前に保存するか、破棄してください。",
     leaveStay: "編集を続ける",
-    leaveDiscard: "破棄して移動",
-    leaveSave: "保存して移動",
+    leaveDiscard: "破棄して離れる",
+    leaveSave: "保存して離れる",
 
     appearance: {
       title: "外観と言語",
