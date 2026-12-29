@@ -5,6 +5,7 @@ import { type Accessor, createEffect, createSignal } from "solid-js";
 
 import { getRandomSelection } from "@/ipc";
 import { isTodaySelection, localDateKey } from "@/models/random-mode";
+import { catalogStore } from "@/store/catalog.store";
 import { engineStore } from "@/store/engine.store";
 import { randomStore } from "@/store/random.store";
 
@@ -28,9 +29,11 @@ const POLL_MS = 10 * 60_000;
 /**
  * Reads today's random draw while live random mode is active in the background.
  *
- * The draw is only shown when the daemon is running random mode and its persisted date
- * matches the local date; a stale or missing draw stays in the loading state while the
- * hook retries, instead of being labelled Today's theme.
+ * The draw is only shown when the daemon is running random mode, its persisted date
+ * matches the local date, and — once the catalog is ready — its theme is still in the
+ * saved pool. The daemon restores a valid same-day draw on restart and redraws one that
+ * left the pool, so a same-day file that is no longer a candidate is stale; it and a
+ * missing draw stay in the loading state while the hook retries.
  */
 export function useRandomToday(): RandomTodayState {
   const [themeId, setThemeId] = createSignal<string | null>(null);
@@ -39,7 +42,12 @@ export function useRandomToday(): RandomTodayState {
     randomStore.applied && engineStore.checked && engineStore.running;
 
   createEffect(
-    () => ({ live: live(), savedAt: randomStore.savedAt }),
+    () => ({
+      live: live(),
+      savedAt: randomStore.savedAt,
+      pool: [...randomStore.saved],
+      catalogReady: catalogStore.status === "ready",
+    }),
     (query) => {
       if (!query.live) {
         setThemeId(null);
@@ -86,7 +94,12 @@ export function useRandomToday(): RandomTodayState {
         if (disposed || current !== seq) return;
 
         const today = localDateKey();
-        if (isTodaySelection(selection, today)) {
+        // The saved pool is filtered by available themes, so before the catalog is ready
+        // an empty list says nothing about whether the persisted draw is still valid.
+        if (
+          isTodaySelection(selection, today) &&
+          (!query.catalogReady || query.pool.includes(selection.theme_id))
+        ) {
           hasTheme = true;
           seenDate = today;
           setThemeId(selection.theme_id);
