@@ -205,17 +205,10 @@ export function FixedStage() {
 
       <aside class="flex min-w-0 flex-col gap-4">
         {/* The deck keeps its layout while the frame list settles: a fallback panel with
-            a loading status, instead of an empty 0 count that reads as "not installed". */}
-        <Errored
-          fallback={
-            <ThemePanel
-              theme={theme()}
-              frameCount={0}
-              loading
-              onChangeTheme={() => setView("themes")}
-            />
-          }
-        >
+            a loading status, instead of an empty 0 count that reads as "not installed".
+            A failed read is reported by the stage's own error boundary above; here the
+            panel is omitted rather than left showing "loading" forever. */}
+        <Errored fallback={null}>
           <Loading
             fallback={
               <ThemePanel
