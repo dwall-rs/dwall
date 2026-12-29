@@ -16,6 +16,7 @@ import {
 import { settingsStore } from "@/store/settings.store";
 import { setApplied as setRandomApplied } from "@/store/random.store";
 import { clsx, logger } from "@/utils";
+import { focusWhenReady } from "@/lib/focus-when-ready";
 import { Sidebar } from "./Sidebar";
 import { SettingsSaveBar } from "./SettingsSaveBar";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
@@ -34,11 +35,28 @@ export function AppShell() {
   // Fields patch the draft on blur/change. Commit the focused field before a shortcut
   // navigates or closes, so typed text cannot slip past the unsaved-changes guard.
   const commitFocusedField = () => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement) {
+      focused.blur();
+      flush();
+      // The value is committed now; put focus back before a dialog can mount so its
+      // focus trap captures this control and returns focus to it on Keep editing.
+      if (focused.isConnected) focused.focus({ preventScroll: true });
+      return;
     }
     flush();
   };
+
+  // Focus the theme search once Themes has painted. The leave dialog keeps the app
+  // inert through its exit animation, so retry for a time window rather than a fixed
+  // number of frames (which expires sooner on high-refresh displays).
+  const focusThemeSearchNow = () =>
+    focusWhenReady({
+      find: () => document.getElementById("theme-search"),
+      isFocused: (target) => document.activeElement === target,
+      schedule: (callback) => requestAnimationFrame(callback),
+      now: () => performance.now(),
+    });
 
   // The shell owns one scroll container, so a surface would otherwise open at the
   // scroll offset the previous one left behind.
@@ -70,9 +88,7 @@ export function AppShell() {
         event.preventDefault();
         commitFocusedField();
         if (uiStore.view === "themes") {
-          requestAnimationFrame(() =>
-            document.getElementById("theme-search")?.focus(),
-          );
+          focusThemeSearchNow();
           return;
         }
         focusThemeSearch = true;
@@ -140,9 +156,7 @@ export function AppShell() {
     ({ view, pendingView }) => {
       if (view === "themes" && focusThemeSearch) {
         focusThemeSearch = false;
-        requestAnimationFrame(() =>
-          document.getElementById("theme-search")?.focus(),
-        );
+        focusThemeSearchNow();
       } else if (pendingView !== "themes") {
         focusThemeSearch = false;
       }
