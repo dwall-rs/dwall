@@ -14,6 +14,7 @@ import {
 import {
   isConfiguredPoolEmpty,
   randomInactiveReason,
+  todayDrawThemeId,
 } from "@/models/random-mode";
 import type { Wallpaper } from "@/models/types";
 import { getRandomSelection, getThemeWallpapers, matchWallpaper } from "@/ipc";
@@ -62,7 +63,9 @@ export function RandomStage() {
   // fetched together so the stage never shows a theme with another theme's frames.
   const selection = createMemo(async () => {
     const selected = await getRandomSelection();
-    const id = selected?.theme_id ?? null;
+    // A persisted file left over from yesterday is not today's draw: until the daemon
+    // writes today's selection, show the "no theme yet" state instead of yesterday's.
+    const id = todayDrawThemeId(selected);
     const angles = id ? await getThemeWallpapers(id) : [];
     const wallpapers: Wallpaper[] = angles.map((a) => ({
       index: a.index,

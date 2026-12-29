@@ -6,6 +6,7 @@ import {
   isTodaySelection,
   localDateKey,
   randomInactiveReason,
+  todayDrawThemeId,
 } from "./random-mode";
 
 describe("localDateKey", () => {
@@ -40,6 +41,30 @@ describe("isTodaySelection", () => {
     ).toBe(false);
     expect(isTodaySelection(null, "2026-12-29")).toBe(false);
     expect(isTodaySelection(undefined, "2026-12-29")).toBe(false);
+  });
+});
+
+describe("todayDrawThemeId", () => {
+  test("returns the theme id only for a draw made today", () => {
+    expect(
+      todayDrawThemeId(
+        { date: "2026-12-29", theme_id: "Big Sur" },
+        "2026-12-29",
+      ),
+    ).toBe("Big Sur");
+    expect(
+      todayDrawThemeId(
+        { date: "2026-12-28", theme_id: "Big Sur" },
+        "2026-12-29",
+      ),
+    ).toBeNull();
+    expect(
+      todayDrawThemeId({ date: "2026-12-29", theme_id: "" }, "2026-12-29"),
+    ).toBeNull();
+    expect(todayDrawThemeId(null, "2026-12-29")).toBeNull();
+    expect(
+      todayDrawThemeId({ date: localDateKey(), theme_id: "Big Sur" }),
+    ).toBe("Big Sur");
   });
 });
 
