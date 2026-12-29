@@ -20,11 +20,15 @@ import {
   settingsStore,
 } from "@/store/settings.store";
 import { cancelLeave, finishLeave, uiStore } from "@/store/ui.store";
+import { relaunchAfterInstall } from "@/store/update.store";
 
 export function UnsavedChangesDialog() {
   const [active, setActive] = createSignal<"save" | "discard" | null>(null);
   const [failure, setFailure] = createSignal<string | null>(null);
-  const open = () => uiStore.pendingView !== null || uiStore.pendingClose;
+  const open = () =>
+    uiStore.pendingView !== null ||
+    uiStore.pendingClose ||
+    uiStore.pendingRestart;
   const busy = () => active() !== null;
 
   // The dialog shows only the failure of the save it just attempted, not an error an
@@ -52,8 +56,8 @@ export function UnsavedChangesDialog() {
           return;
         }
 
-        const closing = finishLeave();
-        if (closing) {
+        const action = finishLeave();
+        if (action === "close") {
           try {
             await destroyWindow();
           } catch (e) {
@@ -61,6 +65,8 @@ export function UnsavedChangesDialog() {
               description: String(e),
             });
           }
+        } else if (action === "restart") {
+          await relaunchAfterInstall();
         }
       } finally {
         setActive(null);

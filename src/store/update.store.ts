@@ -8,7 +8,12 @@ import { checkForUpdates, type Update, relaunchApp } from "@/ipc";
 import { redactUrls } from "@/lib/redact-urls";
 import { logger } from "@/utils";
 import { settingsStore } from "./settings.store";
-import { toggleView, uiStore } from "./ui.store";
+import {
+  hasPendingSettingsWork,
+  promptRestart,
+  toggleView,
+  uiStore,
+} from "./ui.store";
 
 const log = logger.child("update");
 
@@ -222,6 +227,12 @@ const install = async () => {
   setUpdateStore((state) => {
     state.status = "ready";
   });
+  if (hasPendingSettingsWork()) {
+    // The install is done; hold the relaunch until the user decides what to do
+    // with unsaved settings instead of closing the window over their draft.
+    promptRestart();
+    return;
+  }
   await relaunchAfterInstall();
 };
 
@@ -235,6 +246,19 @@ const relaunchAfterInstall = async () => {
   }
 };
 
-const restart = () => relaunchAfterInstall();
+const restart = () => {
+  if (hasPendingSettingsWork()) {
+    promptRestart();
+    return Promise.resolve();
+  }
+  return relaunchAfterInstall();
+};
 
-export { updateStore, check, checkOnStartup, install, restart };
+export {
+  updateStore,
+  check,
+  checkOnStartup,
+  install,
+  restart,
+  relaunchAfterInstall,
+};

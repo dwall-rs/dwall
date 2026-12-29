@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   relaunchApp: vi.fn(),
   toastInfo: vi.fn(),
   toastError: vi.fn(),
+  hasPendingSettingsWork: vi.fn(() => false),
+  promptRestart: vi.fn(),
 }));
 
 vi.mock("@/ipc", () => ({
@@ -29,6 +31,13 @@ vi.mock("./settings.store", () => ({
   settingsStore: { config: { network: { host: "127.0.0.1", port: 1086 } } },
 }));
 
+vi.mock("./ui.store", () => ({
+  hasPendingSettingsWork: mocks.hasPendingSettingsWork,
+  promptRestart: mocks.promptRestart,
+  toggleView: vi.fn(),
+  uiStore: { view: "settings" },
+}));
+
 /** An update handle as the updater plugin hands it over. */
 function updateHandle(version: string, body?: string) {
   return {
@@ -48,6 +57,7 @@ async function freshStore() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.hasPendingSettingsWork.mockReturnValue(false);
 });
 
 describe("update store: checking on start-up", () => {
@@ -254,5 +264,40 @@ describe("update store: install and restart", () => {
     expect(store.updateStore.error).not.toContain("token");
     expect(store.updateStore.error).not.toContain("ghproxy.example");
     expect(store.updateStore.error).not.toContain("https://");
+  });
+
+  test("a completed install asks before relaunching when settings have unsaved work", async () => {
+    const handle = updateHandle("0.3.0");
+    mocks.checkForUpdates.mockResolvedValue(handle);
+    mocks.hasPendingSettingsWork.mockReturnValue(true);
+
+    const store = await freshStore();
+    await store.check();
+    await store.install();
+
+    expect(store.updateStore.status).toBe("ready");
+    expect(mocks.promptRestart).toHaveBeenCalledTimes(1);
+    expect(mocks.relaunchApp).not.toHaveBeenCalled();
+  });
+
+  test("a restart request with unsaved settings opens the leave guard", async () => {
+    mocks.hasPendingSettingsWork.mockReturnValue(true);
+
+    const store = await freshStore();
+    await store.restart();
+
+    expect(mocks.promptRestart).toHaveBeenCalledTimes(1);
+    expect(mocks.relaunchApp).not.toHaveBeenCalled();
+  });
+
+  test("the relaunch after the leave choice bypasses the guard", async () => {
+    mocks.hasPendingSettingsWork.mockReturnValue(true);
+    mocks.relaunchApp.mockResolvedValue(undefined);
+
+    const store = await freshStore();
+    await store.relaunchAfterInstall();
+
+    expect(mocks.relaunchApp).toHaveBeenCalledTimes(1);
+    expect(mocks.promptRestart).not.toHaveBeenCalled();
   });
 });

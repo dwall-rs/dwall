@@ -81,7 +81,12 @@ export function AppShell() {
     const onKeyDown = (event: KeyboardEvent) => {
       // The leave dialog is modal: navigation shortcuts must not change the view or
       // replace the pending leave choice while it is open.
-      if (uiStore.pendingView !== null || uiStore.pendingClose) return;
+      if (
+        uiStore.pendingView !== null ||
+        uiStore.pendingClose ||
+        uiStore.pendingRestart
+      )
+        return;
       const mod = event.ctrlKey || event.metaKey;
 
       if (mod && event.key.toLowerCase() === "k") {
