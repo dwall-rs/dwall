@@ -114,6 +114,44 @@ export function PathsSection() {
       />
 
       <SettingsRow
+        label={t("settings.paths.customThemesDir")}
+        desc={t("settings.paths.customThemesDirDesc")}
+        control={
+          <div class="flex justify-between gap-2">
+            <div
+              data-selectable
+              class="flex flex-1 items-center gap-2 overflow-hidden rounded-lg border border-border-2 bg-secondary px-3 py-2.25 font-mono text-body-sm text-muted-foreground"
+            >
+              <Folder class="size-3.5 shrink-0 text-muted-foreground" />
+              <span class="truncate">
+                {settingsStore.config?.customized_themes_directory}
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                class="shadow-[inset_0_0_0_1px_var(--border-2)]"
+                disabled={!settingsStore.config?.customized_themes_directory}
+                onClick={() => {
+                  const dir = settingsStore.config?.customized_themes_directory;
+                  if (dir) {
+                    void runExternalAction(
+                      "open the custom themes directory",
+                      () => openDir(dir),
+                    );
+                  }
+                }}
+              >
+                <ExternalLink class="size-3.5" />
+                {t("settings.paths.openDir")}
+              </Button>
+            </div>
+          </div>
+        }
+      />
+
+      <SettingsRow
         label={t("settings.paths.network")}
         desc={t("settings.paths.networkDesc")}
         control={

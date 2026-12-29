@@ -262,6 +262,9 @@ export const dict: RawDictionary = {
         "ローカルテーマとサムネイルの保存場所。変更すると既存テーマが移動します。",
       selectDir: "ディレクトリを選択",
       openDir: "フォルダを開く",
+      customThemesDir: "カスタムテーマ",
+      customThemesDirDesc:
+        "自分のテーマフォルダをここに置くと、ダウンロードなしでライブラリに表示されます。Dwall は更新も削除もしません。",
       network: "ネットワーク",
       networkDesc:
         "テーマのダウンロードやサムネイルの読み込みには GitHub ミラーテンプレートや SOCKS5 プロキシが必要な場合があります。",

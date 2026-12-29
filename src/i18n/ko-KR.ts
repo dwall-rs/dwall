@@ -260,6 +260,9 @@ export const dict: RawDictionary = {
         "로컬 테마와 썸네일 저장 위치. 변경하면 기존 테마가 이동합니다.",
       selectDir: "디렉터리 선택",
       openDir: "폴더 열기",
+      customThemesDir: "사용자 지정 테마",
+      customThemesDirDesc:
+        "사용자 테마 폴더를 여기에 넣으면 다운로드 없이 라이브러리에 표시됩니다. Dwall은 이를 업데이트하거나 삭제하지 않습니다.",
       network: "네트워크",
       networkDesc:
         "테마 다운로드나 썸네일 로딩에는 GitHub 미러 템플릿 또는 SOCKS5 프록시가 필요할 수 있습니다.",
