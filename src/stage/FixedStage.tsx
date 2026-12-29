@@ -118,19 +118,6 @@ export function FixedStage() {
     return entry != null ? (list()[entry]?.index ?? null) : null;
   });
 
-  // The control deck sits outside the stage's loading boundary, so it reads a settled
-  // snapshot instead of suspending on the frame list — the same 0 it saw while the
-  // list was still loading before.
-  const [frameCount, setFrameCount] = createSignal(0);
-  createEffect(() => unique().length, {
-    effect: (count) => {
-      setFrameCount(count);
-    },
-    error: () => {
-      setFrameCount(0);
-    },
-  });
-
   const active = createMemo(() => {
     const items = list();
     if (fixedStore.selIndex != null) {
@@ -169,6 +156,7 @@ export function FixedStage() {
                 wallpaper={null}
                 matchedIndex={null}
                 onSelect={selectWallpaper}
+                loading
               />
             }
           >
@@ -210,11 +198,35 @@ export function FixedStage() {
       </div>
 
       <aside class="flex min-w-0 flex-col gap-4">
-        <ThemePanel
-          theme={theme()}
-          frameCount={frameCount()}
-          onChangeTheme={() => setView("themes")}
-        />
+        {/* The deck keeps its layout while the frame list settles: a fallback panel with
+            a loading status, instead of an empty 0 count that reads as "not installed". */}
+        <Errored
+          fallback={
+            <ThemePanel
+              theme={theme()}
+              frameCount={0}
+              loading
+              onChangeTheme={() => setView("themes")}
+            />
+          }
+        >
+          <Loading
+            fallback={
+              <ThemePanel
+                theme={theme()}
+                frameCount={0}
+                loading
+                onChangeTheme={() => setView("themes")}
+              />
+            }
+          >
+            <ThemePanel
+              theme={theme()}
+              frameCount={unique().length}
+              onChangeTheme={() => setView("themes")}
+            />
+          </Loading>
+        </Errored>
 
         {/* The aside repeats the stage's reads, so a backend failure that the stage
             already reports must not escape here as an unhandled error. */}

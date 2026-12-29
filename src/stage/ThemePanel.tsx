@@ -26,6 +26,8 @@ import {
 interface Props {
   theme: Theme;
   frameCount: number;
+  /** True while the frame list is still loading, before a count is known. */
+  loading?: boolean;
   onChangeTheme: () => void;
 }
 
@@ -49,6 +51,7 @@ export function ThemePanel(props: Props) {
     viewingLive() &&
     fixedStore.allUnified === fixedStore.configUnified;
   const installed = () => !props.theme.needsDownload && props.frameCount > 0;
+  const pending = () => !!props.loading && !props.theme.needsDownload;
   const disabled = () => busy() || fixedStore.applying;
 
   const applyDraft = async () => {
@@ -125,11 +128,13 @@ export function ThemePanel(props: Props) {
       </div>
 
       <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-label text-muted-foreground">
-        <span>{plural("workspace.frameCount", props.frameCount)}</span>
-        <span class="text-border-2">·</span>
-        <span>
-          {installed() ? t("themes.installed") : t("themes.notInstalled")}
-        </span>
+        <Show when={!pending()} fallback={<span>{t("common.loading")}</span>}>
+          <span>{plural("workspace.frameCount", props.frameCount)}</span>
+          <span class="text-border-2">·</span>
+          <span>
+            {installed() ? t("themes.installed") : t("themes.notInstalled")}
+          </span>
+        </Show>
       </div>
 
       <div
