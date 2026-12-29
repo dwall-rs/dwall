@@ -42,7 +42,10 @@ const POLL_MS = 10 * 60_000;
  * the catalog-filtered editing snapshot, so an unloaded catalog or a daemon-available
  * legacy theme cannot reject a valid draw. After a pool save the saved pool rejects a
  * stale same-day file that the daemon is about to redraw; it and a missing draw stay in
- * the loading state while the hook retries.
+ * the loading state while the hook retries. A theme that finishes downloading moves the
+ * catalog's installed revision, so the draw is re-read immediately instead of waiting
+ * for the slow poll. Once a missing draw has settled, later polls retry silently rather
+ * than flipping the view back to loading for half a minute every ten minutes.
  */
 export function useRandomToday(): RandomTodayState {
   const [themeId, setThemeId] = createSignal<string | null>(null);
@@ -60,6 +63,7 @@ export function useRandomToday(): RandomTodayState {
       savedAt: randomStore.savedAt,
       pool: savedPool(),
       catalogReady: catalogStore.status === "ready",
+      installedRevision: catalogStore.installedRevision,
     }),
     (query) => {
       if (!query.live) {
@@ -133,10 +137,13 @@ export function useRandomToday(): RandomTodayState {
         }
 
         // A new day or the first read: drop anything stale and wait for the daemon's draw.
+        // If the view already settled to "no theme yet", keep that state while the poll
+        // retries; only the first wait (or a day change) shows the loading state.
+        const retrySilently = settled() && !hasTheme;
         hasTheme = false;
         seenDate = null;
         setThemeId(null);
-        setSettled(false);
+        setSettled(retrySilently);
         scheduleRetry();
       };
 
