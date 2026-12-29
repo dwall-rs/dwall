@@ -68,6 +68,7 @@ pub fn resolve(
         Some(change) => apply_change(mode, monitors, change),
         None => mode.clone(),
     };
+    let mode = normalize_mode(mode);
 
     let (unified, themes, configured) = match &mode {
         WallpaperMode::Fixed {
@@ -83,6 +84,35 @@ pub fn resolve(
         themes,
         configured,
         mode,
+    }
+}
+
+/// Drops entries that name no theme from a fixed mapping.
+///
+/// A hand-edited configuration can contain an empty theme id. It can never be applied,
+/// so the resolver treats it as absent in both the returned metadata and the mode a
+/// change writes; the renderer then consumes the result without a second normalization
+/// pass of its own.
+fn normalize_mode(mode: WallpaperMode) -> WallpaperMode {
+    match mode {
+        WallpaperMode::Fixed {
+            monitor_specific_wallpapers: MonitorSpecificWallpapers::Individual(entries),
+        } => WallpaperMode::Fixed {
+            monitor_specific_wallpapers: MonitorSpecificWallpapers::Individual(
+                entries
+                    .into_iter()
+                    .filter(|(_, theme_id)| !theme_id.is_empty())
+                    .collect(),
+            ),
+        },
+        // An empty shared theme names no theme either; the empty individual map is the
+        // canonical "nothing configured" shape the rest of the resolver already uses.
+        WallpaperMode::Fixed {
+            monitor_specific_wallpapers: MonitorSpecificWallpapers::All(theme_id),
+        } if theme_id.is_empty() => WallpaperMode::Fixed {
+            monitor_specific_wallpapers: MonitorSpecificWallpapers::Individual(HashMap::new()),
+        },
+        other => other,
     }
 }
 
@@ -347,6 +377,56 @@ mod tests {
         let resolved = resolve(&mode, &monitors(&["MONITOR#1"]), None);
 
         assert!(!resolved.unified);
+        assert!(resolved.themes.is_empty());
+        assert!(resolved.configured.is_empty());
+    }
+
+    #[test]
+    fn an_empty_individual_entry_is_dropped_from_the_mapping() {
+        let resolved = resolve(
+            &fixed(individual(&[("MONITOR#1", ""), ("MONITOR#2", "Sunrise")])),
+            &monitors(&["MONITOR#1", "MONITOR#2"]),
+            None,
+        );
+
+        assert_eq!(
+            resolved.mode,
+            fixed(individual(&[("MONITOR#2", "Sunrise")]))
+        );
+        assert!(!resolved.unified);
+        assert_eq!(
+            resolved.themes,
+            vec![
+                theme(ALL_MONITORS, "Sunrise"),
+                theme("MONITOR#2", "Sunrise"),
+            ]
+        );
+        assert_eq!(resolved.configured, vec!["MONITOR#2".to_string()]);
+    }
+
+    #[test]
+    fn an_empty_unified_theme_normalizes_to_an_empty_individual_mapping() {
+        let resolved = resolve(
+            &fixed(MonitorSpecificWallpapers::All(String::new())),
+            &monitors(&["MONITOR#1"]),
+            None,
+        );
+
+        assert_eq!(resolved.mode, fixed(individual(&[])));
+        assert!(!resolved.unified);
+        assert!(resolved.themes.is_empty());
+        assert!(resolved.configured.is_empty());
+    }
+
+    #[test]
+    fn stopping_a_monitor_drops_empty_siblings_from_the_written_mode() {
+        let resolved = resolve(
+            &fixed(individual(&[("MONITOR#1", ""), ("MONITOR#2", "Sunrise")])),
+            &monitors(&["MONITOR#1", "MONITOR#2"]),
+            Some(&change("MONITOR#2", "Sunrise", false, true)),
+        );
+
+        assert_eq!(resolved.mode, fixed(individual(&[])));
         assert!(resolved.themes.is_empty());
         assert!(resolved.configured.is_empty());
     }

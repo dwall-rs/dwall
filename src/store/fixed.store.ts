@@ -45,33 +45,13 @@ const monitorIds = (): string[] =>
   catalogStore.monitors.map((m) => m.device_path);
 
 /**
- * Theme id → scope map. Empty ids name no theme and are dropped everywhere: the loader
- * accepts a hand-edited mapping containing one, and keeping it made a saved mapping look
- * configured while nothing could ever be applied.
+ * Theme id → scope map. The Rust resolver drops empty theme ids before returning the
+ * effective themes, so every entry here names a theme.
  */
 const toRecord = (themes: MonitorTheme[]): StrMap =>
   Object.fromEntries(
-    themes
-      .filter(({ themeId }) => themeId !== "")
-      .map(({ monitorId, themeId }) => [monitorId, themeId]),
+    themes.map(({ monitorId, themeId }) => [monitorId, themeId]),
   );
-
-/** Drop empty entries from the mode a resolve returned before writing it back. */
-const normalizeMode = (mode: MonitorThemes["mode"]): MonitorThemes["mode"] => {
-  if (mode.mode !== "fixed") return mode;
-  if (typeof mode.monitor_specific_wallpapers === "string") return mode;
-
-  const entries = Object.entries(mode.monitor_specific_wallpapers).filter(
-    ([, themeId]) => themeId !== "",
-  );
-  if (entries.length === Object.keys(mode.monitor_specific_wallpapers).length) {
-    return mode;
-  }
-  return {
-    mode: "fixed",
-    monitor_specific_wallpapers: Object.fromEntries(entries),
-  };
-};
 
 /** Whether a fixed-mode mapping contains no theme at all. */
 const mappingIsEmpty = (
@@ -234,9 +214,8 @@ const commitScope = async (
       return;
     }
 
-    const nextMode = normalizeMode(next.mode);
     try {
-      await applyWallpaperMode(nextMode);
+      await applyWallpaperMode(next.mode);
     } catch {
       // applyWallpaperMode has already reported the failure to the user; the callers are
       // fire-and-forget, so the rejection must not escape as an unhandled one.
