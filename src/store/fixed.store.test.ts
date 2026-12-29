@@ -442,4 +442,59 @@ describe("fixed store: live state versus the draft", () => {
     expect(store.isConfiguredTheme("GHOST")).toBe(false);
     expect(store.liveThemeForMon("GHOST")).toBeUndefined();
   });
+
+  test("discarding a scope leaves other monitors' pending picks alone", async () => {
+    const catalog = await import("./catalog.store");
+    const originalMonitors = [...catalog.catalogStore.monitors];
+    catalog.catalogStore.monitors.push({
+      device_path: "MON2",
+      friendly_name: "Second display",
+      position_index: 1,
+    } as (typeof catalog.catalogStore.monitors)[number]);
+    try {
+      const individual = {
+        wallpaper_mode: {
+          mode: "fixed",
+          monitor_specific_wallpapers: { MON: "Sunrise", MON2: "Sunrise" },
+        },
+      } as unknown as Config;
+      mocks.settingsStore.config = individual;
+      mocks.settingsStore.saved = individual;
+      mocks.resolveMonitorThemes.mockResolvedValue({
+        unified: false,
+        themes: [
+          { monitorId: "all", themeId: "Sunrise" },
+          { monitorId: "MON", themeId: "Sunrise" },
+          { monitorId: "MON2", themeId: "Sunrise" },
+        ],
+        configured: ["MON", "MON2"],
+        mode: individual.wallpaper_mode,
+      });
+      const store = await freshFixedStore();
+      await store.syncFromConfig(individual);
+      flush();
+
+      store.selectMon("MON");
+      store.setMonitorTheme("MON", "Draft");
+      store.setMonitorTheme("MON2", "Draft2");
+      flush();
+
+      store.discardScope("MON");
+      flush();
+
+      expect(store.fixedStore.monitorThemes).toEqual({
+        MON: "Sunrise",
+        MON2: "Draft2",
+      });
+      expect(store.fixedStore.curMon).toBe("MON");
+      expect(store.isDraftDirty("MON")).toBe(false);
+      expect(store.isDraftDirty("MON2")).toBe(true);
+    } finally {
+      catalog.catalogStore.monitors.splice(
+        0,
+        catalog.catalogStore.monitors.length,
+        ...originalMonitors,
+      );
+    }
+  });
 });

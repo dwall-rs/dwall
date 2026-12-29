@@ -15,7 +15,7 @@ import {
 } from "@/store/catalog.selectors";
 import {
   applyScope,
-  discardFixed,
+  discardScope,
   fixedStore,
   isDraftDirty,
   liveThemeForMon,
@@ -315,7 +315,7 @@ export function ThemesView() {
               variant="ghost"
               size="sm"
               disabled={fixedStore.applying}
-              onClick={() => discardFixed()}
+              onClick={() => discardScope(scopeKey())}
             >
               {t("commit.discard")}
             </Button>

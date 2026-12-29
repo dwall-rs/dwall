@@ -307,6 +307,34 @@ const discardFixed = () => {
   });
 };
 
+/**
+ * Restores one scope's draft to the live baseline.
+ *
+ * The library bar applies only the scope it names, so its Discard must not throw away
+ * pending picks for another monitor either. A shape change (unified ↔ per-monitor) is
+ * global, so that case falls back to restoring the whole draft and its baseline shape.
+ */
+const discardScope = (key: string) => {
+  const hasLive = hasLiveMapping();
+  const baseline = hasLive ? fixedStore.configThemes : {};
+  const baselineUnified = hasLive ? fixedStore.configUnified : true;
+
+  if (fixedStore.allUnified !== baselineUnified) {
+    discardFixed();
+    return;
+  }
+
+  setFixedStore((state) => {
+    const base = baseline[key];
+    if (base === undefined) {
+      delete state.monitorThemes[key];
+    } else {
+      state.monitorThemes[key] = base;
+    }
+    state.selIndex = null;
+  });
+};
+
 const toggleUnified = () => {
   setFixedStore((state) => {
     const unified = !state.allUnified;
@@ -388,6 +416,7 @@ export {
   applyScope,
   stopScope,
   discardFixed,
+  discardScope,
   toggleUnified,
   selectMon,
   selectWallpaper,
