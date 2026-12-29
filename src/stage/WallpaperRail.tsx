@@ -1,7 +1,7 @@
 // Responsibility: the theme's frames as a horizontal contact sheet. The frame the sun
 // matched is always marked, and the one being previewed is brought into view.
 import type { Wallpaper } from "@/models/types";
-import { t } from "@/i18n";
+import { plural, t } from "@/i18n";
 import { ThemeThumbnail } from "@/scene/ThemeThumbnail";
 import { clsx, formatAngle } from "@/utils";
 import { createEffect, For, Show } from "solid-js";
@@ -51,7 +51,9 @@ export function WallpaperRail(props: Props) {
           {t("workspace.frames")}
         </h2>
         <span class="font-mono text-label text-muted-foreground">
-          {t("workspace.frameCount", { n: props.wallpapers.length })}
+          {plural("workspace.frameCount", props.wallpapers.length, {
+            n: props.wallpapers.length,
+          })}
         </span>
       </div>
 

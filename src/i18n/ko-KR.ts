@@ -63,7 +63,7 @@ export const dict: RawDictionary = {
     nextFrame: "다음 프레임",
     fullSize: "크게 보기",
     frames: "프레임",
-    frameCount: "프레임 {{ n }}개",
+    frameCount: { one: "프레임 {{ n }}개", other: "프레임 {{ n }}개" },
     theme: "테마",
     randomSubtitle:
       "매일 풀에서 테마 하나를 뽑아 모든 디스플레이에 적용합니다.",
@@ -85,7 +85,7 @@ export const dict: RawDictionary = {
     filterAll: "전체",
     filterInstalled: "설치됨",
     filterDownload: "다운로드 필요",
-    count: "테마 {{ n }}개",
+    count: { one: "테마 {{ n }}개", other: "테마 {{ n }}개" },
     choosingFor: "{{ name }}용 선택 중",
     applied: "적용됨",
     selected: "선택됨",
@@ -119,7 +119,10 @@ export const dict: RawDictionary = {
     notApplied: "적용 안 됨",
     noMonitors: "디스플레이를 찾을 수 없습니다",
     noMonitorsDesc: "디스플레이를 다시 연결하고 창을 다시 여세요.",
-    monitorCount: "디스플레이 {{ n }}대",
+    monitorCount: {
+      one: "디스플레이 {{ n }}대",
+      other: "디스플레이 {{ n }}대",
+    },
     randomNote:
       "일일 랜덤은 모든 디스플레이에 하나의 테마를 사용합니다. 개별 설정은 고정 모드에서 적용됩니다.",
     applyAll: "모든 디스플레이에 적용",
@@ -138,7 +141,10 @@ export const dict: RawDictionary = {
     clearAll: "전체 해제",
     randomEmpty:
       "후보 풀이 비어 있어 엔진이 고를 배경이 없습니다. 최소 하나는 남겨 두세요.",
-    randomDirty: "후보 풀 {{ n }}개 · {{ excluded }}개 제외 · 저장 안 됨",
+    randomDirty: {
+      one: "후보 풀 {{ n }}개 · {{ excluded }}개 제외 · 저장 안 됨",
+      other: "후보 풀 {{ n }}개 · {{ excluded }}개 제외 · 저장 안 됨",
+    },
   },
 
   stage: {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { matchLocale } from "./index";
+import { matchLocale, plural, setLocale } from "./index";
 
 describe("matchLocale", () => {
   it("resolves a bare language tag to the dictionary that exists", () => {
@@ -26,6 +26,21 @@ describe("matchLocale", () => {
     expect(matchLocale("de-DE")).toBeUndefined();
     expect(matchLocale("fr")).toBeUndefined();
     expect(matchLocale("not a tag")).toBeUndefined();
+  });
+});
+
+describe("plural count labels", () => {
+  it("English picks the one form only for a count of one", () => {
+    setLocale("en-US");
+
+    expect(plural("themes.count", 1, { n: 1 })).toBe("1 theme");
+    expect(plural("themes.count", 2, { n: 2 })).toBe("2 themes");
+    expect(plural("themes.count", 0, { n: 0 })).toBe("0 themes");
+    expect(plural("workspace.frameCount", 1, { n: 1 })).toBe("1 frame");
+    expect(plural("displays.monitorCount", 1, { n: 1 })).toBe("1 display");
+    expect(plural("scope.randomDirty", 1, { n: 1, excluded: 3 })).toBe(
+      "Pool 1 theme · 3 excluded · unsaved",
+    );
   });
 });
 

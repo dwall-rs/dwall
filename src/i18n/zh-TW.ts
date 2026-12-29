@@ -63,7 +63,7 @@ export const dict: RawDictionary = {
     nextFrame: "下一幀",
     fullSize: "檢視大圖",
     frames: "幀",
-    frameCount: "{{ n }} 幀",
+    frameCount: { one: "{{ n }} 幀", other: "{{ n }} 幀" },
     theme: "主題",
     randomSubtitle: "每天從候選池抽取一套主題，並套用到所有顯示器。",
     editPool: "編輯候選池",
@@ -82,7 +82,7 @@ export const dict: RawDictionary = {
     filterAll: "全部",
     filterInstalled: "已安裝",
     filterDownload: "待下載",
-    count: "{{ n }} 套主題",
+    count: { one: "{{ n }} 套主題", other: "{{ n }} 套主題" },
     choosingFor: "正在為{{ name }}選擇",
     applied: "已套用",
     selected: "已選取",
@@ -116,7 +116,7 @@ export const dict: RawDictionary = {
     notApplied: "未套用",
     noMonitors: "未找到顯示器",
     noMonitorsDesc: "重新連接顯示器並重新開啟視窗。",
-    monitorCount: "{{ n }} 台顯示器",
+    monitorCount: { one: "{{ n }} 台顯示器", other: "{{ n }} 台顯示器" },
     randomNote:
       "每日隨機模式為所有顯示器共用一套主題；按顯示器設定僅在固定模式下生效。",
     applyAll: "套用到所有顯示器",
@@ -134,7 +134,10 @@ export const dict: RawDictionary = {
     selectAll: "全選",
     clearAll: "取消全選",
     randomEmpty: "候選池為空，引擎將無桌布可抽，請至少保留一套。",
-    randomDirty: "候選池 {{ n }} 套 · 已排除 {{ excluded }} · 未儲存",
+    randomDirty: {
+      one: "候選池 {{ n }} 套 · 已排除 {{ excluded }} · 未儲存",
+      other: "候選池 {{ n }} 套 · 已排除 {{ excluded }} · 未儲存",
+    },
   },
 
   stage: {

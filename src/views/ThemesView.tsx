@@ -5,7 +5,7 @@ import { PageHeader } from "@/layout/PageHeader";
 import { ModeToggle } from "@/layout/ModeToggle";
 import { Button } from "@neut/ui/components/button";
 import { Input } from "@neut/ui/components/input";
-import { t } from "@/i18n";
+import { plural, t } from "@/i18n";
 import { reloadCatalog } from "@/store/bootstrap";
 import { catalogStore } from "@/store/catalog.store";
 import {
@@ -200,7 +200,7 @@ export function ThemesView() {
         </div>
 
         <span class="ml-auto font-mono text-label text-muted-foreground">
-          {t("themes.count", { n: list().length })}
+          {plural("themes.count", list().length, { n: list().length })}
         </span>
       </div>
 

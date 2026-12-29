@@ -5,7 +5,7 @@ import { PageHeader } from "@/layout/PageHeader";
 import { ModeToggle } from "@/layout/ModeToggle";
 import { Button } from "@neut/ui/components/button";
 import { Switch } from "@neut/ui/components/switch";
-import { t } from "@/i18n";
+import { plural, t } from "@/i18n";
 import { reloadCatalog } from "@/store/bootstrap";
 import { catalogStore } from "@/store/catalog.store";
 import { monitorList, themeById } from "@/store/catalog.selectors";
@@ -191,7 +191,9 @@ export function DisplaysView() {
       >
         <h2 class="text-body-sm font-semibold">{t("displays.individual")}</h2>
         <span class="font-mono text-caption text-muted-foreground">
-          {t("displays.monitorCount", { n: monitors().length })}
+          {plural("displays.monitorCount", monitors().length, {
+            n: monitors().length,
+          })}
         </span>
       </div>
 
