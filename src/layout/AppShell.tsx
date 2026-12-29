@@ -34,10 +34,29 @@ export function AppShell() {
   // Fields patch the draft on blur/change. Commit the focused field before a shortcut
   // navigates or closes, so typed text cannot slip past the unsaved-changes guard.
   const commitFocusedField = () => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement) {
+      focused.blur();
+      flush();
+      // The value is committed now; put focus back before a dialog can mount so its
+      // focus trap captures this control and returns focus to it on Keep editing.
+      if (focused.isConnected) focused.focus({ preventScroll: true });
+      return;
     }
     flush();
+  };
+
+  // Focus the theme search once Themes has painted. Retry across a few frames: the
+  // leave dialog's focus-trap cleanup and the Settings unmount can land after the first
+  // frame and move focus back to the old control or the body.
+  const focusThemeSearchNow = (attempts = 8) => {
+    requestAnimationFrame(() => {
+      const search = document.getElementById("theme-search");
+      search?.focus();
+      if (document.activeElement !== search && attempts > 0) {
+        focusThemeSearchNow(attempts - 1);
+      }
+    });
   };
 
   // The shell owns one scroll container, so a surface would otherwise open at the
@@ -70,9 +89,7 @@ export function AppShell() {
         event.preventDefault();
         commitFocusedField();
         if (uiStore.view === "themes") {
-          requestAnimationFrame(() =>
-            document.getElementById("theme-search")?.focus(),
-          );
+          focusThemeSearchNow();
           return;
         }
         focusThemeSearch = true;
@@ -140,9 +157,7 @@ export function AppShell() {
     ({ view, pendingView }) => {
       if (view === "themes" && focusThemeSearch) {
         focusThemeSearch = false;
-        requestAnimationFrame(() =>
-          document.getElementById("theme-search")?.focus(),
-        );
+        focusThemeSearchNow();
       } else if (pendingView !== "themes") {
         focusThemeSearch = false;
       }
