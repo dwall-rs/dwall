@@ -61,7 +61,15 @@ export function ThemesView() {
   const list = createMemo(() => {
     const q = query().trim().toLowerCase();
     return all().filter((theme) => {
-      if (q && !theme.name.toLowerCase().includes(q)) return false;
+      // A shared name is disambiguated on the card by its id, so the search box has
+      // to find the id as well.
+      if (
+        q &&
+        !theme.name.toLowerCase().includes(q) &&
+        !theme.id.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       if (filter() === "installed" && theme.needsDownload) return false;
       if (filter() === "download" && !theme.needsDownload) return false;
       return true;

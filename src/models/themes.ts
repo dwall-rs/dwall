@@ -39,6 +39,32 @@ const toTheme = (theme: CatalogTheme): Theme => {
 export const themeList = (themes: CatalogTheme[]): Theme[] =>
   themes.map(toTheme);
 
+/** Display names that belong to more than one catalog entry. */
+export const duplicateThemeNames = (
+  themes: ReadonlyArray<{ name: string }>,
+): Set<string> => {
+  const counts = new Map<string, number>();
+  for (const theme of themes) {
+    counts.set(theme.name, (counts.get(theme.name) ?? 0) + 1);
+  }
+  return new Set(
+    [...counts].filter(([, count]) => count > 1).map(([name]) => name),
+  );
+};
+
+/**
+ * Whether the entry's display name is shared with another entry. The library then
+ * shows its id, so two different themes with the same name can be told apart.
+ */
+export const themeNameIsShared = (
+  themes: ReadonlyArray<{ id: string; name: string }>,
+  id: string | undefined,
+): boolean => {
+  if (!id) return false;
+  const entry = themes.find((theme) => theme.id === id);
+  return !!entry && duplicateThemeNames(themes).has(entry.name);
+};
+
 /**
  * Look up a theme by id:
  * - present in the catalog → return the catalog entry;
