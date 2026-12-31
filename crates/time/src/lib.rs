@@ -1,5 +1,6 @@
 mod consts;
 mod error;
+mod format;
 mod math;
 mod month;
 mod offset;
@@ -355,21 +356,17 @@ impl UtcDateTime {
         self.inner.as_secs() > start.inner.as_secs() && self.inner.as_secs() < end.inner.as_secs()
     }
 
+    /// Writes the RFC 3339 form (`YYYY-MM-DDTHH:MM:SS.mmmZ`) without allocating.
+    pub fn write_rfc3339<W: fmt::Write + ?Sized>(&self, out: &mut W) -> fmt::Result {
+        format::write_utc(out, self.inner.as_secs(), self.millisecond())
+    }
+
     /// Formats the date and time as an RFC 3339 string (YYYY-MM-DDTHH:MM:SS.mmmZ).
-    #[inline]
     pub fn to_rfc3339(&self) -> String {
-        let (year, month, day) = self.ymd();
-        let (hour, minute, second) = self.hms();
-        format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-            year,
-            month as u8,
-            day,
-            hour,
-            minute,
-            second,
-            self.millisecond()
-        )
+        let mut out = String::with_capacity(format::UTC_RFC3339_LEN);
+        // Writing into a String cannot fail.
+        let _ = self.write_rfc3339(&mut out);
+        out
     }
 
     /// Checks if the year of this date is a leap year.
@@ -390,7 +387,7 @@ impl Default for UtcDateTime {
 
 impl fmt::Display for UtcDateTime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.to_rfc3339())
+        self.write_rfc3339(f)
     }
 }
 
@@ -638,24 +635,29 @@ impl OffsetDateTime {
         })
     }
 
+    /// Writes the RFC 3339 / ISO 8601 form with offset into `out` without allocating.
+    ///
+    /// The shape is `YYYY-MM-DDTHH:MM:SS+HH:MM`, or `...:SS` when the offset itself
+    /// carries seconds (an ISO 8601 extension to RFC 3339).
+    pub fn write_rfc3339<W: fmt::Write + ?Sized>(&self, out: &mut W) -> fmt::Result {
+        format::write_offset_datetime(out, self.inner.timestamp(), self.offset.seconds())
+    }
+
     /// Formats as an RFC 3339 string with offset, e.g., `2025-06-15T14:30:45+08:00`.
+    ///
+    /// An offset carrying seconds is written as the ISO 8601 `+HH:MM:SS` extension
+    /// rather than silently dropping them.
     pub fn to_rfc3339(&self) -> String {
-        let (year, month, day) = self.inner.ymd();
-        let (hour, minute, second) = self.inner.hms();
-        let offset_sign = if self.offset.seconds() >= 0 { '+' } else { '-' };
-        let offset_abs = self.offset.seconds().unsigned_abs();
-        let offset_h = offset_abs / 3600;
-        let offset_m = (offset_abs % 3600) / 60;
-        format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{}{:02}:{:02}",
-            year, month as u8, day, hour, minute, second, offset_sign, offset_h, offset_m
-        )
+        let mut out = String::with_capacity(format::OFFSET_RFC3339_MAX_LEN);
+        // Writing into a String cannot fail.
+        let _ = self.write_rfc3339(&mut out);
+        out
     }
 }
 
 impl fmt::Display for OffsetDateTime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.to_rfc3339())
+        self.write_rfc3339(f)
     }
 }
 
@@ -1221,6 +1223,38 @@ mod tests {
         assert!(middle.is_between_inclusive(&start, &end));
     }
 
+    #[test]
+    fn writers_produce_the_same_text_as_the_string_api() {
+        let utc = UtcDateTime::from_timestamp_millis(1_700_000_123_456);
+        let mut written = String::new();
+        utc.write_rfc3339(&mut written).unwrap();
+        assert_eq!(written, "2023-11-14T22:15:23.456Z");
+        assert_eq!(written, utc.to_rfc3339());
+        assert_eq!(format!("{utc}"), utc.to_rfc3339());
+
+        let local = OffsetDateTime::from_utc(utc, "+05:30".parse().unwrap()).unwrap();
+        let mut written = String::new();
+        local.write_rfc3339(&mut written).unwrap();
+        assert_eq!(written, "2023-11-15T03:45:23+05:30");
+        assert_eq!(written, local.to_rfc3339());
+        assert_eq!(format!("{local}"), local.to_rfc3339());
+    }
+
+    /// An offset that carries seconds used to be printed as if it were a whole
+    /// number of minutes, naming a different instant than the value holds.
+    #[test]
+    fn offset_datetime_keeps_offset_seconds_in_its_text_form() {
+        let offset: Offset = "+05:30:15".parse().unwrap();
+        let local = OffsetDateTime::new(2025, Month::June, 15, 14, 30, 45, offset).unwrap();
+
+        assert_eq!(local.to_rfc3339(), "2025-06-15T14:30:45+05:30:15");
+        assert_eq!(format!("{local}"), local.to_rfc3339());
+        assert_eq!(local.timestamp(), 1_749_978_030);
+    }
+
+    /// The helpers used to compare only whole seconds while `Ord`/`Eq`/`Hash`
+    /// compared the full `Duration`, so two values in the same second could be both
+    /// equal and ordered. They now agree.
     use proptest::prelude::*;
 
     proptest! {

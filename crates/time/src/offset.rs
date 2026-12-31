@@ -90,18 +90,7 @@ impl CachedOffset {
 
 impl fmt::Display for Offset {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let total_sec = self.seconds;
-        let sign = if total_sec < 0 { '-' } else { '+' };
-        let abs_sec = total_sec.unsigned_abs(); // u32
-        let hours = abs_sec / 3600;
-        let minutes = abs_sec % 3600 / 60;
-        let seconds = abs_sec % 60;
-
-        if seconds == 0 {
-            write!(f, "{sign}{hours:02}:{minutes:02}")
-        } else {
-            write!(f, "{sign}{hours:02}:{minutes:02}:{seconds:02}")
-        }
+        crate::format::write_offset(f, self.seconds)
     }
 }
 
