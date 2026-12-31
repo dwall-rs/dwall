@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use std::{env, io::Write, str::FromStr};
+use std::{env, fmt, io::Write, str::FromStr};
 
 // Only the debug formatter asks whether stderr is a terminal.
 #[cfg(debug_assertions)]
@@ -287,9 +287,12 @@ impl Log for Logger {
             return;
         }
 
-        let timestamp = OffsetDateTime::now_local()
-            .map(|dt| dt.to_rfc3339())
-            .unwrap_or_else(|_| UtcDateTime::now().to_rfc3339());
+        // Keep the timestamp as a value and format it straight into the record, so
+        // the common path never builds a temporary String for it.
+        let timestamp = match OffsetDateTime::now_local() {
+            Ok(dt) => LogTimestamp::Local(dt),
+            Err(_) => LogTimestamp::Utc(UtcDateTime::now()),
+        };
 
         #[cfg(debug_assertions)]
         {
@@ -360,12 +363,30 @@ impl Log for Logger {
     }
 }
 
+/// One record's timestamp: local time when the offset is available, UTC otherwise.
+///
+/// Formatting is delegated to the time types' allocation-free `Display`, which lets
+/// the record writers below write the timestamp directly into their output.
+enum LogTimestamp {
+    Local(OffsetDateTime),
+    Utc(UtcDateTime),
+}
+
+impl fmt::Display for LogTimestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Local(dt) => fmt::Display::fmt(dt, f),
+            Self::Utc(dt) => fmt::Display::fmt(dt, f),
+        }
+    }
+}
+
 /// Formats one record in the plain shape shared by pipes, files and release builds.
 ///
 /// Split out of Log::log so a test can capture the format in a buffer instead of
 /// stderr, and so the redirected and release paths cannot drift apart. LogFile
 /// takes the finished line, because it owns the rotation policy the write needs.
-fn format_record(timestamp: &str, record: &log::Record<'_>) -> String {
+fn format_record<T: fmt::Display + ?Sized>(timestamp: &T, record: &log::Record<'_>) -> String {
     let level_str = match record.level() {
         log::Level::Error => "ERROR",
         log::Level::Warn => "WARN",
@@ -388,9 +409,9 @@ fn format_record(timestamp: &str, record: &log::Record<'_>) -> String {
 
 /// Writes one record in the plain shape shared by pipes, files and release builds.
 #[doc(hidden)]
-pub fn write_record(
+pub fn write_record<T: fmt::Display + ?Sized>(
     out: &mut dyn std::io::Write,
-    timestamp: &str,
+    timestamp: &T,
     record: &log::Record<'_>,
 ) -> std::io::Result<()> {
     writeln!(out, "{}", format_record(timestamp, record))
@@ -402,9 +423,9 @@ pub fn write_record(
 /// expansion, independently of where stderr points. The terminal branch styles the
 /// whole line; a file or pipe must get the same text without the escape sequences.
 #[cfg(debug_assertions)]
-fn write_record_without_escapes(
+fn write_record_without_escapes<T: fmt::Display + ?Sized>(
     out: &mut dyn std::io::Write,
-    timestamp: &str,
+    timestamp: &T,
     record: &log::Record<'_>,
 ) -> std::io::Result<()> {
     writeln!(
