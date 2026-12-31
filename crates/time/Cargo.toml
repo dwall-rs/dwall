@@ -18,3 +18,7 @@ libc = "0.2"
 
 [dev-dependencies]
 proptest = "1"
+
+[[bench]]
+name = "hot_path"
+harness = false

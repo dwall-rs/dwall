@@ -1,10 +1,12 @@
 mod consts;
 mod error;
+mod format;
 mod math;
 mod month;
 mod offset;
 
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::ops::{Add, Sub};
 use std::time::{Duration, SystemTime};
 
@@ -30,6 +32,8 @@ pub use self::month::Month;
 /// - Methods `year()`, `month()`, and `day()` involve computation; it is recommended to use `ymd()` or `ymd_hms()` to fetch all values at once.
 /// - Timestamp operations (e.g., `timestamp()`, `add_seconds()`) are O(1).
 /// - `ymd()` and `ymd_hms()` use optimized O(1) algorithms combined with lookup tables.
+/// - `Display` and `write_rfc3339()` are allocation-free; `to_rfc3339()` allocates exactly
+///   one `String`.
 ///
 /// # Leap second note
 /// This implementation does not support leap seconds (second must be < 60). Unix timestamps themselves do not include leap second information.
@@ -109,16 +113,14 @@ impl UtcDateTime {
 
     /// Gets the Unix timestamp (milliseconds), saturating at `u64::MAX`.
     ///
-    /// The millisecond value is a `u128`; the old `as u64` truncation wrapped a raw
-    /// timestamp far beyond year 9999 into an unrelated small value.
+    /// The arithmetic saturates instead of wrapping, so a raw timestamp far beyond
+    /// year 9999 cannot turn into an unrelated small value.
     #[inline]
     pub const fn timestamp_millis(&self) -> u64 {
-        let millis = self.inner.as_millis();
-        if millis > u64::MAX as u128 {
-            u64::MAX
-        } else {
-            millis as u64
-        }
+        self.inner
+            .as_secs()
+            .saturating_mul(1000)
+            .saturating_add(self.inner.subsec_millis() as u64)
     }
 
     /// Returns the year.
@@ -169,7 +171,7 @@ impl UtcDateTime {
     /// Returns the millisecond component (0–999).
     #[inline]
     pub const fn millisecond(&self) -> u16 {
-        (self.inner.as_millis() % 1000) as u16
+        self.inner.subsec_millis() as u16
     }
 
     /// Returns the year, month, and day (recommended for fetching multiple date components efficiently).
@@ -184,7 +186,12 @@ impl UtcDateTime {
     /// Returns the hour, minute, and second.
     #[inline]
     pub const fn hms(&self) -> (u8, u8, u8) {
-        (self.hour(), self.minute(), self.second())
+        let within_day = self.inner.as_secs() % SECONDS_PER_DAY;
+        (
+            (within_day / SECONDS_PER_HOUR) as u8,
+            ((within_day % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE) as u8,
+            (within_day % SECONDS_PER_MINUTE) as u8,
+        )
     }
 
     /// Returns year, month, day, hour, minute, and second (more efficient than calling individual methods).
@@ -334,42 +341,40 @@ impl UtcDateTime {
     /// Checks if this time is before the given time.
     #[inline]
     pub const fn is_before(&self, other: &Self) -> bool {
-        self.inner.as_secs() < other.inner.as_secs()
+        let (a, b) = (self.inner.as_secs(), other.inner.as_secs());
+        a < b || (a == b && self.inner.subsec_nanos() < other.inner.subsec_nanos())
     }
 
     /// Checks if this time is after the given time.
     #[inline]
     pub const fn is_after(&self, other: &Self) -> bool {
-        self.inner.as_secs() > other.inner.as_secs()
+        let (a, b) = (self.inner.as_secs(), other.inner.as_secs());
+        a > b || (a == b && self.inner.subsec_nanos() > other.inner.subsec_nanos())
     }
 
     /// Checks if this time falls within the inclusive range [start, end].
     #[inline]
     pub const fn is_between_inclusive(&self, start: &Self, end: &Self) -> bool {
-        self.inner.as_secs() >= start.inner.as_secs() && self.inner.as_secs() <= end.inner.as_secs()
+        !self.is_before(start) && !self.is_after(end)
     }
 
     /// Checks if this time falls within the exclusive range (start, end).
     #[inline]
     pub const fn is_between_exclusive(&self, start: &Self, end: &Self) -> bool {
-        self.inner.as_secs() > start.inner.as_secs() && self.inner.as_secs() < end.inner.as_secs()
+        self.is_after(start) && self.is_before(end)
+    }
+
+    /// Writes the RFC 3339 form (`YYYY-MM-DDTHH:MM:SS.mmmZ`) without allocating.
+    pub fn write_rfc3339<W: fmt::Write + ?Sized>(&self, out: &mut W) -> fmt::Result {
+        format::write_utc(out, self.inner.as_secs(), self.millisecond())
     }
 
     /// Formats the date and time as an RFC 3339 string (YYYY-MM-DDTHH:MM:SS.mmmZ).
-    #[inline]
     pub fn to_rfc3339(&self) -> String {
-        let (year, month, day) = self.ymd();
-        let (hour, minute, second) = self.hms();
-        format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-            year,
-            month as u8,
-            day,
-            hour,
-            minute,
-            second,
-            self.millisecond()
-        )
+        let mut out = String::with_capacity(format::UTC_RFC3339_LEN);
+        // Writing into a String cannot fail.
+        let _ = self.write_rfc3339(&mut out);
+        out
     }
 
     /// Checks if the year of this date is a leap year.
@@ -390,69 +395,47 @@ impl Default for UtcDateTime {
 
 impl fmt::Display for UtcDateTime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.to_rfc3339())
+        self.write_rfc3339(f)
     }
 }
 
 /// A point in time with a fixed UTC offset.
 ///
-/// Internally stores the "offset-adjusted timestamp" (`utc + offset`) so the
-/// calendar components can be read directly; the offset is kept alongside it. Use
-/// [`utc`](OffsetDateTime::utc) or [`assume_utc`](OffsetDateTime::assume_utc) — the
-/// latter is a true conversion (`inner - offset`), not a relabeling — whenever the
-/// instant itself matters, e.g. for solar calculations.
+/// The instant is stored canonically as the UTC second it names; the offset is
+/// applied only when local wall-clock components are read (`utc + offset`). Two
+/// values that name the same instant therefore compare equal regardless of their
+/// offsets, and `Eq`/`Ord`/`Hash` are total and O(1).
+///
+/// Constructors and arithmetic reject values whose UTC or local second falls outside
+/// `0..=u64::MAX`, so every value names a representable instant.
 #[derive(Debug, Clone, Copy)]
 pub struct OffsetDateTime {
-    inner: UtcDateTime, // offset-adjusted displayed time
+    /// Seconds since the Unix epoch, UTC.
+    utc_secs: u64,
+    /// The offset applied when reading local components.
     offset: Offset,
 }
 
 impl OffsetDateTime {
     /// Constructs a local time from the given UTC time and offset.
     ///
-    /// The internal `inner` is stored as `utc + offset`.
-    /// Returns an error if the result is earlier than the Unix epoch or overflows.
+    /// The local wall-clock time is `utc + offset`. Returns an error if the UTC or
+    /// local time is earlier than the Unix epoch or overflows.
     pub fn from_utc(utc: UtcDateTime, offset: Offset) -> Result<Self> {
-        // `UtcDateTime` can hold any u64 timestamp. The cast used to wrap values above
-        // i64::MAX into negative seconds which a positive offset could bring back to a
-        // non-negative (wrong) instant, bypassing the Overflow check.
-        let utc_secs = i64::try_from(utc.timestamp()).map_err(|_| Error::Overflow)?;
-        let local_secs = utc_secs
-            .checked_add(offset.seconds() as i64)
-            .ok_or(Error::Overflow)?;
-        if local_secs < 0 {
-            return Err(Error::Overflow);
-        }
-        Ok(OffsetDateTime {
-            inner: UtcDateTime::from_timestamp(local_secs as u64),
-            offset,
-        })
+        Self::from_parts(utc.timestamp(), offset)
     }
 
     /// Converts to the corresponding UTC time.
     ///
-    /// That is, `inner - offset`.
-    /// Returns an error if the result is earlier than the Unix epoch.
+    /// The stored instant is already UTC, so this conversion cannot fail; the
+    /// `Result` is kept for compatibility with callers that handle the old failure.
     pub fn utc(&self) -> Result<UtcDateTime> {
-        let local_secs = i64::try_from(self.inner.timestamp()).map_err(|_| Error::Overflow)?;
-        let utc_secs = local_secs
-            .checked_sub(self.offset.seconds() as i64)
-            .ok_or(Error::Overflow)?;
-        if utc_secs < 0 {
-            return Err(Error::Overflow);
-        }
-        Ok(UtcDateTime::from_timestamp(utc_secs as u64))
+        Ok(UtcDateTime::from_timestamp(self.utc_secs))
     }
 
-    /// Interprets the stored local wall-clock time as UTC (`inner - offset`).
-    ///
-    /// This is the inverse of [`from_utc`](Self::from_utc) and does **not** consult
-    /// the system time zone. Local times that fall before the Unix epoch cannot be
-    /// represented and saturate to the epoch instead of wrapping around to a
-    /// nonsense timestamp; values above the `u64` second range saturate at its top.
-    /// Use [`utc`](Self::utc) when the failure has to be observable.
+    /// Returns the corresponding UTC time without the fallible wrapper.
     pub const fn assume_utc(&self) -> UtcDateTime {
-        UtcDateTime::from_timestamp(self.utc_seconds_saturating())
+        UtcDateTime::from_timestamp(self.utc_secs)
     }
 
     /// Constructs a local time from local time components and a time zone offset.
@@ -468,12 +451,15 @@ impl OffsetDateTime {
         second: u8,
         offset: Offset,
     ) -> Result<Self> {
-        let dt = UtcDateTime::new(year, month, day, hour, minute, second)?;
-        let utc_secs = dt.timestamp() as i64 - offset.seconds() as i64;
-        if utc_secs < 0 {
+        let local = UtcDateTime::new(year, month, day, hour, minute, second)?;
+        let utc = i128::from(local.timestamp()) - i128::from(offset.seconds());
+        if utc < 0 || utc > i128::from(u64::MAX) {
             return Err(Error::Overflow);
         }
-        Ok(OffsetDateTime { inner: dt, offset })
+        Ok(Self {
+            utc_secs: utc as u64,
+            offset,
+        })
     }
 
     /// Automatically reads the system time zone and converts to local time.
@@ -484,26 +470,8 @@ impl OffsetDateTime {
     }
 
     /// Returns the UTC timestamp (seconds).
-    ///
-    /// Saturates to 0 for local times before the Unix epoch and to `u64::MAX` for an
-    /// inner timestamp above its range (see [`assume_utc`](Self::assume_utc)).
     pub const fn timestamp(&self) -> u64 {
-        self.utc_seconds_saturating()
-    }
-
-    /// `inner - offset` in whole seconds, saturating at both ends.
-    ///
-    /// The old signed arithmetic cast `inner.timestamp()` with `as i64`; an inner value
-    /// above `i64::MAX` wrapped negative, so subtracting a negative offset returned a
-    /// small, wrong early instant. Saturating in `u64` has no wrap to avoid.
-    const fn utc_seconds_saturating(&self) -> u64 {
-        let local_secs = self.inner.timestamp();
-        let offset = self.offset.seconds();
-        if offset >= 0 {
-            local_secs.saturating_sub(offset as u64)
-        } else {
-            local_secs.saturating_add(offset.unsigned_abs() as u64)
-        }
+        self.utc_secs
     }
 
     /// Returns the time zone offset.
@@ -512,52 +480,82 @@ impl OffsetDateTime {
         self.offset
     }
 
+    /// Builds a value from a canonical UTC second and an offset, rejecting any
+    /// combination whose UTC or local time is outside `0..=u64::MAX`.
+    fn from_parts(utc_secs: u64, offset: Offset) -> Result<Self> {
+        let local = i128::from(utc_secs) + i128::from(offset.seconds());
+        if local < 0 || local > i128::from(u64::MAX) {
+            return Err(Error::Overflow);
+        }
+        Ok(Self { utc_secs, offset })
+    }
+
+    /// The UTC second with `self.offset` applied: the local wall-clock second.
+    ///
+    /// Constructors and arithmetic keep this inside `0..=u64::MAX`, so the
+    /// saturating arithmetic only guards against a future invariant slip.
+    #[inline]
+    const fn local_seconds(&self) -> u64 {
+        let offset = self.offset.seconds();
+        if offset >= 0 {
+            self.utc_secs.saturating_add(offset as u64)
+        } else {
+            self.utc_secs.saturating_sub(offset.unsigned_abs() as u64)
+        }
+    }
+
+    /// The local wall-clock time as a UTC-shaped value, for component reads.
+    #[inline]
+    fn local(&self) -> UtcDateTime {
+        UtcDateTime::from_timestamp(self.local_seconds())
+    }
+
     /// Returns the year.
     #[inline]
     pub fn year(&self) -> u16 {
-        self.inner.year()
+        self.local().year()
     }
 
     /// Returns the month.
     #[inline]
     pub fn month(&self) -> Month {
-        self.inner.month()
+        self.local().month()
     }
 
     /// Returns the day.
     #[inline]
     pub fn day(&self) -> u8 {
-        self.inner.day()
+        self.local().day()
     }
 
     /// Returns the hour.
     #[inline]
     pub fn hour(&self) -> u8 {
-        self.inner.hour()
+        self.local().hour()
     }
 
     /// Returns the minute.
     #[inline]
     pub fn minute(&self) -> u8 {
-        self.inner.minute()
+        self.local().minute()
     }
 
     /// Returns the second.
     #[inline]
     pub fn second(&self) -> u8 {
-        self.inner.second()
+        self.local().second()
     }
 
     /// Returns the year, month, day, hour, minute, and second.
     #[inline]
     pub fn ymd_hms(&self) -> (u16, Month, u8, u8, u8, u8) {
-        self.inner.ymd_hms()
+        self.local().ymd_hms()
     }
 
     /// Returns the year, month, day.
     #[inline]
     pub fn ymd(&self) -> (u16, Month, u8) {
-        self.inner.ymd()
+        self.local().ymd()
     }
 
     pub fn date(&self) -> Date {
@@ -568,108 +566,82 @@ impl OffsetDateTime {
 
     /// Adds the specified number of seconds, keeping the offset unchanged.
     pub fn add_seconds(&self, secs: u64) -> Result<Self> {
-        let new_inner = self.inner.add_seconds(secs)?;
-        Ok(OffsetDateTime {
-            inner: new_inner,
-            offset: self.offset,
-        })
+        let utc_secs = self.utc_secs.checked_add(secs).ok_or(Error::Overflow)?;
+        Self::from_parts(utc_secs, self.offset)
     }
 
     /// Adds the specified number of minutes, keeping the offset unchanged.
     pub fn add_minutes(&self, mins: u64) -> Result<Self> {
-        let new_inner = self.inner.add_minutes(mins)?;
-        Ok(OffsetDateTime {
-            inner: new_inner,
-            offset: self.offset,
-        })
+        self.add_seconds(
+            mins.checked_mul(SECONDS_PER_MINUTE)
+                .ok_or(Error::Overflow)?,
+        )
     }
 
     /// Adds the specified number of hours, keeping the offset unchanged.
     pub fn add_hours(&self, hours: u64) -> Result<Self> {
-        let new_inner = self.inner.add_hours(hours)?;
-        Ok(OffsetDateTime {
-            inner: new_inner,
-            offset: self.offset,
-        })
+        self.add_seconds(hours.checked_mul(SECONDS_PER_HOUR).ok_or(Error::Overflow)?)
     }
 
     /// Adds the specified number of days, keeping the offset unchanged.
     pub fn add_days(&self, days: u64) -> Result<Self> {
-        let new_inner = self.inner.add_days(days)?;
-        Ok(OffsetDateTime {
-            inner: new_inner,
-            offset: self.offset,
-        })
+        self.add_seconds(days.checked_mul(SECONDS_PER_DAY).ok_or(Error::Overflow)?)
     }
 
     /// Subtracts the specified number of seconds, keeping the offset unchanged.
     pub fn sub_seconds(&self, secs: u64) -> Result<Self> {
-        let new_inner = self.inner.sub_seconds(secs)?;
-        Ok(OffsetDateTime {
-            inner: new_inner,
-            offset: self.offset,
-        })
+        let utc_secs = self.utc_secs.checked_sub(secs).ok_or(Error::Overflow)?;
+        Self::from_parts(utc_secs, self.offset)
     }
 
     /// Subtracts the specified number of minutes, keeping the offset unchanged.
     pub fn sub_minutes(&self, mins: u64) -> Result<Self> {
-        let new_inner = self.inner.sub_minutes(mins)?;
-        Ok(OffsetDateTime {
-            inner: new_inner,
-            offset: self.offset,
-        })
+        self.sub_seconds(
+            mins.checked_mul(SECONDS_PER_MINUTE)
+                .ok_or(Error::Overflow)?,
+        )
     }
 
     /// Subtracts the specified number of hours, keeping the offset unchanged.
     pub fn sub_hours(&self, hours: u64) -> Result<Self> {
-        let new_inner = self.inner.sub_hours(hours)?;
-        Ok(OffsetDateTime {
-            inner: new_inner,
-            offset: self.offset,
-        })
+        self.sub_seconds(hours.checked_mul(SECONDS_PER_HOUR).ok_or(Error::Overflow)?)
     }
 
     /// Subtracts the specified number of days, keeping the offset unchanged.
     pub fn sub_days(&self, days: u64) -> Result<Self> {
-        let new_inner = self.inner.sub_days(days)?;
-        Ok(OffsetDateTime {
-            inner: new_inner,
-            offset: self.offset,
-        })
+        self.sub_seconds(days.checked_mul(SECONDS_PER_DAY).ok_or(Error::Overflow)?)
+    }
+
+    /// Writes the RFC 3339 / ISO 8601 form with offset into `out` without allocating.
+    ///
+    /// The shape is `YYYY-MM-DDTHH:MM:SS+HH:MM`, or `...:SS` when the offset itself
+    /// carries seconds (an ISO 8601 extension to RFC 3339).
+    pub fn write_rfc3339<W: fmt::Write + ?Sized>(&self, out: &mut W) -> fmt::Result {
+        format::write_offset_datetime(out, self.local_seconds(), self.offset.seconds())
     }
 
     /// Formats as an RFC 3339 string with offset, e.g., `2025-06-15T14:30:45+08:00`.
+    ///
+    /// An offset carrying seconds is written as the ISO 8601 `+HH:MM:SS` extension
+    /// rather than silently dropping them.
     pub fn to_rfc3339(&self) -> String {
-        let (year, month, day) = self.inner.ymd();
-        let (hour, minute, second) = self.inner.hms();
-        let offset_sign = if self.offset.seconds() >= 0 { '+' } else { '-' };
-        let offset_abs = self.offset.seconds().unsigned_abs();
-        let offset_h = offset_abs / 3600;
-        let offset_m = (offset_abs % 3600) / 60;
-        format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{}{:02}:{:02}",
-            year, month as u8, day, hour, minute, second, offset_sign, offset_h, offset_m
-        )
+        let mut out = String::with_capacity(format::OFFSET_RFC3339_MAX_LEN);
+        // Writing into a String cannot fail.
+        let _ = self.write_rfc3339(&mut out);
+        out
     }
 }
 
 impl fmt::Display for OffsetDateTime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.to_rfc3339())
+        self.write_rfc3339(f)
     }
 }
 
 impl PartialEq for OffsetDateTime {
-    /// Compares the represented instants.
-    ///
-    /// Values whose UTC form cannot be represented (before the Unix epoch) are
-    /// never equal to anything — including each other — so this stays consistent
-    /// with [`PartialOrd`], which returns `None` for the same inputs.
+    /// Compares the instants the values name, independent of their offsets.
     fn eq(&self, other: &Self) -> bool {
-        match (self.utc(), other.utc()) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        }
+        self.utc_secs == other.utc_secs
     }
 }
 
@@ -677,9 +649,19 @@ impl Eq for OffsetDateTime {}
 
 impl PartialOrd for OffsetDateTime {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        let a = self.utc().ok()?;
-        let b = other.utc().ok()?;
-        Some(a.cmp(&b))
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for OffsetDateTime {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.utc_secs.cmp(&other.utc_secs)
+    }
+}
+
+impl Hash for OffsetDateTime {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.utc_secs.hash(state);
     }
 }
 
@@ -745,6 +727,14 @@ impl PartialEq for Date {
 }
 
 impl Eq for Date {}
+
+impl Hash for Date {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.year.hash(state);
+        self.month.hash(state);
+        self.day.hash(state);
+    }
+}
 
 impl PartialOrd for Date {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
@@ -1028,30 +1018,51 @@ mod tests {
     }
 
     #[test]
-    fn test_assume_utc_saturates_before_epoch() {
-        // Moving back an hour from UTC+8 midnight puts the UTC instant before the
-        // epoch, so the conversion must saturate instead of wrapping to a huge
-        // timestamp.
+    fn subtraction_that_would_leave_the_representable_range_is_rejected() {
+        // UTC 00:00 at UTC+8 has local time 08:00; one hour earlier the UTC instant
+        // is before the epoch, which this crate cannot represent.
         let base =
             OffsetDateTime::from_utc(UtcDateTime::from_timestamp(0), offset_plus_8()).unwrap();
-        let local = base.sub_seconds(3600).unwrap();
+        assert!(matches!(base.sub_seconds(3600), Err(Error::Overflow)));
+        assert!(matches!(base.sub_seconds(1), Err(Error::Overflow)));
 
-        assert!(local.utc().is_err());
-        assert_eq!(local.assume_utc().timestamp(), 0);
-        assert_eq!(local.timestamp(), 0);
+        // The local time must stay representable too: UTC 01:00 at UTC-1 is local
+        // midnight, so one second earlier would put the local clock before the epoch.
+        let at_local_midnight =
+            OffsetDateTime::from_utc(UtcDateTime::from_timestamp(3600), "-01:00".parse().unwrap())
+                .unwrap();
+        assert!(matches!(
+            at_local_midnight.sub_seconds(1),
+            Err(Error::Overflow)
+        ));
+        assert!(at_local_midnight.sub_seconds(0).is_ok());
     }
 
     #[test]
-    fn test_unrepresentable_times_are_not_equal() {
-        // Both values are unrepresentable; they must not compare equal, otherwise
-        // `eq` and `partial_cmp` would contradict each other.
-        let base =
-            OffsetDateTime::from_utc(UtcDateTime::from_timestamp(0), offset_plus_8()).unwrap();
-        let a = base.sub_seconds(3600).unwrap();
-        let b = base.sub_seconds(7200).unwrap();
+    fn equal_instants_compare_equal_and_hash_alike() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
 
-        assert_ne!(a, b);
-        assert_eq!(a.partial_cmp(&b), None);
+        let utc = UtcDateTime::new(2025, Month::June, 15, 12, 0, 0).unwrap();
+        let plus8 = OffsetDateTime::from_utc(utc, offset_plus_8()).unwrap();
+        let minus5 = OffsetDateTime::from_utc(utc, offset_minus_5()).unwrap();
+
+        // `Eq` is reflexive even after arithmetic, and values naming the same instant
+        // agree on equality, ordering, and hashing regardless of their offsets.
+        assert_eq!(plus8, plus8);
+        assert_eq!(plus8, minus5);
+        assert_eq!(plus8.cmp(&minus5), std::cmp::Ordering::Equal);
+        let mut a = DefaultHasher::new();
+        let mut b = DefaultHasher::new();
+        plus8.hash(&mut a);
+        minus5.hash(&mut b);
+        assert_eq!(a.finish(), b.finish());
+
+        // Ordering follows the instant, not the local wall time.
+        let later_utc = UtcDateTime::new(2025, Month::June, 15, 13, 0, 0).unwrap();
+        let later = OffsetDateTime::from_utc(later_utc, offset_minus_5()).unwrap();
+        assert!(plus8 < later);
+        assert_eq!(plus8.partial_cmp(&later), Some(std::cmp::Ordering::Less));
     }
 
     #[test]
@@ -1113,51 +1124,69 @@ mod tests {
         assert_eq!(leap_day.ymd(), (2024, Month::February, 29));
     }
 
-    /// `from_utc` cast the u64 timestamp to i64: a value above i64::MAX wrapped to a
-    /// small negative number, and a positive offset then brought it back to a
-    /// non-negative but wrong instant, bypassing Error::Overflow.
+    /// Raw u64 seconds are stored as UTC, so the old i64 cast wrap must not reappear.
+    /// `from_utc` only rejects values whose local time cannot be represented.
     #[test]
-    fn from_utc_rejects_timestamps_that_do_not_fit_i64() {
-        // 2^64 - 3600 casts to -3600; with +01:00 the old code produced 1970-01-01 01:00.
+    fn from_utc_uses_the_full_u64_range_when_local_time_fits() {
+        // 2^64 - 3600 + 1 seconds plus a +01:00 offset overflows the local u64 second.
         let wrapped = UtcDateTime::from_timestamp(u64::MAX - 3600 + 1);
         let plus_one: Offset = "+01:00".parse().unwrap();
         assert!(matches!(
             OffsetDateTime::from_utc(wrapped, plus_one),
             Err(Error::Overflow)
         ));
-        assert!(matches!(
-            OffsetDateTime::from_utc(UtcDateTime::from_timestamp(i64::MAX as u64 + 1), plus_one),
-            Err(Error::Overflow)
-        ));
+
+        // A value above i64::MAX is representable when the local time also fits; the
+        // i64 cast used to turn it into a small negative number, and now no cast is
+        // involved at all.
+        let beyond_i64 = UtcDateTime::from_timestamp(i64::MAX as u64 + 1);
+        let value = OffsetDateTime::from_utc(beyond_i64, plus_one).unwrap();
+        assert_eq!(value.timestamp(), i64::MAX as u64 + 1);
+        assert_eq!(value.utc().unwrap().timestamp(), i64::MAX as u64 + 1);
+        assert_eq!(value.assume_utc().timestamp(), i64::MAX as u64 + 1);
+        assert_eq!(value.sub_seconds(1).unwrap().timestamp(), i64::MAX as u64);
     }
 
-    /// The same cast in `utc()`: a local timestamp above i64::MAX wrapped to a small
-    /// negative number and subtracting a negative offset produced a wrong early instant.
+    /// Arithmetic is checked against the canonical UTC second and the local second
+    /// it implies, so neither can wrap or leave the representable range.
     #[test]
-    fn utc_rejects_a_local_timestamp_that_does_not_fit_i64() {
-        let at_epoch_minus_one =
+    fn offset_arithmetic_rejects_values_that_leave_the_range() {
+        // UTC 01:00 at UTC-1 is local midnight.
+        let at_local_midnight =
             OffsetDateTime::from_utc(UtcDateTime::from_timestamp(3600), "-01:00".parse().unwrap())
                 .unwrap();
-        let huge = at_epoch_minus_one
-            .add_seconds(u64::MAX - 3600 + 1)
-            .expect("the timestamp still fits the u64 range");
 
-        assert!(matches!(huge.utc(), Err(Error::Overflow)));
-        // The non-observable conversions must saturate, not wrap to a small instant.
-        assert_eq!(huge.timestamp(), u64::MAX);
-        assert_eq!(huge.assume_utc().timestamp(), u64::MAX);
-        assert_eq!(huge.inner.timestamp_millis(), u64::MAX);
+        // Local midnight minus one second is before the epoch locally.
+        assert!(matches!(
+            at_local_midnight.sub_seconds(1),
+            Err(Error::Overflow)
+        ));
 
-        // The widest negative offset used to turn the wrap into 46800 seconds.
-        let wide = OffsetDateTime::from_utc(
-            UtcDateTime::from_timestamp(50400),
-            "-14:00".parse().unwrap(),
+        // Adding u64::MAX seconds would overflow UTC.
+        assert!(matches!(
+            at_local_midnight.add_seconds(u64::MAX),
+            Err(Error::Overflow)
+        ));
+
+        // The largest UTC second is representable when the local second also fits.
+        let largest = OffsetDateTime::from_utc(
+            UtcDateTime::from_timestamp(u64::MAX),
+            "-01:00".parse().unwrap(),
         )
-        .unwrap()
-        .add_seconds(u64::MAX - 3600 + 1)
         .unwrap();
-        assert_eq!(wide.timestamp(), u64::MAX);
-        assert_eq!(wide.assume_utc().timestamp(), u64::MAX);
+        assert_eq!(largest.timestamp(), u64::MAX);
+        assert_eq!(largest.assume_utc().timestamp(), u64::MAX);
+        assert_eq!(largest.utc().unwrap().timestamp(), u64::MAX);
+        assert_eq!(largest.sub_seconds(1).unwrap().timestamp(), u64::MAX - 1);
+        assert_eq!(largest.ymd(), (9999, Month::December, 31));
+        assert!(matches!(largest.add_seconds(1), Err(Error::Overflow)));
+
+        // At +14:00, u64::MAX UTC would overflow the local second by 14 hours.
+        let positive = "+14:00".parse().unwrap();
+        assert!(matches!(
+            OffsetDateTime::from_utc(UtcDateTime::from_timestamp(u64::MAX), positive),
+            Err(Error::Overflow)
+        ));
     }
 
     /// A raw timestamp's millisecond value is a u128; converting it with `as u64`
@@ -1219,6 +1248,66 @@ mod tests {
         let middle = UtcDateTime::from_timestamp(1_000 + SECONDS_PER_DAY);
         assert!(middle.is_between_exclusive(&start, &end));
         assert!(middle.is_between_inclusive(&start, &end));
+    }
+
+    #[test]
+    fn writers_produce_the_same_text_as_the_string_api() {
+        let utc = UtcDateTime::from_timestamp_millis(1_700_000_123_456);
+        let mut written = String::new();
+        utc.write_rfc3339(&mut written).unwrap();
+        assert_eq!(written, "2023-11-14T22:15:23.456Z");
+        assert_eq!(written, utc.to_rfc3339());
+        assert_eq!(format!("{utc}"), utc.to_rfc3339());
+
+        let local = OffsetDateTime::from_utc(utc, "+05:30".parse().unwrap()).unwrap();
+        let mut written = String::new();
+        local.write_rfc3339(&mut written).unwrap();
+        assert_eq!(written, "2023-11-15T03:45:23+05:30");
+        assert_eq!(written, local.to_rfc3339());
+        assert_eq!(format!("{local}"), local.to_rfc3339());
+    }
+
+    /// An offset that carries seconds used to be printed as if it were a whole
+    /// number of minutes, naming a different instant than the value holds.
+    #[test]
+    fn offset_datetime_keeps_offset_seconds_in_its_text_form() {
+        let offset: Offset = "+05:30:15".parse().unwrap();
+        let local = OffsetDateTime::new(2025, Month::June, 15, 14, 30, 45, offset).unwrap();
+
+        assert_eq!(local.to_rfc3339(), "2025-06-15T14:30:45+05:30:15");
+        assert_eq!(format!("{local}"), local.to_rfc3339());
+        assert_eq!(local.timestamp(), 1_749_978_030);
+    }
+
+    /// The helpers used to compare only whole seconds while `Ord`/`Eq`/`Hash`
+    /// compared the full `Duration`, so two values in the same second could be both
+    /// equal and ordered. They now agree.
+    #[test]
+    fn subsecond_comparisons_agree_with_the_derived_order() {
+        let start = UtcDateTime::from_timestamp_millis(1_000);
+        let middle = UtcDateTime::from_timestamp_millis(1_200);
+        let later = UtcDateTime::from_timestamp_millis(1_500);
+
+        assert!(start < middle);
+        assert!(middle < later);
+        assert!(start.is_before(&middle));
+        assert!(middle.is_before(&later));
+        assert!(later.is_after(&middle));
+        assert!(middle.is_between_exclusive(&start, &later));
+        assert!(start.is_between_inclusive(&start, &middle));
+        assert!(!middle.is_before(&middle));
+        assert!(!middle.is_after(&middle));
+    }
+
+    #[test]
+    fn offset_datetime_is_compact() {
+        // Canonical UTC second + offset; the previous local-storage layout was
+        // 24 bytes because it kept a whole UtcDateTime alongside the offset.
+        assert!(
+            std::mem::size_of::<OffsetDateTime>() <= 16,
+            "OffsetDateTime grew back to {} bytes",
+            std::mem::size_of::<OffsetDateTime>()
+        );
     }
 
     use proptest::prelude::*;

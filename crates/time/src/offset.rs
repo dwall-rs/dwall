@@ -5,8 +5,9 @@ mod unix;
 mod windows;
 
 use std::fmt;
-use std::sync::{OnceLock, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 pub use self::error::ParseOffsetError;
 #[cfg(unix)]
@@ -14,28 +15,42 @@ pub use self::unix::system_utc_offset_secs;
 #[cfg(windows)]
 pub use self::windows::system_utc_offset_secs;
 
-/// How long a read offset stays usable before the system is asked again.
+/// How long a read offset stays usable before the system is asked again, in milliseconds.
 ///
 /// The query is a syscall (`GetTimeZoneInformation` on Windows, `localtime_r` on
 /// Unix) and the logger asks for the local time on every record — several times per
 /// update cycle at `debug` level. A daylight-saving transition or a time-zone change
 /// is picked up within this window, which is far shorter than the daemon's own
 /// update interval.
-const OFFSET_CACHE_TTL: Duration = Duration::from_secs(60);
+const OFFSET_CACHE_TTL_MS: u64 = 60_000;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Offset {
     /// UTC offset, in seconds. Range [-50400, 50400]
     pub(super) seconds: i32,
 }
 
 impl Offset {
+    /// Creates an offset from a number of seconds east of UTC.
+    ///
+    /// Returns `None` outside the supported range of -14:00 to +14:00.
+    #[inline]
+    pub const fn from_seconds(seconds: i32) -> Option<Self> {
+        if seconds >= -50_400 && seconds <= 50_400 {
+            Some(Self { seconds })
+        } else {
+            None
+        }
+    }
+
     /// The system's current UTC offset, or `None` when it cannot be read.
     ///
     /// This used to answer UTC+0 on a failed time-zone query, which looked like a
     /// valid answer and silently moved every local-clock decision an hour or more.
     pub fn local_offset() -> Option<Self> {
-        cached_system_utc_offset_secs().map(|seconds| Self { seconds })
+        // Validate at the boundary even though both platform queries clamp: the
+        // formatter and the offset range rely on every `Offset` being in -14:00..=+14:00.
+        cached_system_utc_offset_secs().and_then(Self::from_seconds)
     }
 
     pub const fn seconds(&self) -> i32 {
@@ -43,65 +58,100 @@ impl Offset {
     }
 }
 
-/// The system offset, re-read at most once per [`OFFSET_CACHE_TTL`].
+/// The system offset, re-read at most once per [`OFFSET_CACHE_TTL_MS`].
 ///
+/// The hit path is two atomic loads plus the elapsed-time read; the mutex is
+/// only taken when the value is missing or stale, so concurrent callers never queue
+/// behind one another for a cached answer.
 /// A failed read is not cached: the next call asks the system again instead of
 /// remembering a failure for a minute.
 fn cached_system_utc_offset_secs() -> Option<i32> {
-    static CACHE: OnceLock<RwLock<CachedOffset>> = OnceLock::new();
+    static CACHE: OnceLock<CachedOffset> = OnceLock::new();
 
-    let cache = CACHE.get_or_init(|| RwLock::new(CachedOffset::default()));
-
-    if let Ok(mut cache) = cache.write() {
-        return cache.get(system_utc_offset_secs);
-    }
-
-    // A poisoned lock is not worth failing a log record over: fall back to the raw
-    // query, which is what this cache exists to avoid, not to replace.
-    system_utc_offset_secs()
+    CACHE
+        .get_or_init(|| CachedOffset::new(Instant::now()))
+        .get(system_utc_offset_secs)
 }
 
 /// A value that is re-read only when it has gone stale.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct CachedOffset {
-    value: Option<(i32, Instant)>,
+    /// The monotonic instant the millisecond counters below are measured from.
+    epoch: Instant,
+    /// The last successfully read offset, in seconds east of UTC.
+    seconds: AtomicI32,
+    /// When [`seconds`] was read, in milliseconds since [`epoch`]; `u64::MAX` means never.
+    read_at_ms: AtomicU64,
+    /// Serialises refreshes only; a cache hit never takes it.
+    refresh: Mutex<()>,
 }
 
 impl CachedOffset {
+    fn new(epoch: Instant) -> Self {
+        Self {
+            epoch,
+            seconds: AtomicI32::new(0),
+            read_at_ms: AtomicU64::new(u64::MAX),
+            refresh: Mutex::new(()),
+        }
+    }
+
     /// Returns the cached value, asking `read` for a new one once it expires.
-    fn get(&mut self, read: impl FnOnce() -> Option<i32>) -> Option<i32> {
-        self.get_at(Instant::now(), read)
+    fn get(&self, read: impl FnOnce() -> Option<i32>) -> Option<i32> {
+        self.get_at(self.elapsed_ms(), read)
     }
 
     /// [`get`](Self::get) with the clock supplied, so the expiry is testable.
-    fn get_at(&mut self, now: Instant, read: impl FnOnce() -> Option<i32>) -> Option<i32> {
-        if let Some((seconds, read_at)) = self.value
-            && now.duration_since(read_at) < OFFSET_CACHE_TTL
-        {
+    fn get_at(&self, now_ms: u64, read: impl FnOnce() -> Option<i32>) -> Option<i32> {
+        if let Some(seconds) = self.cached(now_ms) {
+            return Some(seconds);
+        }
+
+        // Only the expiry path takes the mutex. Whoever gets it first reads the
+        // system; the others re-check and use the value that one stored. A poisoned
+        // mutex must not fail a timestamp: the atomics are still coherent, and the
+        // guard only orders refreshes.
+        let _refresh = self
+            .refresh
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(seconds) = self.cached(now_ms) {
             return Some(seconds);
         }
 
         let seconds = read()?;
-        self.value = Some((seconds, now));
+        self.seconds.store(seconds, Ordering::Relaxed);
+        // Publish the value before the timestamp that makes it visible to readers.
+        self.read_at_ms.store(now_ms, Ordering::Release);
 
         Some(seconds)
+    }
+
+    /// The cached value if it is still inside the TTL.
+    fn cached(&self, now_ms: u64) -> Option<i32> {
+        let read_at = self.read_at_ms.load(Ordering::Acquire);
+        if read_at == u64::MAX {
+            return None;
+        }
+        // A caller can sample its clock before the thread that refreshed the cache
+        // stores its timestamp. That negative age is a fresh entry, not an expired
+        // one; wrapping it would make the entry look ~584 million years old and
+        // trigger a second refresh that moves the timestamp backwards.
+        if now_ms.saturating_sub(read_at) >= OFFSET_CACHE_TTL_MS {
+            return None;
+        }
+
+        Some(self.seconds.load(Ordering::Relaxed))
+    }
+
+    fn elapsed_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64
     }
 }
 
 impl fmt::Display for Offset {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let total_sec = self.seconds;
-        let sign = if total_sec < 0 { '-' } else { '+' };
-        let abs_sec = total_sec.unsigned_abs(); // u32
-        let hours = abs_sec / 3600;
-        let minutes = abs_sec % 3600 / 60;
-        let seconds = abs_sec % 60;
-
-        if seconds == 0 {
-            write!(f, "{sign}{hours:02}:{minutes:02}")
-        } else {
-            write!(f, "{sign}{hours:02}:{minutes:02}:{seconds:02}")
-        }
+        crate::format::write_offset(f, self.seconds)
     }
 }
 
@@ -110,32 +160,30 @@ impl std::str::FromStr for Offset {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let b = s.as_bytes();
+        let invalid = || ParseOffsetError::InvalidFormat(s.to_string());
 
-        // At least 3 bytes required: sign + two-digit hour, e.g., "+00"
-        if b.len() < 3 {
-            return Err(ParseOffsetError::InvalidFormat(s.to_string()));
+        // Only "+HH:MM" and "+HH:MM:SS" are accepted. Checking the shape before
+        // touching the digits also keeps every index below in bounds.
+        if b.len() != 6 && b.len() != 9 {
+            return Err(invalid());
         }
 
         let sign: i32 = match b[0] {
             b'+' => 1,
             b'-' => -1,
-            _ => return Err(ParseOffsetError::InvalidFormat(s.to_string())),
+            _ => return Err(invalid()),
         };
 
         // Parse two-digit hour
-        let h1 = digit(b[1]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-        let h2 = digit(b[2]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-        let hours = (h1 * 10 + h2) as u32;
+        let hours = two_digits(b[1], b[2]).ok_or_else(invalid)?;
 
         // Must be followed by ':'
-        if b.get(3) != Some(&b':') || b.len() < 6 {
-            return Err(ParseOffsetError::InvalidFormat(s.to_string()));
+        if b[3] != b':' {
+            return Err(invalid());
         }
 
         // Parse two-digit minute
-        let m1 = digit(b[4]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-        let m2 = digit(b[5]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-        let minutes = (m1 * 10 + m2) as u32;
+        let minutes = two_digits(b[4], b[5]).ok_or_else(invalid)?;
         if minutes > 59 {
             return Err(ParseOffsetError::InvalidMinute(minutes));
         }
@@ -145,18 +193,13 @@ impl std::str::FromStr for Offset {
         // Optional seconds part
         if b.len() == 9 {
             if b[6] != b':' {
-                return Err(ParseOffsetError::InvalidFormat(s.to_string()));
+                return Err(invalid());
             }
-            let s1 = digit(b[7]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-            let s2 = digit(b[8]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-            let seconds = (s1 * 10 + s2) as u32;
+            let seconds = two_digits(b[7], b[8]).ok_or_else(invalid)?;
             if seconds > 59 {
                 return Err(ParseOffsetError::InvalidSecond(seconds));
             }
             total_secs += seconds;
-        } else if b.len() != 6 {
-            // Length is neither 6 (HH:MM) nor 9 (HH:MM:SS)
-            return Err(ParseOffsetError::InvalidFormat(s.to_string()));
         }
 
         let final_seconds = sign * total_secs as i32;
@@ -168,6 +211,11 @@ impl std::str::FromStr for Offset {
             seconds: final_seconds,
         })
     }
+}
+
+/// Parses two ASCII digits into a value in 0..=99.
+fn two_digits(high: u8, low: u8) -> Option<u32> {
+    Some(u32::from(digit(high)?) * 10 + u32::from(digit(low)?))
 }
 
 /// Convert a byte to a digit 0..=9
@@ -183,8 +231,8 @@ fn digit(b: u8) -> Option<u8> {
 mod tests {
     use super::Offset;
     use super::ParseOffsetError;
-    use super::{CachedOffset, OFFSET_CACHE_TTL};
-    use std::time::{Duration, Instant};
+    use super::{CachedOffset, OFFSET_CACHE_TTL_MS};
+    use std::time::Instant;
 
     // =========================================================
     // 1. Roundtrip consistency from_seconds / seconds
@@ -194,6 +242,18 @@ mod tests {
     fn test_roundtrip_zero() {
         let o = Offset { seconds: 0 };
         assert_eq!(o.seconds(), 0);
+    }
+
+    #[test]
+    fn from_seconds_accepts_only_the_representable_range() {
+        for seconds in [-50_400, -18_000, 0, 19_800, 50_400] {
+            assert_eq!(
+                Offset::from_seconds(seconds).map(|offset| offset.seconds()),
+                Some(seconds)
+            );
+        }
+        assert_eq!(Offset::from_seconds(-50_401), None);
+        assert_eq!(Offset::from_seconds(50_401), None);
     }
 
     #[test]
@@ -614,9 +674,9 @@ mod tests {
     fn the_offset_is_read_once_within_the_ttl() {
         use std::cell::Cell;
 
-        let mut cache = CachedOffset::default();
+        let cache = CachedOffset::new(Instant::now());
         let reads = Cell::new(0);
-        let start = Instant::now();
+        let start = 1_000;
 
         let read = || {
             reads.set(reads.get() + 1);
@@ -624,10 +684,7 @@ mod tests {
         };
 
         assert_eq!(cache.get_at(start, read), Some(3600));
-        assert_eq!(
-            cache.get_at(start + Duration::from_secs(1), read),
-            Some(3600)
-        );
+        assert_eq!(cache.get_at(start + 1_000, read), Some(3600));
         assert_eq!(
             reads.get(),
             1,
@@ -639,9 +696,9 @@ mod tests {
     fn the_offset_is_reread_once_the_ttl_elapses() {
         use std::cell::Cell;
 
-        let mut cache = CachedOffset::default();
+        let cache = CachedOffset::new(Instant::now());
         let offset = Cell::new(3600);
-        let start = Instant::now();
+        let start = 1_000;
 
         assert_eq!(cache.get_at(start, || Some(offset.get())), Some(3600));
 
@@ -650,15 +707,13 @@ mod tests {
         // Still inside the window: the daylight-saving transition or the time-zone
         // change is not picked up yet.
         assert_eq!(
-            cache.get_at(start + OFFSET_CACHE_TTL - Duration::from_millis(1), || {
-                Some(offset.get())
-            }),
+            cache.get_at(start + OFFSET_CACHE_TTL_MS - 1, || Some(offset.get())),
             Some(3600)
         );
 
         // At the boundary the system is asked again.
         assert_eq!(
-            cache.get_at(start + OFFSET_CACHE_TTL, || Some(offset.get())),
+            cache.get_at(start + OFFSET_CACHE_TTL_MS, || Some(offset.get())),
             Some(7200)
         );
     }
@@ -667,24 +722,69 @@ mod tests {
     /// the system again, and the first success is cached normally.
     #[test]
     fn a_failed_offset_read_is_not_cached() {
-        let mut cache = CachedOffset::default();
-        let start = Instant::now();
+        let cache = CachedOffset::new(Instant::now());
 
-        assert_eq!(cache.get_at(start, || None), None);
+        assert_eq!(cache.get_at(0, || None), None);
         assert_eq!(
-            cache.get_at(start + Duration::from_secs(1), || Some(28800)),
+            cache.get_at(1_000, || Some(28800)),
             Some(28800),
             "the failed answer was not kept for the TTL"
         );
-        assert_eq!(
-            cache.get_at(start + Duration::from_secs(2), || panic!("cached")),
-            Some(28800)
-        );
+        assert_eq!(cache.get_at(2_000, || panic!("cached")), Some(28800));
     }
 
     #[test]
     fn the_cache_starts_empty() {
-        assert_eq!(CachedOffset::default().value, None);
+        let cache = CachedOffset::new(Instant::now());
+        assert_eq!(cache.cached(0), None);
+    }
+
+    /// A thread can sample its clock before another thread stores the refreshed
+    /// timestamp. That earlier sample must still hit the fresh entry; treating the
+    /// negative age as huge would issue a second system read and move the timestamp
+    /// backwards.
+    #[test]
+    fn a_sample_taken_before_the_refresh_still_uses_the_cached_value() {
+        let cache = CachedOffset::new(Instant::now());
+        assert_eq!(cache.get_at(1_000, || Some(3600)), Some(3600));
+        assert_eq!(
+            cache.get_at(500, || panic!("a fresh entry must not be refreshed")),
+            Some(3600)
+        );
+        assert_eq!(cache.cached(500), Some(3600));
+    }
+
+    /// The cache hit must not serialise concurrent readers: only the first caller
+    /// reads the system, and the rest find its answer without taking the refresh
+    /// lock for anything more than the re-check inside it.
+    #[test]
+    fn concurrent_callers_share_one_refresh() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+
+        let cache = Arc::new(CachedOffset::new(Instant::now()));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let start = Arc::new(Barrier::new(8));
+
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let cache = Arc::clone(&cache);
+                let reads = Arc::clone(&reads);
+                let start = Arc::clone(&start);
+                std::thread::spawn(move || {
+                    start.wait();
+                    cache.get_at(1_000, || {
+                        reads.fetch_add(1, Ordering::SeqCst);
+                        Some(28_800)
+                    })
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            assert_eq!(handle.join().unwrap(), Some(28_800));
+        }
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
     }
 
     use proptest::prelude::*;
