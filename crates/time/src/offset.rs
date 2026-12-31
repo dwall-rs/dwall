@@ -23,13 +23,25 @@ pub use self::windows::system_utc_offset_secs;
 /// update interval.
 const OFFSET_CACHE_TTL: Duration = Duration::from_secs(60);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Offset {
     /// UTC offset, in seconds. Range [-50400, 50400]
     pub(super) seconds: i32,
 }
 
 impl Offset {
+    /// Creates an offset from a number of seconds east of UTC.
+    ///
+    /// Returns `None` outside the supported range of -14:00 to +14:00.
+    #[inline]
+    pub const fn from_seconds(seconds: i32) -> Option<Self> {
+        if seconds >= -50_400 && seconds <= 50_400 {
+            Some(Self { seconds })
+        } else {
+            None
+        }
+    }
+
     /// The system's current UTC offset, or `None` when it cannot be read.
     ///
     /// This used to answer UTC+0 on a failed time-zone query, which looked like a
@@ -181,6 +193,18 @@ mod tests {
     fn test_roundtrip_zero() {
         let o = Offset { seconds: 0 };
         assert_eq!(o.seconds(), 0);
+    }
+
+    #[test]
+    fn from_seconds_accepts_only_the_representable_range() {
+        for seconds in [-50_400, -18_000, 0, 19_800, 50_400] {
+            assert_eq!(
+                Offset::from_seconds(seconds).map(|offset| offset.seconds()),
+                Some(seconds)
+            );
+        }
+        assert_eq!(Offset::from_seconds(-50_401), None);
+        assert_eq!(Offset::from_seconds(50_401), None);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use super::{error::Error, math::is_leap_year};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Month {
     January = 1,
     February = 2,
