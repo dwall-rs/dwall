@@ -99,32 +99,30 @@ impl std::str::FromStr for Offset {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let b = s.as_bytes();
+        let invalid = || ParseOffsetError::InvalidFormat(s.to_string());
 
-        // At least 3 bytes required: sign + two-digit hour, e.g., "+00"
-        if b.len() < 3 {
-            return Err(ParseOffsetError::InvalidFormat(s.to_string()));
+        // Only "+HH:MM" and "+HH:MM:SS" are accepted. Checking the shape before
+        // touching the digits also keeps every index below in bounds.
+        if b.len() != 6 && b.len() != 9 {
+            return Err(invalid());
         }
 
         let sign: i32 = match b[0] {
             b'+' => 1,
             b'-' => -1,
-            _ => return Err(ParseOffsetError::InvalidFormat(s.to_string())),
+            _ => return Err(invalid()),
         };
 
         // Parse two-digit hour
-        let h1 = digit(b[1]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-        let h2 = digit(b[2]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-        let hours = (h1 * 10 + h2) as u32;
+        let hours = two_digits(b[1], b[2]).ok_or_else(invalid)?;
 
         // Must be followed by ':'
-        if b.get(3) != Some(&b':') || b.len() < 6 {
-            return Err(ParseOffsetError::InvalidFormat(s.to_string()));
+        if b[3] != b':' {
+            return Err(invalid());
         }
 
         // Parse two-digit minute
-        let m1 = digit(b[4]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-        let m2 = digit(b[5]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-        let minutes = (m1 * 10 + m2) as u32;
+        let minutes = two_digits(b[4], b[5]).ok_or_else(invalid)?;
         if minutes > 59 {
             return Err(ParseOffsetError::InvalidMinute(minutes));
         }
@@ -134,18 +132,13 @@ impl std::str::FromStr for Offset {
         // Optional seconds part
         if b.len() == 9 {
             if b[6] != b':' {
-                return Err(ParseOffsetError::InvalidFormat(s.to_string()));
+                return Err(invalid());
             }
-            let s1 = digit(b[7]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-            let s2 = digit(b[8]).ok_or(ParseOffsetError::InvalidFormat(s.to_string()))?;
-            let seconds = (s1 * 10 + s2) as u32;
+            let seconds = two_digits(b[7], b[8]).ok_or_else(invalid)?;
             if seconds > 59 {
                 return Err(ParseOffsetError::InvalidSecond(seconds));
             }
             total_secs += seconds;
-        } else if b.len() != 6 {
-            // Length is neither 6 (HH:MM) nor 9 (HH:MM:SS)
-            return Err(ParseOffsetError::InvalidFormat(s.to_string()));
         }
 
         let final_seconds = sign * total_secs as i32;
@@ -157,6 +150,11 @@ impl std::str::FromStr for Offset {
             seconds: final_seconds,
         })
     }
+}
+
+/// Parses two ASCII digits into a value in 0..=99.
+fn two_digits(high: u8, low: u8) -> Option<u32> {
+    Some(u32::from(digit(high)?) * 10 + u32::from(digit(low)?))
 }
 
 /// Convert a byte to a digit 0..=9
