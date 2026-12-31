@@ -150,11 +150,15 @@ jobs:
           echo "Bumping version to: $VERSION (channel: $RELEASE_CHANNEL)"
 
       - name: Create and push release branch
+        id: release_branch
         run: |
           git checkout -b release
           git add package.json Cargo.toml Cargo.lock
           git commit -m "Bump version to ${{ env.VERSION }}"
           git push origin release --force
+          # Remember the exact bump commit: the tag must name this commit, not the
+          # default branch as it stood before the bump.
+          echo "sha=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
 
       - name: Determine changelog range
         id: changelog_range
@@ -253,6 +257,11 @@ jobs:
         env:
           changelog: ${{ steps.final_changelog.outputs.changelog }}
           PRERELEASE: ${{ github.event.inputs.release_channel != 'stable' }}
+          # Without this, the API creates the tag on the default branch. That branch
+          # still carries the previous version until update-main-version fast-forwards
+          # it after the release is public, so v0.3.0 would name 0.3.0-beta.12 source
+          # and its source archive would build a pre-release.
+          RELEASE_COMMIT: ${{ steps.release_branch.outputs.sha }}
         with:
           retries: 3
           retry-exempt-status-codes: 400,401,403,404,422
@@ -262,6 +271,7 @@ jobs:
               repo: context.repo.repo,
               tag_name: `v${process.env.VERSION}`,
               name: `v${process.env.VERSION}`,
+              target_commitish: process.env.RELEASE_COMMIT,
               body: process.env.changelog,
               draft: true,
               prerelease: process.env.PRERELEASE === 'true'
