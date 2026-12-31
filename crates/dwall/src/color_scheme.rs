@@ -115,6 +115,15 @@ pub(crate) struct ColorSchemeApplier<T: ColorSchemeProvider> {
     /// daemon cannot tell its own write from the user's, and the two look the same: a
     /// value it did not choose.
     last_applied: Cell<Option<ColorScheme>>,
+    /// Whether a pause has been seen or started and not yet seen to end.
+    ///
+    /// Set when a cycle sees an active pause, and when the cycle itself records an
+    /// external change as a pause. The settings window's Resume button deletes the
+    /// pause file behind the daemon's back; remembering that a pause existed lets the
+    /// next cycle drop the pre-pause baseline before comparing schemes, otherwise the
+    /// choice the user made during the pause would look like a fresh manual change
+    /// and start another pause.
+    pause_was_observed: Cell<bool>,
     /// A pinned wall clock for tests; production always reads the system clock.
     ///
     /// The pause tests build their instants from fixed dates, and a real clock would
@@ -136,6 +145,7 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
             color_scheme_provider,
             state_dir: state_dir.to_path_buf(),
             last_applied: Cell::new(None),
+            pause_was_observed: Cell::new(false),
             #[cfg(test)]
             now_override: Cell::new(None),
             pause_write_failure_reported_at: Cell::new(None),
@@ -265,17 +275,20 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
     /// than the pause — and judging the pause by it made a fresh request look like one
     /// written before a backward clock jump, which the cycle then deleted.
     fn pause_in_force(&self) -> bool {
-        // Set once a pause we judged has been replaced by a different file, so a
-        // following "no file" is still the end of the paused period (drop the baseline).
-        let mut replaced = false;
+        // A pause this applier saw or started is over when the file is gone, whether
+        // natural expiry cleared it or the settings window's Resume button deleted it. Drop
+        // the pre-pause baseline before comparing the scheme again, or the choice the
+        // user made during the pause would be read as a fresh manual change and start
+        // another hour-long pause. Natural expiry and replacement flow into the same
+        // flag once the old pause is cleared.
+        let mut pause_ended = self.pause_was_observed.get();
 
         loop {
             let pause = match color_scheme_pause::read_from(&self.state_dir) {
                 Ok(Some(pause)) => pause,
                 Ok(None) => {
-                    if replaced {
-                        self.last_applied.set(None);
-                        info!("Colour-scheme pause expired; automatic switching resumes");
+                    if pause_ended {
+                        self.finish_pause();
                     }
                     return false;
                 }
@@ -284,9 +297,8 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
                         error = %e,
                         "Failed to read the colour-scheme pause; automatic switching goes on"
                     );
-                    if replaced {
-                        self.last_applied.set(None);
-                        info!("Colour-scheme pause expired; automatic switching resumes");
+                    if pause_ended {
+                        self.finish_pause();
                     }
                     return false;
                 }
@@ -303,6 +315,7 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
                 // light/dark off for the whole offset, days or years, with no log line and
                 // no way for the window to say why.
                 if remaining <= color_scheme_pause::PAUSE_SECONDS {
+                    self.pause_was_observed.set(true);
                     debug!(
                         remaining_seconds = remaining,
                         cause = ?pause.cause,
@@ -338,17 +351,28 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
                 // survives at the path and must be judged, not skipped for a cycle.
                 Ok(_) => {
                     debug!("Colour-scheme pause cleared or changed while expiring; re-reading it");
-                    replaced = true;
+                    pause_ended = true;
                     continue;
                 }
                 Err(e) => {
                     warn!(error = %e, "Failed to clear the expired colour-scheme pause");
-                    self.last_applied.set(None);
-                    info!("Colour-scheme pause expired; automatic switching resumes");
+                    self.finish_pause();
                     return false;
                 }
             }
         }
+    }
+
+    /// Ends a pause and forgets the scheme baseline it was protecting.
+    ///
+    /// After any pause the system scheme may legitimately differ from what this applier
+    /// last wrote (the user picked it while switching was paused). Keeping that old
+    /// baseline would make the first resumed cycle mistake the difference for a fresh
+    /// manual change and write another pause.
+    fn finish_pause(&self) {
+        self.last_applied.set(None);
+        self.pause_was_observed.set(false);
+        info!("Colour-scheme pause ended; automatic switching resumes");
     }
 
     /// Records a pause when the scheme changed without this applier changing it.
@@ -373,6 +397,10 @@ impl<T: ColorSchemeProvider> ColorSchemeApplier<T> {
         match color_scheme_pause::write_to(&self.state_dir, &pause) {
             Ok(()) => {
                 self.pause_write_failure_reported_at.set(None);
+                // The user can hit Resume before the next cycle sees this file; the
+                // applier still has to know a pause happened so that cycle clears the
+                // baseline instead of misreading the user's choice as a fresh change.
+                self.pause_was_observed.set(true);
                 info!(
                     pause_seconds = color_scheme_pause::PAUSE_SECONDS,
                     "The colour scheme was changed outside the daemon; leaving it alone for now"
@@ -1339,6 +1367,82 @@ mod pause_tests {
             .expect("the change has to be recorded as a pause");
         assert_eq!(pause.cause, PauseCause::External);
         assert!(pause.is_active(night().timestamp()));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The settings window's Resume button deletes the pause file; it does not tell
+    /// the daemon directly. The next cycle must apply the sun's scheme instead of
+    /// treating the system scheme the user chose during the pause as a fresh manual
+    /// change and starting another hour-long pause.
+    #[test]
+    fn deleting_an_external_pause_resumes_switching_without_pausing_again() {
+        let dir = scratch("external_resume");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+
+        run(&applier, &night());
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark]
+        );
+        applier
+            .color_scheme_provider
+            .switched_by_hand_to(ColorScheme::Light);
+        run(&applier, &night());
+        assert!(
+            color_scheme_pause::read_from(&dir).unwrap().is_some(),
+            "the manual change starts the one-hour pause"
+        );
+
+        // What set_color_scheme_pause(0) does: no pause left, and no message to the
+        // daemon that already applied its baseline.
+        color_scheme_pause::clear_from(&dir).unwrap();
+        run(&applier, &night());
+
+        assert!(
+            color_scheme_pause::read_from(&dir).unwrap().is_none(),
+            "resuming must not write a new pause"
+        );
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark, ColorScheme::Dark],
+            "the sun's scheme is applied again after Resume"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The same resume, after at least one cycle has actually seen the external pause
+    /// in force: the stored baseline has to be dropped on the resumed cycle too.
+    #[test]
+    fn deleting_a_pause_seen_in_force_resumes_without_pausing_again() {
+        let dir = scratch("observed_resume");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+
+        run(&applier, &night());
+        applier
+            .color_scheme_provider
+            .switched_by_hand_to(ColorScheme::Light);
+        run(&applier, &night());
+        // A cycle while the pause is in force leaves the user's choice alone.
+        run(&applier, &night());
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark]
+        );
+
+        color_scheme_pause::clear_from(&dir).unwrap();
+        run(&applier, &night());
+
+        assert!(
+            color_scheme_pause::read_from(&dir).unwrap().is_none(),
+            "resuming must not write a new pause"
+        );
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark, ColorScheme::Dark],
+            "the sun's scheme is applied again after Resume"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
