@@ -1447,6 +1447,49 @@ mod pause_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A manual pause is written by the settings window, so the applier can only
+    /// learn about it by observing it in force. Resume still has to drop the baseline
+    /// set before the pause; otherwise the scheme chosen during the pause looks like a
+    /// fresh manual change and starts another pause.
+    #[test]
+    fn resuming_a_manually_paused_cycle_resumes_without_pausing_again() {
+        let dir = scratch("manual_resume");
+        let applier = ColorSchemeApplier::new(ControlledScheme::showing(ColorScheme::Light), &dir);
+
+        run(&applier, &night());
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark]
+        );
+
+        // Written by the settings window, not by the applier; only the active-pause
+        // branch of pause_in_force can record that a pause happened.
+        pause_for(&dir, PauseCause::Manual, 3_600);
+        applier
+            .color_scheme_provider
+            .switched_by_hand_to(ColorScheme::Light);
+        run(&applier, &night());
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark]
+        );
+
+        color_scheme_pause::clear_from(&dir).unwrap();
+        run(&applier, &night());
+
+        assert!(
+            color_scheme_pause::read_from(&dir).unwrap().is_none(),
+            "resuming must not write a new pause"
+        );
+        assert_eq!(
+            applier.color_scheme_provider.applied(),
+            vec![ColorScheme::Dark, ColorScheme::Dark],
+            "the sun's scheme is applied again after Resume"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// A theme changed *during* a pause is exactly what the pause was for: when it
     /// expires, that choice must not be read as a fresh manual change that starts
     /// another hour.
