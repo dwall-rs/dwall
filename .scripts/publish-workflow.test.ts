@@ -45,6 +45,12 @@ describe("publish workflow", () => {
 
     // A missing entry must fail before a version commit or release branch exists.
     expect(validate).toBeGreaterThan(-1);
+    expect(workflow.indexOf('npm version "$VERSION"')).toBeGreaterThan(
+      validate,
+    );
+    expect(workflow.indexOf("git checkout -b release")).toBeGreaterThan(
+      validate,
+    );
     expect(pushReleaseBranch).toBeGreaterThan(validate);
     expect(render).toBeGreaterThan(pushReleaseBranch);
 
