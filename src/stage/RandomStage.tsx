@@ -7,20 +7,19 @@ import {
   Errored,
   For,
   Loading,
-  onSettled,
   refresh,
   Show,
 } from "solid-js";
 import {
   isConfiguredPoolEmpty,
   randomInactiveReason,
-  todayDrawThemeId,
 } from "@/models/random-mode";
 import type { Wallpaper } from "@/models/types";
-import { getRandomSelection, getThemeWallpapers, matchWallpaper } from "@/ipc";
+import { getThemeWallpapers, matchWallpaper } from "@/ipc";
 import { resourceValue } from "@/lib/resource";
 import { t } from "@/i18n";
 import { useSolarPosition } from "@/hooks/useSolarPosition";
+import { useRandomToday } from "@/hooks/useRandomToday";
 import {
   availableThemes,
   themeById,
@@ -63,13 +62,18 @@ function NoThemeCard(props: { reason?: "inactive" | "stopped" | null }) {
 }
 
 export function RandomStage() {
+  // Today's draw is shared with the Displays view: the hook checks it against the
+  // saved pool and the live catalog, retries while the daemon is still starting, and
+  // reacts to engine state, a pool save, downloads and local midnight. Reading the
+  // file directly here left the primary stage showing "no theme yet" for up to ten
+  // minutes whenever the daemon wrote its selection after this component's first
+  // read (app start and an engine restart both do that).
+  const { themeId } = useRandomToday();
+
   // The drawing and the frames of the theme it landed on are one answer: they are
   // fetched together so the stage never shows a theme with another theme's frames.
   const selection = createMemo(async () => {
-    const selected = await getRandomSelection();
-    // A persisted file left over from yesterday is not today's draw: until the daemon
-    // writes today's selection, show the "no theme yet" state instead of yesterday's.
-    const id = todayDrawThemeId(selected);
+    const id = themeId();
     const angles = id ? await getThemeWallpapers(id) : [];
     const wallpapers: Wallpaper[] = angles.map((a) => ({
       index: a.index,
@@ -160,31 +164,6 @@ export function RandomStage() {
     error: () => {
       setPreviewIndex(null);
     },
-  });
-
-  // Saving a new pool can make the daemon draw a different theme; give the restart a
-  // moment, then ask again instead of showing yesterday's card until the next reload.
-  createEffect(
-    () => randomStore.savedAt,
-    (savedAt) => {
-      if (!savedAt) return;
-      const timer = setTimeout(() => refresh(selection), 1200);
-      return () => clearTimeout(timer);
-    },
-  );
-
-  // The daemon can draw a new theme when the local day changes while this window stays
-  // open. Poll slowly, and refresh immediately when the user returns to the window.
-  onSettled(() => {
-    const reload = () => {
-      if (document.visibilityState === "visible") refresh(selection);
-    };
-    const timer = setInterval(reload, 10 * 60_000);
-    document.addEventListener("visibilitychange", reload);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", reload);
-    };
   });
 
   const active = createMemo(() => {
