@@ -108,7 +108,7 @@ export function DisplaysView() {
       </Show>
 
       <Show when={modeStore.mode === "random"}>
-        <div class="mb-5 rounded-[12px] border border-border bg-card/60 px-3.5 py-2.5 text-body-sm leading-relaxed text-muted-foreground">
+        <div class="mb-5 rounded-lg border border-border bg-card/60 px-3.5 py-2.5 text-body-sm leading-relaxed text-muted-foreground">
           {t("displays.randomNote")}
         </div>
       </Show>
@@ -168,8 +168,8 @@ export function DisplaysView() {
                     ? t("displays.applied")
                     : isConfiguredTheme("all")
                       ? t("workspace.readyOn", {
-                          name: t("workspace.allDisplays"),
-                        })
+                        name: t("workspace.allDisplays"),
+                      })
                       : t("displays.notApplied")}
             </div>
           </div>
@@ -274,7 +274,7 @@ export function DisplaysView() {
                 <article class="overflow-hidden rounded-[16px] border border-border bg-card">
                   <div
                     class={clsx(
-                      "relative aspect-[16/7] overflow-hidden bg-muted",
+                      "relative aspect-16/7 overflow-hidden bg-muted",
                       fixedStore.allUnified && "opacity-55",
                     )}
                   >
@@ -324,8 +324,8 @@ export function DisplaysView() {
                               ? t("displays.notApplied")
                               : configured()
                                 ? t("workspace.readyOn", {
-                                    name: monitor.name,
-                                  })
+                                  name: monitor.name,
+                                })
                                 : t("displays.notApplied")}
                       </div>
                     </div>

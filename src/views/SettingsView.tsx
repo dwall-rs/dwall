@@ -91,7 +91,7 @@ export function SettingsView() {
   );
 
   return (
-    <div class="mx-auto w-full max-w-[1480px] px-7 pb-28 pt-6 animate-fade-up">
+    <div class="mx-auto w-full max-w-370 px-7 pb-28 pt-6 animate-fade-up">
       <PageHeader title={t("settings.title")} subtitle={t("settings.subtitle")}>
         <span
           class={clsx(
@@ -160,7 +160,7 @@ export function SettingsView() {
           </For>
         </nav>
 
-        <div class="min-w-0 max-w-[820px]">
+        <div class="min-w-0 max-w-205">
           <Show when={failed()}>
             <div class="mb-8 rounded-[16px] border border-destructive/40 bg-card p-4">
               <div class="flex items-start gap-2.5">
