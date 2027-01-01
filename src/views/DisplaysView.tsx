@@ -168,8 +168,8 @@ export function DisplaysView() {
                     ? t("displays.applied")
                     : isConfiguredTheme("all")
                       ? t("workspace.readyOn", {
-                        name: t("workspace.allDisplays"),
-                      })
+                          name: t("workspace.allDisplays"),
+                        })
                       : t("displays.notApplied")}
             </div>
           </div>
@@ -324,8 +324,8 @@ export function DisplaysView() {
                               ? t("displays.notApplied")
                               : configured()
                                 ? t("workspace.readyOn", {
-                                  name: monitor.name,
-                                })
+                                    name: monitor.name,
+                                  })
                                 : t("displays.notApplied")}
                       </div>
                     </div>
