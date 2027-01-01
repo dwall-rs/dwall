@@ -16,6 +16,9 @@ on:
       - ".scripts/**"
       - ".packaging/**"
       - "docs/**"
+      # The release-notes tests validate every entry here, so a changelog-only PR
+      # has to start the run and must not skip the frontend test job.
+      - "changelogs/**"
       # A root-level file that no build job watches (AGENTS.md, README, LICENSE, a
       # dotfile, a new one) still has to start a run, or the label has nothing to
       # consult. `*` does not cross `/`, so it matches root entries only; the build
@@ -72,6 +75,7 @@ jobs:
               - 'vitest.config.ts'
               - 'index.html'
               - 'biome.json'
+              - 'changelogs/**'
             backend:
               - "Cargo.toml"
               - "Cargo.lock"

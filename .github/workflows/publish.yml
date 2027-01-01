@@ -75,7 +75,7 @@ jobs:
       # resolved before the bump step has written $GITHUB_ENV, so every later job saw
       # an empty version.
       package_version: ${{ steps.version.outputs.version }}
-      changelog: ${{ steps.final_changelog.outputs.changelog }}
+      release_notes: ${{ steps.release_notes.outputs.body }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,6 +137,12 @@ jobs:
 
           node .scripts/check-version-bump.mjs "$CURRENT" "$VERSION" "$BUMP_TYPE" "$RELEASE_CHANNEL"
 
+          # Every published version has a hand-written entry at changelogs/<version>.md
+          # on main. Refuse a release without one before writing the checkout or pushing
+          # a release branch; the entry is the only source of the release body and the
+          # updater notes. There is deliberately no commit-generated fallback.
+          node .scripts/release-notes.mjs --check "$VERSION"
+
           # Only now is the checkout written, with the version the check approved.
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           sed -i "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
@@ -160,102 +166,26 @@ jobs:
           # default branch as it stood before the bump.
           echo "sha=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
 
-      - name: Determine changelog range
-        id: changelog_range
-        run: |
-          LAST_TAG=$(git describe --tags --abbrev=0 --exclude="nightly" refs/heads/main 2>/dev/null || echo "")
-
-          if [ -n "$LAST_TAG" ] && git merge-base --is-ancestor "$LAST_TAG" refs/heads/main 2>/dev/null; then
-            echo "fromTag=$LAST_TAG" >> $GITHUB_OUTPUT
-            echo "Using tag $LAST_TAG as changelog base"
-          else
-            # Use main's root commit as the starting point
-            ROOT_COMMIT=$(git rev-list --max-parents=0 refs/heads/main)
-            echo "fromTag=$ROOT_COMMIT" >> $GITHUB_OUTPUT
-            echo "No valid ancestor tag found, using root commit $ROOT_COMMIT"
-          fi
-
-      - name: Build changelog
-        id: github_release_changelog
-        uses: mikepenz/release-changelog-builder-action@fd5e5bd95bc816fdb5da704f80acfdb18895aca6 # v6.6.0
-        with:
-          configuration: ".github/changelog-configuration.json"
-          fromTag: ${{ steps.changelog_range.outputs.fromTag }}
-          toTag: "refs/heads/main"
-          failOnError: true
+      - name: Render release notes
+        id: release_notes
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Fallback changelog from commits
-        id: fallback_changelog
-        if: steps.github_release_changelog.outputs.changelog == ''
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          FROM: ${{ steps.changelog_range.outputs.fromTag }}
-        with:
-          result-encoding: string
-          script: |
-            const { execSync } = require('child_process');
-
-            const from = process.env.FROM;
-            const log = execSync(`git log "${from}"..refs/heads/main --pretty=format:"%h %s %ae"`).toString().trim();
-
-            const sections = {
-              feat:     '🚀 Features',
-              fix:      '🐛 Bug Fixes',
-              perf:     '⚡ Performance',
-              refactor: '♻️ Refactor',
-              docs:     '📖 Documentation',
-              chore:    '🔧 Chore',
-              ci:       '👷 CI',
-              test:     '🧪 Tests',
-              style:     '🎨 Styles',
-            };
-            const order = Object.keys(sections);
-            const buckets = {};
-
-            for (const line of log.split('\n').filter(Boolean)) {
-              const parts = line.split(' ');
-              const sha = parts[0];
-              const msg = parts.slice(1, -1).join(' ');
-              const match = msg.match(/^([a-z]+)[\(:!]/);
-              const prefix = match ? match[1] : 'other';
-              const key = order.includes(prefix) ? prefix : 'other';
-              buckets[key] = buckets[key] || [];
-              buckets[key].push(`- ${msg}`);
-            }
-
-            let changelog = '';
-            for (const prefix of order) {
-              if (buckets[prefix]?.length) {
-                changelog += `## ${sections[prefix]}\n${buckets[prefix].join('\n')}\n\n`;
-              }
-            }
-            if (!changelog) changelog = 'No changes recorded.';
-
-            core.setOutput('changelog', changelog);
-
-      - name: Set final changelog
-        id: final_changelog
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
+          set -euo pipefail
+          notes=$(mktemp)
+          node .scripts/release-notes.mjs "$VERSION" > "$notes"
+          delimiter="RELEASE_NOTES_$(openssl rand -hex 16)"
           {
-            echo "changelog<<EOF"
-            echo "${{ steps.github_release_changelog.outputs.changelog != '' && steps.github_release_changelog.outputs.changelog || steps.fallback_changelog.outputs.changelog }}"
-            echo ""
-            echo "### Downloads"
-            echo ""
-            echo "- \`Dwall.Settings_${VERSION}_x64-setup.exe\` — settings window, with the daemon bundled in"
-            echo "- \`Dwall_${VERSION}_x64-daemon.zip\` — the daemon alone: portable, headless, no WebView2 (see \`docs/headless.md\`)"
-            echo ""
-            echo "The daemon archive is listed with its \`.sha256\`; the installer is covered by the updater signature, and the updater metadata is \`latest.json\`."
-            echo "EOF"
-          } >> $GITHUB_OUTPUT
+            echo "body<<$delimiter"
+            cat "$notes"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Create release
         id: create-release
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          changelog: ${{ steps.final_changelog.outputs.changelog }}
+          RELEASE_NOTES: ${{ steps.release_notes.outputs.body }}
           PRERELEASE: ${{ github.event.inputs.release_channel != 'stable' }}
           # Without this, the API creates the tag on the default branch. That branch
           # still carries the previous version until update-main-version fast-forwards
@@ -272,7 +202,7 @@ jobs:
               tag_name: `v${process.env.VERSION}`,
               name: `v${process.env.VERSION}`,
               target_commitish: process.env.RELEASE_COMMIT,
-              body: process.env.changelog,
+              body: process.env.RELEASE_NOTES,
               draft: true,
               prerelease: process.env.PRERELEASE === 'true'
             })
@@ -352,7 +282,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          releaseBody: ${{ needs.create-release.outputs.changelog }}
+          releaseBody: ${{ needs.create-release.outputs.release_notes }}
           updaterJsonPreferNsis: true
           args: --features log-max-level-info
 

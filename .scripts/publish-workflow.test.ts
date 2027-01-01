@@ -31,4 +31,44 @@ describe("publish workflow", () => {
     );
     expect(workflow).toContain("target_commitish: process.env.RELEASE_COMMIT,");
   });
+
+  test("takes the release notes from the version's changelog, with no generated fallback", () => {
+    const validate = workflow.indexOf(
+      'node .scripts/release-notes.mjs --check "$VERSION"',
+    );
+    const pushReleaseBranch = workflow.indexOf(
+      "git push origin release --force",
+    );
+    const render = workflow.indexOf(
+      'node .scripts/release-notes.mjs "$VERSION"',
+    );
+
+    // A missing entry must fail before a version commit or release branch exists.
+    expect(validate).toBeGreaterThan(-1);
+    expect(workflow.indexOf('npm version "$VERSION"')).toBeGreaterThan(
+      validate,
+    );
+    expect(workflow.indexOf("git checkout -b release")).toBeGreaterThan(
+      validate,
+    );
+    expect(pushReleaseBranch).toBeGreaterThan(validate);
+    expect(render).toBeGreaterThan(pushReleaseBranch);
+
+    expect(workflow).toMatch(
+      /release_notes: \$\{\{ steps\.release_notes\.outputs\.body \}\}/,
+    );
+    expect(workflow).toMatch(
+      /RELEASE_NOTES: \$\{\{ steps\.release_notes\.outputs\.body \}\}/,
+    );
+    expect(workflow).toContain("body: process.env.RELEASE_NOTES,");
+    expect(workflow).toMatch(
+      /releaseBody: \$\{\{ needs\.create-release\.outputs\.release_notes \}\}/,
+    );
+
+    // The auto-generated changelog path is gone, not a fallback behind the file.
+    expect(workflow).not.toContain("release-changelog-builder-action");
+    expect(workflow).not.toContain("changelog-configuration.json");
+    expect(workflow).not.toContain("Determine changelog range");
+    expect(workflow).not.toContain("Fallback changelog from commits");
+  });
 });
