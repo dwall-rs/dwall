@@ -28,17 +28,6 @@ export const isTodaySelection = (
   !!selection && selection.theme_id !== "" && selection.date === today;
 
 /**
- * The theme id a persisted draw contributes for today, or null when the file is from
- * another day or names no theme. The random stage and the Displays hook share this
- * rule so yesterday's file is never labelled Today's theme.
- */
-export const todayDrawThemeId = (
-  selection: RandomDraw | null | undefined,
-  today: string = localDateKey(),
-): string | null =>
-  isTodaySelection(selection, today) ? selection.theme_id : null;
-
-/**
  * Whether the saved configuration explicitly names an empty random pool.
  *
  * `null` means "all available themes", not empty. The catalog-filtered editing snapshot
