@@ -205,8 +205,9 @@ in the same pass: a reviewer has to be able to accept or reject each one on its 
 ```
 
 Use Conventional Commits in English, imperative mood, lowercase, no trailing
-period. The release changelog is generated from these prefixes, so use them
-consistently:
+period. Keep these prefixes consistent for readable history and release work,
+even though version release notes are now written by hand in
+`changelogs/<version>.md`:
 
 `feat:`, `fix:`, `perf:`, `refactor:`, `chore:`, `style:`, `test:`, `ci:`.
 
@@ -393,6 +394,14 @@ automation ignores is not a rule.
   `incremental = false`. Change it deliberately, not incidentally.
 - The version source of truth is `package.json`; the release workflow syncs it
   into `Cargo.toml`.
+- Release notes for `publish.yml` are hand-written files in
+  `changelogs/<version>.md` (exact version, no `v`), not generated from tags or
+  PR titles. The workflow fails in the bump step — before it writes a version
+  commit or pushes a release branch — when the target version has no non-empty
+  entry, then uses that entry (plus an automatically appended `### Downloads`
+  section) for the GitHub release body and `latest.json` notes. See
+  `changelogs/README.md`; the app's notes view supports only headings, flat lists,
+  paragraphs and inline code. Nightly builds keep their rolling summary.
 - The update check always asks `api.github.com` which release exists
   (`update::release_source`), and the channel is decided by the version, never by
   GitHub's pre-release checkbox. A stable build is only ever offered stable releases. A
